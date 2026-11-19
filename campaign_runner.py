@@ -759,7 +759,13 @@ def _remove_chkpts(dpath_trial: Path) -> None:
         print(f"WARNING: could not delete {dpath_trial / 'chkpts'} ({e!r}) -- the trial is complete regardless; "
               f"a relaunch retries the deletion.", flush=True)
 
-def _spawn_render(trial_rel: str) -> subprocess.Popen:
+def _render_trial_rel(campaign: str, phase: str, trial: tuple) -> str:
+    """A trial's artifacts path relative to artifacts/, from its (dataset, arm, coord, seed) -- the form
+    tools.regen_manifold_viz takes."""
+    dataset, arm, coord, seed = trial
+    return f"{campaign}/_phase/{phase}/_dataset/{dataset}/_arm/{arm}/_coord/{coord}/_trial/{seed - SEED0 + 1}"
+
+def _spawn_render(campaign: str, phase: str, trial: tuple) -> subprocess.Popen:
     """Spawn the post-trial manifold-viz render as a detached, CPU-only process so it overlaps the next
     trial's training. It renders purely from the trial's cached projections.npz (no GPU/DDP), using the
     campaign's frozen config snapshot. CUDA_VISIBLE_DEVICES is cleared so it never contends for the GPUs,
@@ -767,14 +773,71 @@ def _spawn_render(trial_rel: str) -> subprocess.Popen:
     dataloaders -- the render has the whole next trial to finish, so it can afford to go slow. That core
     budget is enforced twice over: RENDER_MAX_WORKERS caps the plot-job process fan-out, and the
     numba/BLAS thread caps hold the UMAP stage (NN-descent + layout run numba-parallel, the pooled PCA
-    runs on BLAS), which runs single-process BEFORE that fan-out and would otherwise burst to every core."""
-    cmd = [sys.executable, "-m", "tools.regen_manifold_viz", trial_rel, "snapshot"]
+    runs on BLAS), which runs single-process BEFORE that fan-out and would otherwise burst to every core.
+    The returned proc carries `campaign` / `phase` / `trial` (the (dataset, arm, coord, seed) it renders)
+    as attributes, which _reconcile_render reads to tell whether a plan about to be applied touches the
+    render's tree."""
+    cmd = [sys.executable, "-m", "tools.regen_manifold_viz", _render_trial_rel(campaign, phase, trial), "snapshot"]
     env = dict(os.environ, CUDA_VISIBLE_DEVICES="")
     cap = str(max(1, len(os.sched_getaffinity(0)) // 4))
     for var in ("RENDER_MAX_WORKERS", "NUMBA_NUM_THREADS", "OMP_NUM_THREADS",
                 "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
         env.setdefault(var, cap)
-    return subprocess.Popen(cmd, env=env, start_new_session=True)
+    proc = subprocess.Popen(cmd, env=env, start_new_session=True)
+    proc.campaign, proc.phase, proc.trial = campaign, phase, trial
+    return proc
+
+def _kill_render(render_proc: subprocess.Popen) -> None:
+    """SIGKILL the render worker's whole process group (start_new_session made it a group leader, and its
+    plot jobs fan out as subprocesses that a plain terminate() of the worker alone would orphan mid-write)
+    and reap it. Only for a render whose output is forfeit (_reconcile_render): there is nothing worth
+    letting finish, and the arm flock it may hold is released by the OS."""
+    try:
+        os.killpg(render_proc.pid, signal.SIGKILL)
+    except ProcessLookupError:  # the group exited between the caller's poll and the kill
+        pass
+    render_proc.wait()
+
+def _reconcile_render(render_proc: subprocess.Popen | None, campaign: str, phase: str,
+                      plans_new: list) -> subprocess.Popen | None:
+    """Settle the in-flight render against the plans _run_phase is about to apply, never parking the GPUs
+    for the render's duration (~1.5 h on lepid, past the cluster's 1-hour 0%-utilization cancellation).
+    Another campaign's render rides through untouched: no plan here reaches its tree. A render of this
+    campaign whose trial the reconciled plan of its own phase drops is killed before the prune deletes the
+    dir it is writing (_prune_removed) -- its output goes with the dir anyway, and left alive its mkdirs
+    would resurrect a metadata-less stub of the dir that trips every _trial_dpaths sweep after. A screen
+    render whose coord the refine plan picked, with the pick-copy still ahead, gets a bounded wait
+    (_copy_refine_picks must not copytree a dir being written, and the copy should carry the finished
+    stills), then is killed if still running -- the copy proceeds without the remaining stills, and the
+    render stays owed (render_owed, which the copy carries): the refine copy's is redone as the refine phase
+    skips over it, the screen trial's own at the next launch (printed). Every other render runs on: the plans
+    touch nothing it reads or writes (its trial dir and its arm's best_coord/ mirror, all in a kept trial's
+    tree). Returns the render still in flight, or None when it ended here."""
+    if render_proc is None or render_proc.campaign != campaign or render_proc.poll() is not None:
+        return render_proc
+    trial_rel = _render_trial_rel(campaign, render_proc.phase, render_proc.trial)
+    phases_planned = _PHASES[:len(plans_new)]
+    if render_proc.phase in phases_planned:
+        plan = plans_new[phases_planned.index(render_proc.phase)]
+        if render_proc.trial not in plan.trials():
+            print(f"render of {trial_rel} killed: the new plan prunes its trial", flush=True)
+            _kill_render(render_proc)
+            return None
+    if phase == "refine" and render_proc.phase == "screen":
+        dataset, arm, coord, _ = render_proc.trial
+        rel = Path("_dataset") / dataset / "_arm" / arm / "_coord" / coord
+        if coord in plans_new[-1].matrix[dataset][arm] and not (_dpath_phase(campaign, "refine") / rel).exists():
+            try:
+                # half the cluster's 1-hour 0%-GPU window: a short render (CUB: minutes) finishes and the
+                # pick-copy carries its stills; a long one is killed with margin to spare
+                render_proc.wait(timeout=1800)
+            except subprocess.TimeoutExpired:
+                print(f"render of {trial_rel} killed: its coord is a refine pick about to be copied -- it stays "
+                      f"owed: the refine copy's is redone as the refine phase gets to it, its own at the next "
+                      f"launch", flush=True)
+                _kill_render(render_proc)
+            return None
+    return render_proc
 
 def _trial_has_manif_cache(dpath_trial: Path) -> bool:
     """Whether this trial actually produced any manifold-viz cache worth post-trial rendering.
@@ -1093,19 +1156,18 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
     at all but exit the process with their own code (_halt; utils.stop): a requested stop -- between trials, or once
     the running trial has checkpointed and exited for it -- and a trial lost to a confirmed full disk.
     `render_proc` carries the one in-flight post-trial render across the phase boundary: in, a render handed over
-    from outside this phase (an earlier campaign, or -- riding through on 'replan' -- a later phase of this one);
-    out, whatever render is still running at exit. The phase deliberately does NOT drain it on the way out: a
-    blocking wait parks the GPUs for the render's duration (~1.5 h on lepid), past the cluster's 1-hour
-    0%-utilization cancellation, so the caller overlaps it with the next phase/campaign's trials instead."""
+    from outside this phase (an earlier campaign, or another phase of this one); out, whatever render is still
+    running at exit. Every (re-)plan application first settles it (_reconcile_render: killed when the new plans
+    prune its trial, a bounded wait when the refine plan is about to pick-copy its coord, untouched otherwise),
+    and the phase deliberately does NOT drain it on the way out: a blocking wait parks the GPUs for the render's
+    duration (~1.5 h on lepid), past the cluster's 1-hour 0%-utilization cancellation, so the caller overlaps it
+    with the next phase/campaign's trials instead."""
     dpath_phase = _dpath_phase(campaign, phase)
     max_retries = cfg_snapshot["hardware"]["max_retries"]  # consecutive no-progress trial retries before giving up
     del_base_eval_cache = cfg_snapshot["train"]["operational"]["del_base_eval_cache"]  # null / 'campaign' / 'trial'
     # the eval groups every table/plot of the phase is rendered per -- off the FROZEN snapshot, the set
     # its trials actually scored, so a later reporting.yaml edit can't ask for a group never written
     groups = eval_groups(cfg_snapshot["reporting"])
-    # the carried-in render (if any): its trial sits outside this phase's plans (another campaign's, or a later
-    # phase's), so re-planning needn't wait on it -- only locally spawned renders can be prune targets
-    render_foreign = render_proc
     plans = None  # the plans applied: the earlier phases', then this one's (_plan_phases)
     trials: list[tuple] = []
 
@@ -1122,11 +1184,10 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
                 dpath_phase.mkdir(parents=True, exist_ok=True)
                 with dir_lock(dpath_phase):  # the lock a trial's read-modify-write of it holds (ArtifactManager.update_campaign_time)
                     save_pickle({"last_updated": time.time(), "elapsed": 0.0}, dpath_phase / "time.pkl")
-            # the last trial's render reads and writes its trial dir, which a plan that drops that trial (its seed, coord,
-            # arm or dataset) is about to delete (_prune_removed): let it finish first, or its mkdirs resurrect a
-            # metadata-less stub of the dir that trips every _trial_dpaths sweep after
-            if render_proc is not None and render_proc is not render_foreign and render_proc.poll() is None:
-                render_proc.wait()
+            # settle the in-flight render against the plans about to be applied: killed when they prune its
+            # trial, a bounded wait when the refine plan is about to pick-copy its coord, untouched otherwise --
+            # never an unconditional blocking drain (_reconcile_render)
+            render_proc = _reconcile_render(render_proc, campaign, phase, plans_new)
             for earlier, plan_earlier in zip(_PHASES, plans_new[:-1]):
                 _phase_metadata(campaign, camp.name, earlier, plan_earlier.seeds, plan_earlier.matrix, groups)
             plans = plans_new
@@ -1146,12 +1207,15 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
                 _remove_chkpts(_dpath_trial(dpath_phase, *trial))  # still there if the run that completed it never got to them
                 done.add((phase, *trial))
                 # its post-trial render was cut off (the run that completed it was interrupted, stopped or killed with
-                # the render in flight): redone here, one render in flight as ever
-                if _render_owed(_dpath_trial(dpath_phase, *trial)):
+                # the render in flight): redone here, one render in flight as ever -- unless it is the render in
+                # flight itself (handed into a relaunch of its own campaign: main), still owed only until it ends
+                if _render_owed(_dpath_trial(dpath_phase, *trial)) and not (
+                        render_proc is not None and render_proc.poll() is None
+                        and (render_proc.campaign, render_proc.phase, render_proc.trial) == (campaign, phase, trial)):
                     print(f"[{idx_trial}/{len(trials)}] RENDER (resumed): {'/'.join(trial[:3])}/{plan.seeds.index(trial[3]) + 1}")
                     if render_proc is not None and render_proc.poll() is None:
                         render_proc.wait()
-                    render_proc = _spawn_render(str(_dpath_trial(dpath_phase, *trial).relative_to(paths["artifacts"])))
+                    render_proc = _spawn_render(campaign, phase, trial)
                 continue
             pending = idx_trial, trial
             break
@@ -1279,7 +1343,7 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
         if _trial_has_manif_cache(dpath_trial):
             if render_proc is not None and render_proc.poll() is None:
                 render_proc.wait()
-            render_proc = _spawn_render(f"{campaign}/_phase/{phase}/_dataset/{dataset}/_arm/{arm}/_coord/{coord}/_trial/{dpath_trial.name}")
+            render_proc = _spawn_render(campaign, phase, (dataset, arm, coord, seed))
 
     if plans is None:  # handed back before a plan was ever applied: nothing of the phase was touched
         return outcome, render_proc
@@ -1343,12 +1407,9 @@ def run_campaign(campaign: str, name: str, render_proc: subprocess.Popen | None)
         cfg, _, _ = camp.read()
         if cfg.n_trials_refine is None:
             return True, render_proc
-        # a render never crosses INTO a later phase of its own campaign: that phase's plan application copies and
-        # reconciles the earlier phases' trial dirs (_apply_plan / _copy_refine_picks), racing a render still
-        # writing one -- drain first. (Riding through an EARLIER phase on 'replan' is fine: screening's plans
-        # never touch later phases' trees.)
-        if render_proc is not None:
-            render_proc.wait()
+        # the render rides into the refine phase, whose plan application settles it (_reconcile_render):
+        # killed if the reconciled screen plan prunes its trial, a bounded wait if its coord is a pick about
+        # to be copied (_copy_refine_picks), untouched otherwise
         outcome, render_proc = _run_phase(campaign, "refine", cfg_snapshot, camp, done, render_proc)
         if outcome == "replan":
             continue
@@ -1360,8 +1421,8 @@ def run_campaign(campaign: str, name: str, render_proc: subprocess.Popen | None)
         # trainval: the refine matrix once more, on the trainval partition -- one run per refine seed, each stopped at the
         # pick's refine-selected checkpoint. The LR schedule keeps its full n_epochs horizon (warmup a fraction of it,
         # cosine over all of it), so checkpoint k sees the LR it saw in train; only the epochs are longer.
-        if render_proc is not None:  # same cross-phase hazard as before refine
-            render_proc.wait()
+        # the render rides into the trainval phase; _reconcile_render settles it at plan application (the
+        # trainval entry copies nothing, so only a prune of the render's trial can touch it)
         outcome, render_proc = _run_phase(campaign, "trainval", cfg_snapshot, camp, done, render_proc)
         if outcome == "replan":
             continue
@@ -1459,7 +1520,6 @@ def main() -> None:
     time_start = time.time()
     runs: list[_Run] = []
     render_proc: subprocess.Popen | None = None  # the one in-flight post-trial render, carried campaign to campaign
-    render_campaign: str | None = None  # the campaign that spawned it
     while True:
         # a campaign already run whose yaml has since changed its plan is relaunched -- the earliest such first --
         # before the queue's next entry is launched
@@ -1475,17 +1535,10 @@ def main() -> None:
         else:
             print(f"campaign_queue: relaunching '{run.spec}' -- its plan changed since it ran", flush=True)
         try:
-            # the carried render rides into the next campaign as foreign -- exempt from _run_phase's re-plan
-            # wait on the premise that no plan there can prune its trial. Relaunching its OWN campaign (plan
-            # changed, or a duplicated queue entry) voids that premise: a removal in the new plan may prune the
-            # very trial dir it is writing, so drain first.
-            if render_proc is not None and run.campaign == render_campaign:
-                render_proc.wait()
-                render_proc = None
-            handed = render_proc
+            # the carried render rides in untouched when it is another campaign's (no plan here reaches its
+            # tree); a relaunch of its OWN campaign (plan changed, or a duplicated queue entry) settles it at
+            # the phase's plan application (_reconcile_render): killed if the new plan prunes its trial.
             completed, render_proc = run_campaign(run.campaign, run.name, render_proc)
-            if render_proc is not handed:  # this campaign spawned it (a carried render returned as-is keeps its owner)
-                render_campaign = run.campaign
         except KeyboardInterrupt:
             completed = False
         if not completed:

@@ -434,7 +434,7 @@ def test_run_campaign_hands_back_inflight_render_instead_of_draining(tmp_path, m
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "imgs": {}, "img_cache": tmp_path / "img_cache"})
     _stub_campaign_config(monkeypatch)
     fake = _FakeRender()
-    monkeypatch.setattr(cr, "_spawn_render", lambda trial_rel: fake)
+    monkeypatch.setattr(cr, "_spawn_render", lambda campaign, phase, trial: fake)
 
     dpath_trial = tmp_path / "cmp_carry" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "base" / "_trial" / "1"
 
@@ -476,8 +476,8 @@ def test_a_relaunch_redoes_a_render_that_was_cut_off(tmp_path, monkeypatch) -> N
     monkeypatch.setattr(cr, "_trial_has_manif_cache", lambda dpath_trial: dpath_trial.parents[3].name == "sp")  # sp's trial has viz to render
     spawned = []
 
-    def spawn_render(trial_rel):
-        spawned.append(trial_rel)
+    def spawn_render(campaign, phase, trial):
+        spawned.append(cr._render_trial_rel(campaign, phase, trial))
         return _FakeRender()  # never gets to its end: cut off with the run
 
     monkeypatch.setattr(cr, "_spawn_render", spawn_render)
@@ -496,6 +496,107 @@ def test_a_relaunch_redoes_a_render_that_was_cut_off(tmp_path, monkeypatch) -> N
     del spawned[:]
     assert cr.run_campaign("cmp_owed", "camp", None)[0]
     assert scheduled == [] and spawned == []
+
+
+_ARM_SP = [[{"loss.loss1.targ": "sp", "name": "sp"}]]
+
+
+def _setup_replan_with_render_inflight(tmp_path, monkeypatch, coords_after) -> tuple:
+    """Wire a one-arm campaign on coord cA whose trial leaves a manifold cache (so its render spawns) and,
+    from inside its fake subprocess, edits the camp yaml to plan `coords_after` -- the runner sees the edit
+    at its next re-read, with that render in flight. Returns (fake render, _kill_render calls, the coords
+    launched)."""
+    monkeypatch.setattr(cr, "SEED0", 42)
+    monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "imgs": {}, "img_cache": tmp_path / "img_cache"})
+    _stub_campaign_config(monkeypatch)
+    fake = _FakeRender()
+
+    def _fake_spawn_render(campaign, phase, trial):
+        fake.campaign, fake.phase, fake.trial = campaign, phase, trial
+        return fake
+
+    monkeypatch.setattr(cr, "_spawn_render", _fake_spawn_render)
+    kills: list = []
+    monkeypatch.setattr(cr, "_kill_render", kills.append)
+
+    scheduled: list = []
+
+    def _fake_run_trial_subprocess(cfg_dict: dict, spare_render_pid=None):
+        scheduled.append(cfg_dict["coord"])
+        d = _dpath_trial(tmp_path, cfg_dict)
+        (d / "chkpts" / "in_progress").mkdir(parents=True)
+        with open(d / "trial_metadata.json", "w") as f:
+            # n_chkpts above the eval dir's index: the aggregations treat the trial as not-yet-final and
+            # skip it (_chkpt_dpaths) -- only the render / re-plan interplay is in play here
+            json.dump({"dataset": "cub", "complete": False, "killed": False, "n_chkpts": 2, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_samps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
+        if not scheduled[1:]:  # first trial only: a manifold cache (so the render spawns) + the mid-trial edit
+            dpath_cache = d / "eval" / "all" / "1" / "viz" / "cache"
+            dpath_cache.mkdir(parents=True)
+            (dpath_cache / "projections.npz").touch()
+            _set_camp(monkeypatch, n_trials_screen=1, n_trials_refine=None, trainval=False,
+                      datasets=("cub",), ablation_arms=_ARM_SP, hpo_coords=coords_after)
+
+    monkeypatch.setattr(cr, "_run_trial_subprocess", _fake_run_trial_subprocess)
+    _set_camp(monkeypatch, n_trials_screen=1, n_trials_refine=None, trainval=False,
+              datasets=("cub",), ablation_arms=_ARM_SP, hpo_coords=[[{"name": "cA"}]])
+    return fake, kills, scheduled
+
+
+def test_replan_spares_the_render_of_a_kept_trial(tmp_path, monkeypatch) -> None:
+    # a plan edit that keeps the rendering trial (here: a coord added) must neither wait on nor kill its
+    # in-flight render -- the prune touches nothing of a kept trial's tree, and the old unconditional drain
+    # idled the GPUs for the render's duration (~1.5 h on lepid), tripping the cluster's 1-hour
+    # 0%-utilization cancellation
+    fake, kills, scheduled = _setup_replan_with_render_inflight(
+        tmp_path, monkeypatch, coords_after=[[{"name": "cA"}, {"name": "cB"}]])
+    completed, render_proc = cr.run_campaign("cmp_keep", "camp", None)
+
+    assert completed is True
+    assert scheduled == ["cA", "cB"]  # the added coord ran after the re-plan
+    assert kills == [] and fake.waited is False  # the render rode through the re-plan untouched
+    dpath_coords = tmp_path / "cmp_keep" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "_coord"
+    assert (dpath_coords / "cA").exists()
+
+
+def test_replan_kills_the_render_of_a_pruned_trial(tmp_path, monkeypatch) -> None:
+    # a plan edit that drops the rendering trial's coord kills the render before the prune instead of
+    # waiting it out: its output is deleted with the dir anyway, and the blocking wait idled the GPUs past
+    # the 1-hour watchdog
+    fake, kills, scheduled = _setup_replan_with_render_inflight(
+        tmp_path, monkeypatch, coords_after=[[{"name": "cB"}]])
+    completed, render_proc = cr.run_campaign("cmp_prune", "camp", None)
+
+    assert completed is True
+    assert scheduled == ["cA", "cB"]
+    assert kills == [fake] and fake.waited is False  # killed, never block-waited
+    dpath_coords = tmp_path / "cmp_prune" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "_coord"
+    assert not (dpath_coords / "cA").exists()  # the pruned coord's tree went with it
+    assert (dpath_coords / "cB").exists()
+
+
+def test_a_relaunch_leaves_its_own_inflight_render_to_finish(tmp_path, monkeypatch) -> None:
+    # the queue relaunches a campaign with its last trial's render still in flight, handed in undrained (main). That
+    # trial still reads as owing its render -- render_owed is cleared at the render's end -- but it is not a render
+    # that was cut off: the skip pass must neither wait on it (the GPUs idle meanwhile) nor spawn it a second time
+    _setup_completing_campaign(tmp_path, monkeypatch)
+    _set_camp(monkeypatch, n_trials_screen=1, n_trials_refine=None, trainval=False, datasets=("cub",),
+              ablation_arms=_ARM_SP, hpo_coords=_BASE_COORD)
+    monkeypatch.setattr(cr, "_trial_has_manif_cache", lambda dpath_trial: True)
+    spawned = []
+
+    def spawn_render(campaign, phase, trial):
+        fake = _FakeRender()
+        fake.campaign, fake.phase, fake.trial = campaign, phase, trial
+        spawned.append(fake)
+        return fake
+
+    monkeypatch.setattr(cr, "_spawn_render", spawn_render)
+    completed, render_proc = cr.run_campaign("cmp_inflight", "camp", None)
+    assert completed is True and spawned == [render_proc]
+
+    completed, render_proc = cr.run_campaign("cmp_inflight", "camp", render_proc)  # the relaunch
+    assert completed is True and spawned == [render_proc]  # no second render of the trial...
+    assert render_proc.waited is False  # ...and the one in flight was not waited out
 
 
 def test_main_drains_the_carried_render_only_at_queue_end(tmp_path, monkeypatch) -> None:
@@ -519,9 +620,10 @@ def test_main_drains_the_carried_render_only_at_queue_end(tmp_path, monkeypatch)
     assert fake.waited
 
 
-def test_main_drains_the_render_before_relaunching_its_own_campaign(tmp_path, monkeypatch) -> None:
-    # a render carried into ANOTHER campaign is foreign to its plans; relaunching the campaign that spawned
-    # it (plan changed) is the exception -- the new plan may prune the render's own trial, so main drains first
+def test_main_hands_the_render_into_its_own_campaigns_relaunch_undrained(tmp_path, monkeypatch) -> None:
+    # relaunching the campaign that spawned the carried render no longer drains it at the queue level -- a
+    # blocking drain idles the GPUs for the render's duration, past the 1-hour watchdog. The relaunch's plan
+    # application settles it instead (_reconcile_render: killed only if the new plan prunes its trial).
     dpath_config = _wire_queue(tmp_path, monkeypatch)
     _add_camp_config(dpath_config, "a")
     _write_queue(dpath_config, ["camp.a"])
@@ -538,8 +640,9 @@ def test_main_drains_the_render_before_relaunching_its_own_campaign(tmp_path, mo
     monkeypatch.setattr(cr, "_plan_changed", lambda run: next(changed, False))
     cr.main()
 
-    # the relaunch of 'a' saw its own render already drained -- and not handed back in
-    assert calls == [("a", None, False), ("a", None, True)]
+    # the relaunch of 'a' received its own render still running; the drain came only once the queue ran dry
+    assert calls == [("a", None, False), ("a", fake, False)]
+    assert fake.waited
 
 
 def test_run_campaign_gpu_mismatch_raises(tmp_path, monkeypatch) -> None:
@@ -2626,6 +2729,94 @@ def test_run_campaign_refine_copies_picks_and_tops_up_seeds(tmp_path, monkeypatc
     assert json.loads((tmp_path / "cmp_refine" / "_phase" / "screen" / "phase_metadata.json").read_text())["seeds"] == [42]
 
 
+class _TimedRender:
+    """Stands in for _spawn_render's Popen: running until waited, recording each wait's timeout -- None for
+    the at-most-one-in-flight wait before a new spawn, 1800 for _reconcile_render's bounded pick-copy wait."""
+    pid = 1234
+
+    def __init__(self, campaign, phase, trial, log):
+        self.campaign, self.phase, self.trial, self.log = campaign, phase, trial, log
+        self.running = True
+
+    def poll(self):
+        return None if self.running else 0
+
+    def wait(self, timeout=None):
+        self.log.append((self.trial, timeout))
+        self.running = False
+        return 0
+
+    def terminate(self):
+        pass
+
+
+def _setup_refine_entry_render(tmp_path, monkeypatch, pick: str) -> tuple:
+    """Wire a one-arm screen+refine campaign (coords loss.sim-{cos,geo}, `pick` the stubbed screening best)
+    whose every trial spawns a render, so the LAST screen trial's render (loss.sim-geo's) is in flight when
+    the refine phase plans. Returns (wait log, _kill_render calls)."""
+    _setup_phased_campaign(tmp_path, monkeypatch, {("sp", "cub"): pick})
+    monkeypatch.setattr(cr, "_trial_has_manif_cache", lambda dpath_trial: True)
+    waits, kills = [], []
+    monkeypatch.setattr(cr, "_spawn_render", lambda campaign, phase, trial: _TimedRender(campaign, phase, trial, waits))
+    monkeypatch.setattr(cr, "_kill_render", kills.append)
+    _set_camp(monkeypatch, n_trials_screen=1, n_trials_refine=2, trainval=False, datasets=("cub",),
+              ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=_COORDS_SIM)
+    return waits, kills
+
+
+def test_refine_entry_lets_a_non_pick_render_ride(tmp_path, monkeypatch) -> None:
+    # the last screen trial's render rides into the refine phase untouched when its coord is not a pick: the
+    # pick-copy doesn't reach its tree, and the old unconditional drain idled the GPUs for the render's
+    # duration, past the cluster's 1-hour 0%-utilization cancellation
+    waits, kills = _setup_refine_entry_render(tmp_path, monkeypatch, pick="loss.sim-cos")
+    assert cr.run_campaign("cmp_ride", "camp", None)[0]
+
+    assert kills == []
+    assert all(timeout is None for _, timeout in waits)  # only the at-most-one-in-flight waits ran
+
+
+def test_refine_entry_bounded_waits_on_the_picks_render_before_the_copy(tmp_path, monkeypatch) -> None:
+    # when the in-flight render's coord IS the refine pick, _copy_refine_picks is about to copytree the very
+    # dir it is writing -- and the copy should carry the finished stills -- so the render gets a BOUNDED wait
+    # (under the 1-hour watchdog window; killed on timeout), never an open-ended drain
+    waits, kills = _setup_refine_entry_render(tmp_path, monkeypatch, pick="loss.sim-geo")
+    assert cr.run_campaign("cmp_pickwait", "camp", None)[0]
+
+    assert kills == []  # the render finished within the bound; no kill
+    assert (("cub", "sp", "loss.sim-geo", 42), 1800) in waits  # the pick's render, bounded-waited at refine entry
+
+
+def test_refine_entry_kills_the_picks_render_past_the_bound_and_the_copy_redoes_it(tmp_path, monkeypatch) -> None:
+    # a pick's render still running when the bounded wait runs out is killed, and the copy made without its remaining
+    # stills -- which nobody has to redo by hand: the trial still owes its render (render_owed), the copy carries
+    # that, and the refine phase respawns the copy's render as it skips over the copied trial
+    waits, _ = _setup_refine_entry_render(tmp_path, monkeypatch, pick="loss.sim-geo")
+    spawned, killed = [], []
+
+    class _OutlastsTheBound(_TimedRender):
+        def wait(self, timeout=None):
+            if timeout is not None:
+                raise subprocess.TimeoutExpired("render", timeout)
+            return super().wait()
+
+    def spawn_render(campaign, phase, trial):
+        spawned.append((phase, trial))
+        return _OutlastsTheBound(campaign, phase, trial, waits)
+
+    def kill_render(render):
+        killed.append((render.phase, render.trial))
+        render.running = False
+
+    monkeypatch.setattr(cr, "_spawn_render", spawn_render)
+    monkeypatch.setattr(cr, "_kill_render", kill_render)
+    assert cr.run_campaign("cmp_pickkill", "camp", None)[0]
+
+    cos, geo = ("cub", "sp", "loss.sim-cos", 42), ("cub", "sp", "loss.sim-geo", 42)
+    assert killed == [("screen", geo)]
+    # the two screen trials' renders, then the copied pick's -- redone in the refine tree -- ahead of the top-up seed's
+    assert spawned == [("screen", cos), ("screen", geo), ("refine", geo), ("refine", ("cub", "sp", "loss.sim-geo", 43))]
+
+
 def test_run_campaign_refine_prunes_removed_seed(tmp_path, monkeypatch) -> None:
     # a relaunch that lowers n_trials_refine (3 -> 2) deletes the dropped seed's trial from each refine pick, records
     # the shrunk seed list there and reselects the picks over the trials they have left; nothing new runs, and the
@@ -2836,9 +3027,11 @@ def test_run_campaign_live_edit_removes_items_between_trials(tmp_path, monkeypat
     assert "geo" not in (tmp_path / "cmp_live_rm" / "_phase" / "screen" / "manifest.log").read_text(encoding="utf-8")
 
 
-def test_run_campaign_live_edit_waits_on_the_render_before_pruning(tmp_path, monkeypatch) -> None:
+def test_run_campaign_live_edit_kills_the_render_before_pruning_its_trial(tmp_path, monkeypatch) -> None:
     # the render of the trial that just finished overlaps the next round's re-plan: an edit that drops that trial (here
-    # its seed) would delete the dir it is rendering from, so the runner waits for the render before applying the plan
+    # its seed) deletes the dir it is rendering from, so the runner kills the render before applying the plan -- killed,
+    # not waited out: a blocking wait idles the GPUs for the render's duration, past the cluster's 1-hour
+    # 0%-utilization cancellation, and the render's output goes with the dir anyway
     scheduled = _setup_completing_campaign(tmp_path, monkeypatch)
     camp = dict(n_trials_refine=None, trainval=False, datasets=("cub",),
                 ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=_BASE_COORD)
@@ -2846,18 +3039,27 @@ def test_run_campaign_live_edit_waits_on_the_render_before_pruning(tmp_path, mon
     monkeypatch.setattr(cr, "_trial_has_manif_cache", lambda dpath_trial: True)
 
     waited = []  # (rendered trial, whether its dir still stood) at the first wait on each render
+    killed = []  # same, at each _kill_render
 
     class _Render:
         pid = 1234
-        def __init__(self, trial_rel): self.trial_rel, self.running = trial_rel, True
+        def __init__(self, campaign, phase, trial):
+            self.campaign, self.phase, self.trial, self.running = campaign, phase, trial, True
+            self.trial_rel = cr._render_trial_rel(campaign, phase, trial)
         def poll(self): return None if self.running else 0
-        def wait(self):
+        def wait(self, timeout=None):
             if self.running:
                 waited.append((self.trial_rel, (tmp_path / self.trial_rel).exists()))
             self.running = False
             return 0
         def terminate(self): pass
-    monkeypatch.setattr(cr, "_spawn_render", lambda trial_rel: _Render(trial_rel))
+    monkeypatch.setattr(cr, "_spawn_render", lambda campaign, phase, trial: _Render(campaign, phase, trial))
+
+    def _fake_kill_render(render):
+        killed.append((render.trial_rel, (tmp_path / render.trial_rel).exists()))
+        render.running = False
+
+    monkeypatch.setattr(cr, "_kill_render", _fake_kill_render)
 
     fake_ok = cr._run_trial_subprocess
 
@@ -2871,7 +3073,8 @@ def test_run_campaign_live_edit_waits_on_the_render_before_pruning(tmp_path, mon
 
     assert scheduled == [("sp", "base", "cub", 42), ("sp", "base", "cub", 43)]
     rel = "cmp_live_wait/_phase/screen/_dataset/cub/_arm/sp/_coord/base/_trial/"
-    assert waited == [(rel + "1", True), (rel + "2", True)]
+    assert waited == [(rel + "1", True)]  # only the at-most-one-in-flight wait before seed 43's render spawned
+    assert killed == [(rel + "2", True)]  # the dropped seed's render: killed before its dir went, never waited out
     assert not (tmp_path / rel / "2").exists()
     assert (tmp_path / rel / "1" / "trial_metadata.json").exists()
 

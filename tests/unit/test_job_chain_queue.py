@@ -627,8 +627,8 @@ def test_a_render_cut_off_with_an_earlier_chain_is_owed_to_the_next(camp, slurm,
     worker = Worker(pool_2)
     fpath_meta, spawned = launch.dpath_trial / "trial_metadata.json", []
     render = "import json, sys; meta = json.load(open(sys.argv[1])); meta['render_owed'] = False; json.dump(meta, open(sys.argv[1], 'w'))"
-    def spawn_render(trial_rel):  # stands in for the render: its last step, done
-        spawned.append(trial_rel)
+    def spawn_render(campaign, phase, trial):  # stands in for the render: its last step, done
+        spawned.append(cr._render_trial_rel(campaign, phase, trial))
         return subprocess.Popen([sys.executable, "-c", render, str(fpath_meta)], start_new_session=True)
     monkeypatch.setattr(cr, "_spawn_render", spawn_render)
     monkeypatch.setattr(worker, "_attempt", lambda launch: pytest.fail("a trial that is complete is not trained again"))

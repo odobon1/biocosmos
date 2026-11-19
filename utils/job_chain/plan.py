@@ -29,10 +29,10 @@ worker takes it, never deriving a plan of its own. What can be due (advance):
 A plan that changes under running trials (_replan). Trials the new plan drops -- an arm, coord, dataset or seed taken
 out of the yaml, a refine pick superseded by a new screening best -- are marked first, so nobody claims one any
 more, and the new plan waits, the old one in force, until none of them is in an owner's hands: their dirs are
-about to be deleted, and campaign_runner too finishes its running trial (and that trial's render) before it applies
-an edit. What a plan adds needs no such wait. A phase planned again is reopened, and the phases after it are held
-until it is complete again and they have been planned again over its results -- as an edit under campaign_runner
-sends a campaign back to its screening phase.
+about to be deleted, and campaign_runner too finishes its running trial before it applies an edit (a dropped
+trial's render it kills rather than waits out: campaign_runner._reconcile_render). What a plan adds needs no such
+wait. A phase planned again is reopened, and the phases after it are held until it is complete again and they have
+been planned again over its results -- as an edit under campaign_runner sends a campaign back to its screening phase.
 
     queue.json    {"rev", "rejected", "campaigns": [{"name", "campaign", "text", "rejected", "phases": {phase: None |
                   {"plan", "trials", "final", "stale"}}}]}

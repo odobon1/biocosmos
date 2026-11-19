@@ -438,7 +438,7 @@ class Worker:
             if self._stop.wait(min(1.0, config.HEARTBEAT_INTERVAL_S)):
                 self._release(trial, token, launch, "available", {"started": True})  # its render is still owed: whoever claims it next runs it
                 return 0
-        proc = cr._spawn_render(str(launch.dpath_trial.relative_to(cr.paths["artifacts"])))
+        proc = cr._spawn_render(trial.campaign, trial.phase, (trial.dataset, trial.arm, trial.coord, launch.cfg_dict["seed"]))
         queue.fenced(self.pool, trial, token, lambda state: state["owner"].update(stage="render"))
         with self._lock:
             self.render = (proc, trial, token)

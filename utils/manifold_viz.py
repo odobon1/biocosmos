@@ -370,6 +370,18 @@ def compute_umap(embeddings, cfg_umap, init):
     out = np.asarray(reducer.fit_transform(embeddings), dtype=np.float32)
     return out - out.mean(axis=0, keepdims=True)
 
+def _class_coms(proj, vals, rows):
+    """{class: CoM} of a labelled projection, given its class grouping (`_class_rows`). Each class's rows reach
+    the mean in their original order, so every CoM is bit-identical to `proj[labels == v].mean(axis=0)`."""
+    return {v: proj[r].mean(axis=0) for v, r in zip(vals, rows)}
+
+def _class_rows(labels):
+    """Group a label vector by class: (vals, counts, rows) -- the sorted classes, their sample counts, and each
+    class's row indices in ascending order. One stable sort, where a boolean mask per class costs
+    O(N * classes) label compares -- minutes per eval sweep on lepid (~94k points x ~5.7k classes)."""
+    vals, inv, counts = np.unique(labels, return_inverse=True, return_counts=True)  # vals sorted -> deterministic tie-break
+    return vals, counts, np.split(np.argsort(inv, kind="stable"), np.cumsum(counts)[:-1])
+
 def orient_proj(proj, labels, ref=None, tau=1.0):
     """
     Pin a canonical orientation for an arbitrary-frame projection (t-SNE / UMAP, whose axes and handedness
@@ -391,10 +403,9 @@ def orient_proj(proj, labels, ref=None, tau=1.0):
     eval's oriented CoMs into it (1.0 = align to the previous eval only; smaller damps drift across evals).
     Returns (oriented_proj, ref).
     """
-    labels = np.asarray(labels)
-    vals, counts = np.unique(labels, return_counts=True)  # vals sorted -> deterministic tie-break
+    vals, counts, rows = _class_rows(labels)
     order = sorted(range(len(vals)), key=lambda i: (-counts[i], vals[i]))  # classes, most populous first
-    coms = {v: proj[labels == v].mean(axis=0) for v in vals}  # this eval's raw per-class CoMs
+    coms = _class_coms(proj, vals, rows)  # this eval's raw per-class CoMs
 
     if ref is None:
         # bootstrap the canonical frame: rotate top-1 CoM onto +y, fix handedness via top-3 chirality
@@ -422,7 +433,7 @@ def orient_proj(proj, labels, ref=None, tau=1.0):
         Q = U @ Vt
 
     proj = proj @ Q
-    coms_oriented = {v: proj[labels == v].mean(axis=0) for v in vals}
+    coms_oriented = _class_coms(proj, vals, rows)
     if ref is None:
         ref = coms_oriented
     else:
@@ -442,9 +453,8 @@ def orient_pca(proj, labels, ref=None, tau=1.0):
     Same (ref, tau) contract as `orient_proj`: `ref` is the running {class: CoM} reference (None on the
     first eval), `tau` in (0, 1] EMA-mixes this eval's oriented CoMs into it. Returns (oriented_proj, ref).
     """
-    labels = np.asarray(labels)
-    vals, counts = np.unique(labels, return_counts=True)
-    coms = {v: proj[labels == v].mean(axis=0) for v in vals}
+    vals, counts, rows = _class_rows(labels)
+    coms = _class_coms(proj, vals, rows)
     if ref is not None:
         shared = [v for v in vals if v in ref]
         count_of = dict(zip(vals, counts))
@@ -455,7 +465,7 @@ def orient_pca(proj, labels, ref=None, tau=1.0):
         sign[sign == 0.0] = 1.0  # an axis with zero weighted overlap carries no evidence -> leave it
         proj = proj * sign
 
-    coms_oriented = {v: proj[labels == v].mean(axis=0) for v in vals}
+    coms_oriented = _class_coms(proj, vals, rows)
     if ref is None:
         ref = coms_oriented
     else:

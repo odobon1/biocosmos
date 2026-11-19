@@ -4,8 +4,8 @@ import numpy as np
 import torch
 from PIL import Image
 
-from utils.manifold_viz import (_eval_label, _hbeta_search, _knn, _orient, _save_gif_stream, _sparse_joint_p, _tsne_torch,
-                            compute_pca, compute_umap, orient_pca, orient_proj)
+from utils.manifold_viz import (_class_coms, _class_rows, _eval_label, _hbeta_search, _knn, _orient, _save_gif_stream,
+                            _sparse_joint_p, _tsne_torch, compute_pca, compute_umap, orient_pca, orient_proj)
 
 
 def _blob(n=300, d=16, seed=0):
@@ -120,6 +120,20 @@ def _labelled_layout(n_per=40, n_cls=5, seed=0):
 def _rot(theta):
     c, s = math.cos(theta), math.sin(theta)
     return np.array([[c, -s], [s, c]])
+
+
+def test_class_coms_equal_the_per_class_mask_mean_bitwise() -> None:
+    # the CoMs drive the orientation transform, so the grouped computation must reproduce the per-class
+    # boolean-mask mean exactly (not just closely) -- on interleaved labels, in both dtypes orientation sees
+    rng = np.random.default_rng(0)
+    labels = [f"c{i}" for i in rng.integers(0, 37, size=500)]
+    vals, counts, rows = _class_rows(labels)
+    assert list(vals) == sorted(set(labels)) and [len(r) for r in rows] == list(counts)
+    for proj in (rng.normal(size=(500, 2)).astype(np.float32), rng.normal(size=(500, 2))):
+        coms = _class_coms(proj, vals, rows)
+        assert list(coms) == list(vals)
+        for v in vals:
+            assert np.array_equal(coms[v], proj[np.asarray(labels) == v].mean(axis=0))
 
 
 def test_orient_proj_undoes_rotation_and_reflection() -> None:

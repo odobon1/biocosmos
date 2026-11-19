@@ -25,6 +25,7 @@ on disk and reads its paths from ArtifactManager; trial/checkpoint state I/O liv
 """
 
 import math
+import os
 import shutil
 
 import matplotlib
@@ -279,14 +280,22 @@ def _chkpt_dpaths(dpath_trial):
     trial (kill_thresh; trial_metadata.json's killed flag, written right after its kill eval, which is
     then its last) is complete at that eval instead. (trial_metadata.json's `complete` can't serve: the
     runner sets it only after the trial's subprocess -- the selection and aggregation included -- has
-    exited, so the trial that just finished would leave itself out.)"""
+    exited, so the trial that just finished would leave itself out.)
+
+    Any trial but this process's own (ArtifactManager.dpath_trial) must also have been through a checkpoint
+    selection (trial_metadata.json's chkpt, which a trial's own end-of-trial aggregation is the first to set, under
+    the phase's report lock): trials can finish side by side (a job chain's workers), and one whose final eval has
+    landed -- or is landing -- but whose own aggregation is still to come is not complete for anyone else yet: it
+    has no eval/sel/ for the cross-coord tables to read, and its last eval dir may still be filling."""
     dpaths_eval = sorted(dpath_eval_seq(dpath_trial).glob("*"),
                          key=lambda dpath: int(dpath.name))
     if not dpaths_eval:
         return None
     metadata = load_json(dpath_trial / "trial_metadata.json")
-    complete = int(dpaths_eval[-1].name) == metadata["n_chkpts"] or metadata["killed"]
-    return dpaths_eval if complete else None
+    if not (int(dpaths_eval[-1].name) == metadata["n_chkpts"] or metadata["killed"]):
+        return None
+    mine = dpath_trial == ArtifactManager.dpath_trial
+    return dpaths_eval if mine or metadata["chkpt"]["sel"] is not None else None
 
 def _trial_dpaths(dpath_coord):
     """The coord's trial dirs (_trial/<n>), in trial order."""
@@ -427,6 +436,7 @@ def _render_missing_stills(dpath_eval, chkpt, metadata):
             render_eval(dpath_evals, dpath_eval.name, cfg_manifold_viz, viz_context, chkpt, orient=False,
                         fname="projections_pooled.npz")
 
+@rank0
 def update_chkpt_selection(eval_groups, cfg_stats):
     """Checkpoint selection for this coord/dataset: the ONE checkpoint index every one of its trials is
     scored at, argmaxed over the across-trial MEAN Native curve rather than per trial --
@@ -589,12 +599,24 @@ def _comp_entry(scores_grp):
         "nshot": [b.lower() for b in {**nshot_map, **nshot_acc}],
     }
 
+def _has_sel(dpath_trial):
+    """Whether the trial has an eval/sel/ -- found by LISTING its eval/ dir, never by stat-ing the path: trials can
+    finish on different nodes of a shared filesystem (a job chain's workers), where a node that looked for a path
+    before it existed can go on answering "no such file" for it after another node has created it, while opening a
+    directory to list it shows what the server has (as utils.chkpt finds a trial's generations) and puts this
+    node's view of what is under it right. A trial that never got as far as an eval/ dir has none."""
+    try:
+        return "sel" in os.listdir(dpath_trial / "eval")
+    except FileNotFoundError:
+        return False
+
 def _collect_comps(group_keys, arm_coords, datasets):
     """Per eval group in `group_keys`, each (arm, coord) x dataset's completed-trial score maps, keyed
     by trial number (the trial dir name; empty dict -> no trials yet):
     comps_all[group_key][((arm, coord), dataset)][trial_num] is a _comp_entry plus 'killed' (trial_metadata.json's
     flag: the trial was killed, kill_thresh). Each group reads its own selected-checkpoint metrics file
-    (eval/sel/), whose presence is also the completion signal, same as update_metric_stats."""
+    (eval/sel/, looked for by a listing first: _has_sel), whose presence is also the completion signal, same as
+    update_metric_stats."""
     comps_all = {group_key: {} for group_key in group_keys}
     for arm, coord in arm_coords:
         for dataset in datasets:
@@ -602,6 +624,8 @@ def _collect_comps(group_keys, arm_coords, datasets):
             comps = {group_key: {} for group_key in group_keys}
             if (dpath_coord / "_trial").exists():
                 for dpath_trial in _trial_dpaths(dpath_coord):
+                    if not _has_sel(dpath_trial):
+                        continue
                     for group_key in group_keys:
                         fpath_metrics = fpath_eval_scores(dpath_trial / "eval" / "sel", group_key)
                         if fpath_metrics.exists():
@@ -645,7 +669,7 @@ def _collect_hw(arm_coords, datasets):
             trials = {}
             if (dpath_coord / "_trial").exists():
                 for dpath_trial in _trial_dpaths(dpath_coord):
-                    if (dpath_trial / "eval/sel/scores.json").exists():
+                    if _has_sel(dpath_trial) and (dpath_trial / "eval/sel/scores.json").exists():
                         meta = load_json(dpath_trial / "trial_metadata.json")
                         trials[dpath_trial.name] = {
                             "Time Trial": float(meta["runtime"]["trial"]),
@@ -703,7 +727,7 @@ def _collect_scales(arm_coords, datasets):
             trials = {}
             if (dpath_coord / "_trial").exists():
                 for dpath_trial in _trial_dpaths(dpath_coord):
-                    if (dpath_trial / "eval/sel/scores.json").exists():
+                    if _has_sel(dpath_trial) and (dpath_trial / "eval/sel/scores.json").exists():
                         trials[dpath_trial.name] = {**_trial_scales(dpath_trial),
                                                     "killed": load_json(dpath_trial / "trial_metadata.json")["killed"]}
             scales_by[((arm, coord), dataset)] = trials

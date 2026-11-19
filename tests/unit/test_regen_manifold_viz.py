@@ -105,9 +105,12 @@ def test_render_trial_leaves_unselected_trials_alone(tmp_path, monkeypatch) -> N
 def test_render_trial_full_render_drops_the_embeddings_when_not_stored(tmp_path, monkeypatch) -> None:
     # store_cache false: the full render's UMAP fits are the raw embeddings' last consumer, so its final step
     # deletes every eval's embs.npz -- the projections stay (any eval's stills remain re-renderable), as do the
-    # stills and the sel/best copies. A partial render (no_evo here) leaves the embeddings for the half it skipped
+    # stills and the sel/best copies. A partial render (no_evo here) leaves the embeddings for the half it skipped.
+    # The full render is also what a runner's post-trial render is: at its end the trial is owed one no longer
+    # (render_owed, which a runner reads at its next launch to redo a render that was cut off)
     dpath_trial, _ = _stub_render(tmp_path, monkeypatch)
     cfg = {"pooled": {"enabled": False}, "store_cache": False, "stills": "all"}
+    render_owed = lambda: json.loads((dpath_trial / "trial_metadata.json").read_text())["render_owed"]
 
     dpath_evals = dpath_trial / "eval" / "all"
     for idx in ("1", "2"):
@@ -115,12 +118,13 @@ def test_render_trial_full_render_drops_the_embeddings_when_not_stored(tmp_path,
             fpath = dpath_evals / idx / "viz" / sub
             fpath.parent.mkdir(parents=True, exist_ok=True)
             fpath.write_text(f"eval{idx}")
-    (dpath_trial / "trial_metadata.json").write_text(json.dumps({"chkpt": {"sel": 2, "best": 1}}))
+    (dpath_trial / "trial_metadata.json").write_text(json.dumps({"chkpt": {"sel": 2, "best": 1}, "render_owed": True}))
 
     rmv.render_trial(dpath_trial, skip_evo=True, cfg_manifold_viz=cfg)
-    assert (dpath_evals / "1" / "viz" / "cache" / "embs.npz").exists()
+    assert (dpath_evals / "1" / "viz" / "cache" / "embs.npz").exists() and render_owed() is True
 
     rmv.render_trial(dpath_trial, cfg_manifold_viz=cfg)
+    assert render_owed() is False
     for idx in ("1", "2"):
         assert not (dpath_evals / idx / "viz" / "cache" / "embs.npz").exists()
         assert (dpath_evals / idx / "viz" / "cache" / "projections.npz").exists()

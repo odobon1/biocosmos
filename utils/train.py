@@ -1,5 +1,6 @@
 from dataclasses import asdict
 import math
+import os
 import time
 import random
 import numpy as np
@@ -333,6 +334,17 @@ def arm_lock(dpath_arm):
     reentrant: never nest two holds in one process. Released by the OS if the holder dies."""
     return dir_lock(dpath_arm)
 
+def report_lock(dpath_phase):
+    """Exclusive flock on a phase dir's .report.lock, held by a trial process across its end-of-trial reselection +
+    aggregation (train.run_training) and by a pool's close-out of the phase, which re-renders its tables from disk
+    (utils.job_chain.plan). Each of those reads
+    "every trial that is in" and rewrites files the whole phase shares (coord_summary/, arm_summary/,
+    dataset_summary/, phase_summary/), so trials finishing together -- one phase run by several workers
+    (utils.job_chain) -- take turns, and the last to finish aggregates over all of them. Its own lock file, not
+    the phase dir's .lock: that one is a leaf every checkpoint takes (update_json), and must never wait out an
+    aggregation. Taken outside the arm's lock (arm_lock), never inside it."""
+    return dir_lock(dpath_phase, ".report.lock")
+
 class ArtifactManager:
 
     dpath_phase = None
@@ -363,11 +375,12 @@ class ArtifactManager:
         ArtifactManager.dpath_eval_final = dpath_eval_seq(ArtifactManager.dpath_trial) / str(cfg_train.n_chkpts)
         ArtifactManager.dpath_model_checkpoint = ArtifactManager.dpath_trial / "chkpts/in_progress"
 
-        # A trial with a checkpoint resumes from it (utils.chkpt.resume_point). A trial dir WITHOUT one is restarted
-        # from scratch (create_trial_dirs wipes it) only when it never got anywhere. trial_metadata.json's progress
-        # is written once a checkpoint has committed (TrainPipeline._checkpoint_commit), so progress past zero with
-        # no checkpoint to show for it means the checkpoint has gone missing -- deleted, unreadable, on storage that
-        # is misbehaving -- and that is no grounds for deleting the rest of the trial: it is reported and left alone.
+        # A trial with a checkpoint resumes from it (utils.chkpt.resume_point). A trial WITHOUT one starts from
+        # scratch, and only if no launch ever initialized it or it verifiably never committed a checkpoint
+        # (create_trial_dirs decides that, and never deletes anything).
+        # trial_metadata.json's progress is written once a checkpoint has committed (TrainPipeline._checkpoint_commit),
+        # so progress past zero with no checkpoint to show for it means the checkpoint has gone missing -- deleted,
+        # unreadable, on storage that is misbehaving -- which is reported here, by name, on every rank.
         point = chkpt.resume_point(ArtifactManager.dpath_model_checkpoint)
         if point is None and ArtifactManager.fpath_metadata_trial.exists():
             n_samps_seen = load_json(ArtifactManager.fpath_metadata_trial)["progress"]["n_samps_seen"]
@@ -383,12 +396,39 @@ class ArtifactManager:
     @staticmethod
     @rank0
     def create_trial_dirs():
+        """Initialize a trial that starts from scratch: one no launch has initialized before, or one that was
+        initialized and never committed a checkpoint (it died first: during model load, the base eval, or -- a
+        trainval trial -- its first checkpoint interval), which is restarted in place: its files are written over
+        and its logs appended to. Nothing is ever deleted here. Any other trial without a resume point (set_paths)
+        is uncertain state, whatever its trial_metadata.json says or doesn't (missing, zero progress): its checkpoint
+        may be deleted, unreadable, or merely not visible from this node yet (a shared filesystem can answer a stat
+        or a listing from a stale cache) -- it is left as it is, and the launch fails.
+
+        Both decisions are made by operations the server answers, so neither rests on this node's cached view.
+        Whether the trial was initialized before: by creating its logs/ dir, the first thing every initialization
+        makes and nothing removes -- os.mkdir fails on a dir that exists even where the cached view says there is
+        none. Whether an initialized trial never committed: by REMOVING its fresh marker (utils.chkpt.FRESH, put
+        back for the new start), which initialization leaves and every commit removes before it publishes -- the
+        removal succeeds only if the server still had it. The trial dir itself may already be there -- the
+        launcher's crash logs (errors/, error.log) of an attempt that died before it got this far."""
         if ArtifactManager.resuming:
             return
-        # a leftover dir that never reached a checkpoint (set_paths) is restarted clean
-        shutil.rmtree(ArtifactManager.dpath_trial, ignore_errors=True)
-        for subdir in ("logs", "chkpts/in_progress"):
-            (ArtifactManager.dpath_trial / subdir).mkdir(parents=True)
+        ArtifactManager.dpath_trial.mkdir(parents=True, exist_ok=True)
+        fpath_fresh = ArtifactManager.dpath_model_checkpoint / chkpt.FRESH
+        try:
+            os.mkdir(ArtifactManager.dpath_trial / "logs")
+        except FileExistsError:
+            try:
+                os.unlink(fpath_fresh)
+            except FileNotFoundError:
+                raise chkpt.ChkptError(
+                    f"{ArtifactManager.dpath_trial} was initialized by an earlier launch but holds no checkpoint to resume "
+                    f"from under {ArtifactManager.dpath_model_checkpoint}, and is not marked as never having committed one "
+                    f"({chkpt.FRESH}) -- its state is uncertain, so it is left as it is and not restarted. To rerun the "
+                    f"trial from scratch, delete the trial dir."
+                ) from None
+        ArtifactManager.dpath_model_checkpoint.mkdir(parents=True, exist_ok=True)
+        fpath_fresh.touch()
 
     @staticmethod
     @rank0
@@ -638,6 +678,7 @@ class ArtifactManager:
                 "datetime_start": now,
                 "datetime_last_seen": now,
                 "complete": False,
+                "render_owed": False,  # the trial is complete and its post-trial render still to be done: set with `complete` (campaign_runner._mark_trial_complete), cleared by the render at its end (tools.regen_manifold_viz.render_trial)
                 "n_chkpts": n_chkpts,  # the final eval's index: the trial's evals are all in once eval/all/<n_chkpts> is (report._chkpt_dpaths)
                 "chkpt": {"sel": None, "best": None},  # eval indices behind eval/sel and eval/best, set by report.update_chkpt_selection
                 "killed": killed,
@@ -823,6 +864,10 @@ class ArtifactManager:
 
     @staticmethod
     def load_rng_state(rank):
+        """Rank `rank`'s RNG states as the resume checkpoint saved them -- or None where it holds none for that rank:
+        it was written by a run on fewer GPUs (a job chain's sessions need not have the same number)."""
+        if f"rng_state_rank{rank}.pt" not in load_json(ArtifactManager.dpath_resume / chkpt.MANIFEST)["files"]:
+            return None
         return torch.load(
             ArtifactManager.dpath_resume / f"rng_state_rank{rank}.pt",
             map_location="cpu",

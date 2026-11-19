@@ -44,7 +44,7 @@ from utils.manifold_viz import (compute_umap_eval, compute_umap_projections, com
                              render_evolution, render_test_eval, VizContext, _eval_marks, _ordered_eval_dirs)
 from utils.report import coord_complete, update_best_coord, update_test_best_coord
 from utils.train import ArtifactManager, arm_lock, copy_viz, dpath_eval_seq, dpath_viz_cache, dpath_viz_dyn, dpath_viz_plots
-from utils.utils import load_json
+from utils.utils import load_json, update_json
 from utils.paths import paths
 
 
@@ -170,6 +170,12 @@ def render_trial(dpath_trial, evo_only=False, skip_evo=False, cfg_manifold_viz=N
             fpath_embs = dpath_viz_cache(d) / "embs.npz"
             if fpath_embs.exists():
                 fpath_embs.unlink()
+
+    # a FULL render is this trial's post-trial render done: no runner owes it one any more (a runner whose render
+    # was cut off before this line redoes it at its next launch -- campaign_runner._mark_trial_complete)
+    if not (evo_only or skip_evo):
+        with update_json(dpath_trial / "trial_metadata.json") as metadata_trial:
+            metadata_trial["render_owed"] = False
 
 def render_campaign(campaign, evo_only=False, skip_evo=False, cfg_manifold_viz=None):
     """Re-render every trial in a campaign, sweeping each phase's planned matrix from its phase_metadata.json

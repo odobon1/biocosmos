@@ -57,12 +57,12 @@ def atomic_write(fpath, mode="wb", encoding=None):
         raise
 
 @contextmanager
-def dir_lock(dpath):
+def dir_lock(dpath, name=".lock"):
     """Exclusive flock on `dpath`/.lock, held for the with-block: the one locking convention of the artifact tree
     (utils.train.arm_lock, update_json). Not reentrant: never nest two holds of one dir in one process. Released
-    by the OS if the holder dies."""
+    by the OS if the holder dies. `name`: a second, independent lock file of the same dir (utils.train.report_lock)."""
     import fcntl  # Unix-only; imported here so the module stays importable on Windows
-    with open(dpath / ".lock", "w") as lockf:
+    with open(dpath / name, "w") as lockf:
         fcntl.flock(lockf, fcntl.LOCK_EX)
         yield
 

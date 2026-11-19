@@ -1,5 +1,6 @@
 import sys
 import random
+from contextlib import contextmanager, nullcontext
 import time
 import numpy as np
 import torch
@@ -23,7 +24,7 @@ from utils.data import spawn_dataloader, spawn_partition_data
 from utils.loss import configure_phylo_targs, Criterion, sep_logit_scalars, sim_grad_entropies_actual
 from utils.eval import EvaluationPipeline
 from utils.manifold_viz import compute_projections, compute_pooled_projections
-from utils.train import TrialData, ArtifactManager, dpath_eval_seq, dpath_viz_cache, parse_scores
+from utils.train import TrialData, ArtifactManager, dpath_eval_seq, dpath_viz_cache, parse_scores, report_lock
 from utils.report import (
     plot_metrics,
     update_metric_stats,
@@ -104,6 +105,21 @@ def kill_chkpt(cfg):
     # rounded first so float noise (0.7 * 10 = 7.000000000000001) can't push the ceiling one eval late
     return math.ceil(round(kill_thresh * cfg.n_chkpts, 6))
 
+
+@contextmanager
+def _rng_untouched():
+    """Run an eval so that it leaves no trace on the random number generators: their states -- the four a checkpoint
+    saves (ArtifactManager.save_rng_states) -- are put back on the way out. What an eval draws varies with things
+    the training run must not depend on: a base eval computed here draws where one loaded from base_eval_cache/
+    does not, and so do a viz trial's projections and an eval loader's first iterator. With every eval run this
+    way the training stream is the seed's alone -- the same trial trains the same whether its base eval ran or
+    was cached."""
+    rng = (torch.get_rng_state(), torch.cuda.get_rng_state_all(), np.random.get_state(), random.getstate())
+    yield
+    torch.set_rng_state(rng[0])
+    torch.cuda.set_rng_state_all(rng[1])
+    np.random.set_state(rng[2])
+    random.setstate(rng[3])
 
 class TrainPipeline:
     """DDP rank discipline: every undecorated method is entered by ALL ranks and may run
@@ -257,6 +273,35 @@ class TrainPipeline:
     def _record_eval(self, eval_metrics, time_eval):
         self.data.eval_metrics = eval_metrics
         self.data.time_eval = time_eval
+
+    def _restore_rng(self):
+        """Put this rank's RNG states back where the resume checkpoint has them (ArtifactManager.save_rng_states).
+        The checkpoint may be from a run on another number of GPUs (a job chain's sessions need not have the same):
+        a rank it holds no state for keeps the state it has, and of the GPU generators it holds -- one per GPU of
+        the run that wrote it -- those this run has are restored."""
+        rng = ArtifactManager.load_rng_state(self._local_rank)
+        if rng is None:
+            return
+        torch.set_rng_state(rng["rng_cpu"])
+        torch.cuda.set_rng_state_all(rng["rng_cuda"][:torch.cuda.device_count()])
+        np.random.set_state(rng["rng_numpy"])
+        random.setstate(rng["rng_random"])
+
+    def _stop_requested(self):
+        """Whether a stop has been requested (utils.stop; always False with the mechanism off), as one answer for
+        every rank. Each rank polls the stop file for itself, and a request can land between two ranks' polls of the
+        same batch -- so what the ranks saw is reduced (COLLECTIVE), and they stop at the same batch or train on
+        together."""
+        if not stop_enabled():
+            return False
+        seen = torch.tensor(stop_requested(), device=self.cfg.device, dtype=torch.int32)
+        dist.all_reduce(seen, op=dist.ReduceOp.MAX)
+        return bool(seen.item())
+
+    @rank0
+    def _print_stop(self, idx_batch):
+        print(f"\nStop requested: checkpointed at {self.n_samps_seen:,} samples (batch {idx_batch + 1} of this "
+              f"pass); exiting unfinished -- the next launch resumes here.", flush=True)
 
     def _kill_verdict(self, eval_metrics):
         """Whether the trial is killed at this train-time eval (kill_thresh): no eval so far, this one
@@ -426,7 +471,7 @@ class TrainPipeline:
             self.eval_pipe,
             eval_groups(self.cfg.reporting),
             header=header,
-            banner_suffix=f"[{self.cfg.idx_trial}/{self.cfg.n_trials_total}] ({self.cfg.campaign}/{self.cfg.phase}/{self.cfg.dataset}/{self.cfg.arm}/{self.cfg.coord}/{self.cfg.seed})",
+            banner_suffix=f"[{self.cfg.idx_trial}/{self.cfg.n_trials_total}] ({self.cfg.campaign}/{self.cfg.phase}/{self.cfg.dataset}/{self.cfg.arm}/{self.cfg.coord}/{self.cfg.idx_seed + 1})",
             n_samps_seen=self.n_samps_seen,
             time_eval=self.data.time_eval,
             time_eval_avg=self.time_tracker.mean("eval"),
@@ -564,38 +609,39 @@ class TrainPipeline:
             # BASE EVAL
 
             if self._resume_state is None and self.eval_enabled:
-                cached = ArtifactManager.load_base_eval_cache(self.cfg, require_projections=self._manifold_viz, require_embs=self._manifold_viz)  # @rank0; None elsewhere
-                # single-source the hit/miss decision: a concurrent campaign's cache write landing between
-                # independent per-rank reads would split the branch, and the miss branch enters collective
-                # ops (evaluate / sharded t-SNE) that every rank must join. On a hit rank 0 also runs the
-                # loss-side pass over the entry's cached base embeddings (collective-free) -- the base eval's
-                # loss_raw / sim_targ under THIS trial's loss config, which the entry cannot carry (its combo
-                # key excludes the loss) -- and the small eval_metrics dict is broadcast; the bulky
-                # projections/embs stay on rank 0, the only rank that writes base/.
-                sync = [None]
-                if cached is not None:
-                    loss_inputs = {
-                        partition: {k: v.to(self.modelw.device) if torch.is_tensor(v) else v for k, v in inputs.items()}
-                        for partition, inputs in cached["loss_inputs"].items()
-                    }
-                    sync[0] = {"scores": parse_scores(cached["metrics"]["scores"]),
-                               **self.eval_pipe.loss_metrics(self.modelw, loss_inputs)}
-                dist.broadcast_object_list(sync, src=0)
-                hit = sync[0] is not None
-                if hit:
-                    eval_metrics = sync[0]
-                    time_eval = None  # cached base eval was not run; don't pollute eval-time mean
-                    entry = cached
-                else:
-                    eval_metrics, time_eval, eval_bundles, loss_inputs = self.eval_pipe.evaluate(
-                        self.modelw,
-                        collect_eval_bundles=self._manifold_viz,
-                        collect_loss_inputs=True,
-                    )
-                    if self._manifold_viz:
-                        self._viz_eval(eval_bundles, 0)  # projections (+ embs if pooled) straight into the base eval dir
-                    entry = ArtifactManager.save_base_eval_cache(self.cfg, eval_metrics, loss_inputs)  # rank0 gets the entry back; None elsewhere
-                self._write_base_eval(entry, eval_metrics)  # base -> eval/all/0 (uniform member of the eval sequence)
+                with _rng_untouched():  # computed or cached, the base eval leaves the training stream where it was
+                    cached = ArtifactManager.load_base_eval_cache(self.cfg, require_projections=self._manifold_viz, require_embs=self._manifold_viz)  # @rank0; None elsewhere
+                    # single-source the hit/miss decision: a concurrent campaign's cache write landing between
+                    # independent per-rank reads would split the branch, and the miss branch enters collective
+                    # ops (evaluate / sharded t-SNE) that every rank must join. On a hit rank 0 also runs the
+                    # loss-side pass over the entry's cached base embeddings (collective-free) -- the base eval's
+                    # loss_raw / sim_targ under THIS trial's loss config, which the entry cannot carry (its combo
+                    # key excludes the loss) -- and the small eval_metrics dict is broadcast; the bulky
+                    # projections/embs stay on rank 0, the only rank that writes base/.
+                    sync = [None]
+                    if cached is not None:
+                        loss_inputs = {
+                            partition: {k: v.to(self.modelw.device) if torch.is_tensor(v) else v for k, v in inputs.items()}
+                            for partition, inputs in cached["loss_inputs"].items()
+                        }
+                        sync[0] = {"scores": parse_scores(cached["metrics"]["scores"]),
+                                   **self.eval_pipe.loss_metrics(self.modelw, loss_inputs)}
+                    dist.broadcast_object_list(sync, src=0)
+                    hit = sync[0] is not None
+                    if hit:
+                        eval_metrics = sync[0]
+                        time_eval = None  # cached base eval was not run; don't pollute eval-time mean
+                        entry = cached
+                    else:
+                        eval_metrics, time_eval, eval_bundles, loss_inputs = self.eval_pipe.evaluate(
+                            self.modelw,
+                            collect_eval_bundles=self._manifold_viz,
+                            collect_loss_inputs=True,
+                        )
+                        if self._manifold_viz:
+                            self._viz_eval(eval_bundles, 0)  # projections (+ embs if pooled) straight into the base eval dir
+                        entry = ArtifactManager.save_base_eval_cache(self.cfg, eval_metrics, loss_inputs)  # rank0 gets the entry back; None elsewhere
+                    self._write_base_eval(entry, eval_metrics)  # base -> eval/all/0 (uniform member of the eval sequence)
                 if time_eval is not None:
                     self.time_tracker.add("eval", time_eval)
                 self._record_eval(eval_metrics, time_eval)
@@ -604,11 +650,7 @@ class TrainPipeline:
             elif self._resume_state is not None:
                 # Resuming from base-eval checkpoint (no training done yet): restore RNG before epoch loop
                 if self._resume_state["idx_epoch"] == 0 and self._resume_state["idx_batch"] == -1:
-                    rng = ArtifactManager.load_rng_state(self._local_rank)
-                    torch.set_rng_state(rng["rng_cpu"])
-                    torch.cuda.set_rng_state_all(rng["rng_cuda"])
-                    np.random.set_state(rng["rng_numpy"])
-                    random.setstate(rng["rng_random"])
+                    self._restore_rng()
                     self._resume_state = None
 
             for _ in range(self.cfg.n_passes - self.idx_epoch):
@@ -655,11 +697,7 @@ class TrainPipeline:
                         and idx_batch <= self._resume_state["idx_batch"]
                     ):
                         if idx_batch == self._resume_state["idx_batch"]:
-                            rng = ArtifactManager.load_rng_state(self._local_rank)
-                            torch.set_rng_state(rng["rng_cpu"])
-                            torch.cuda.set_rng_state_all(rng["rng_cuda"])
-                            np.random.set_state(rng["rng_numpy"])
-                            random.setstate(rng["rng_random"])
+                            self._restore_rng()
                             self._resume_state = None
                         continue
 
@@ -724,14 +762,15 @@ class TrainPipeline:
                         if threshold_hit // self.cfg.chkpt_interval < self.cfg.n_chkpts:
                             # TRAIN-TIME EVAL
                             if self.eval_enabled:
-                                eval_metrics, time_eval, eval_bundles, _ = self.eval_pipe.evaluate(
-                                    self.modelw,
-                                    loss_flag=True,
-                                    collect_eval_bundles=self._manifold_viz,
-                                )
-                                self.time_tracker.add("eval", time_eval)
-                                self._record_eval(eval_metrics, time_eval)
-                                self._save_mid_eval(threshold_hit, eval_bundles)
+                                with _rng_untouched():
+                                    eval_metrics, time_eval, eval_bundles, _ = self.eval_pipe.evaluate(
+                                        self.modelw,
+                                        loss_flag=True,
+                                        collect_eval_bundles=self._manifold_viz,
+                                    )
+                                    self.time_tracker.add("eval", time_eval)
+                                    self._record_eval(eval_metrics, time_eval)
+                                    self._save_mid_eval(threshold_hit, eval_bundles)
                                 # KILL CHECK (kill_thresh): a trial that has not beaten its base eval by
                                 # this checkpoint ends here -- this checkpoint is its final one (plots,
                                 # trial_metadata.json's killed: true) and the final eval below is skipped
@@ -746,17 +785,16 @@ class TrainPipeline:
                         self.timer_train.start()
                         pbar.refresh()
 
-                    # REQUESTED STOP (opt-in: utils.stop) -- honored here, at a batch boundary, after whatever eval +
-                    # checkpoint this batch owed: the state is saved as a checkpoint a resume picks up mid-pass (no
-                    # eval, no plots; the eval schedule, the kill check and the stop thresholds are untouched), unless
-                    # this batch's own checkpoint just saved it, and the trial exits unfinished. A killed trial is
-                    # over already and runs out instead.
-                    if stop_requested() and not self._killed:
+                    # REQUESTED STOP (opt-in: utils.stop) -- honored here, at a batch boundary (the same one on every
+                    # rank: _stop_requested), after whatever eval + checkpoint this batch owed: the state is saved as
+                    # a checkpoint a resume picks up mid-pass (no eval, no plots; the eval schedule, the kill check
+                    # and the stop thresholds are untouched), unless this batch's own checkpoint just saved it, and
+                    # the trial exits unfinished. A killed trial is over already and runs out instead.
+                    if self._stop_requested() and not self._killed:
                         pbar.clear()
                         if self._n_batches_chkpt != self.n_batches_seen:
                             self._checkpoint(header=None, idx_batch=idx_batch, stop=True)
-                        print(f"\nStop requested: checkpointed at {self.n_samps_seen:,} samples (batch {idx_batch + 1} of this "
-                              f"pass); exiting unfinished -- the next launch resumes here.", flush=True)
+                        self._print_stop(idx_batch)
                         raise TrialStopped
 
                     if self._killed or self.n_samps_seen >= self.samps_stop:
@@ -839,10 +877,6 @@ def _deliver_base_model(cfg, modelw, mem):
 
 def run_training(cfg):
     local_gpu_rank, device = setup_ddp(cfg.hw.pg_timeout)
-    if stop_enabled() and dist.get_world_size() > 1:
-        # the ranks would each have to see the request at the same batch, which takes a collective this does not run
-        raise RuntimeError("BC_STOP_FILE (checkpoint-and-stop, utils.stop) supports single-GPU trials only; "
-                           f"this one has {dist.get_world_size()} ranks. Unset it to run multi-GPU.")
     start_ram_peak_tracker(cfg.hw.ram_poll_interval)
     cfg.device = device  # set local device
     seed_libs(cfg.seed)
@@ -901,16 +935,18 @@ def run_training(cfg):
     else:
         cfg_stats = get_config_stats()  # stats.yaml is render-time only: read live, not frozen into the campaign
         groups = eval_groups(cfg.reporting)  # the eval groups the campaign has in play (frozen)
-        # reselects this coord/dataset's checkpoint over ALL its completed trials (this one included) and
-        # rewrites their eval/sel/, so the aggregates below see the current selection
-        update_chkpt_selection(groups, cfg_stats)
-        update_metric_stats(groups, cfg_stats)
-        # this trial's arm's (arm_summary) and dataset's (dataset_summary) pngs refresh at every trial completion,
-        # over whatever trials are in -- mid-sweep their rows carry different trial counts, each row naming its
-        # own; the phase workbooks (phase_summary) alone wait for the seed to complete across the whole matrix
-        update_arm_metrics(cfg.dataset, cfg.arm, groups, cfg_stats)
-        update_dataset_metrics(cfg.dataset, groups, cfg_stats)
-        if seed_sweep_complete(cfg.idx_seed + 1):
-            update_phase_metrics(groups, cfg_stats)
+        # one trial's aggregation at a time, phase-wide (the updates are rank 0's alone, and so is the lock)
+        with report_lock(ArtifactManager.dpath_phase) if dist.get_rank() == 0 else nullcontext():
+            # reselects this coord/dataset's checkpoint over ALL its completed trials (this one included) and
+            # rewrites their eval/sel/, so the aggregates below see the current selection
+            update_chkpt_selection(groups, cfg_stats)
+            update_metric_stats(groups, cfg_stats)
+            # this trial's arm's (arm_summary) and dataset's (dataset_summary) pngs refresh at every trial completion,
+            # over whatever trials are in -- mid-sweep their rows carry different trial counts, each row naming its
+            # own; the phase workbooks (phase_summary) alone wait for the seed to complete across the whole matrix
+            update_arm_metrics(cfg.dataset, cfg.arm, groups, cfg_stats)
+            update_dataset_metrics(cfg.dataset, groups, cfg_stats)
+            if seed_sweep_complete(cfg.idx_seed + 1):
+                update_phase_metrics(groups, cfg_stats)
 
     cleanup_ddp()

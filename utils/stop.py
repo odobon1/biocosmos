@@ -12,12 +12,13 @@ never reaches the campaign runner. Each ending is therefore also a marker line o
 captures for crash classification (campaign_runner._classify_crash); the runner turns the marker back into the same
 exit code for its own caller. exit_protocol does the trial-side (and runner-side) half.
 
-Requesting a stop. BC_STOP_FILE names a file; the stop is requested for as long as that file exists. A trial process
-polls it at every batch boundary (stop_requested; train.py). The campaign runner also takes SIGUSR1 as a request
+Requesting a stop. BC_STOP_FILE names a file; the stop is requested for as long as that file exists. A trial's
+ranks poll it at every batch boundary and agree on what they saw, so a multi-GPU trial stops at one batch on every
+rank (stop_requested; train.TrainPipeline._stop_requested). The campaign runner also takes SIGUSR1 as a request
 (install_stop_handler: the handler only sets a flag) and passes it on to the running trial by creating the file
 (relay_stop). Requests are idempotent -- any number of signals, or touches of the file, stop the run once. The file
 should be node-local (a trial and its runner always share a node): on a shared filesystem a newly created path can
-stay invisible to a process already polling it. Single-GPU only (enforced: train.run_training, campaign_runner.main).
+stay invisible to a process already polling it.
 
 Stdlib-only, so campaign_trial_runner can import it before anything heavy.
 """

@@ -1,5 +1,7 @@
 import json
 import math
+import os
+from pathlib import Path
 import shutil
 
 import matplotlib.pyplot as plt
@@ -140,11 +142,14 @@ def test_stats_are_rendered_only_for_the_eval_groups_in_play(tmp_path, monkeypat
     assert sorted(p.name for p in (tmp_path / "coord_summary").iterdir()) == ["scores_agg.json", "scores_trials.json"]
 
 
-def _write_trial_evals(dpath_trial, chkpt_scores, n_chkpts=None, killed=False):
+def _write_trial_evals(dpath_trial, chkpt_scores, n_chkpts=None, killed=False, selected=True):
     """A trial's per-checkpoint eval files: chkpt_scores[i] = (comp.map.all, comp.acc.i2t) at
-    checkpoint i, index 0 being the base eval; plus its trial_metadata.json (n_chkpts, killed, an unset
-    chkpt). n_chkpts defaults to the last written index, i.e. a completed trial; pass a larger one to
-    leave the trial short of its final eval -- or, with killed=True, a trial killed at that last eval."""
+    checkpoint i, index 0 being the base eval; plus its trial_metadata.json (n_chkpts, killed, chkpt).
+    n_chkpts defaults to the last written index, i.e. a completed trial; pass a larger one to
+    leave the trial short of its final eval -- or, with killed=True, a trial killed at that last eval.
+    chkpt is as an earlier checkpoint selection left it (the base eval: any selection rewrites it), which is what
+    makes a finished trial complete for other trials' aggregations (_chkpt_dpaths); selected=False leaves it
+    unset -- a trial that has not been through its own end-of-trial aggregation."""
     n_chkpts = len(chkpt_scores) - 1 if n_chkpts is None else n_chkpts
     for idx_eval, (map_v, acc_v) in enumerate(chkpt_scores):
         dpath_chkpt = dpath_trial / "eval" / "all" / str(idx_eval)
@@ -153,7 +158,7 @@ def _write_trial_evals(dpath_trial, chkpt_scores, n_chkpts=None, killed=False):
             _scores_file(dpath_chkpt, group_key).write_text(json.dumps(
                 {"comp": {"map": {"all": map_v}, "acc": {"i2t": acc_v}}}))
     (dpath_trial / "trial_metadata.json").write_text(json.dumps(  # one epoch per checkpoint: the mean curves' epoch axis
-        {"n_chkpts": n_chkpts, "killed": killed, "chkpt": {"sel": None, "best": None},
+        {"n_chkpts": n_chkpts, "killed": killed, "chkpt": {"sel": 0, "best": 0} if selected else {"sel": None, "best": None},
          "progress": {"epoch": n_chkpts, "n_epochs": n_chkpts, "n_samps_seen": 100 * n_chkpts}}))
 
 
@@ -202,6 +207,24 @@ def test_update_chkpt_selection_picks_argmax_of_the_mean_curve(tmp_path, monkeyp
         assert group_path(dpath_coord / "coord_summary", group_key, "chkpt_means", ".png").exists()
 
 
+def test_update_chkpt_selection_is_rank_0s_alone(tmp_path, monkeypatch) -> None:
+    # a multi-GPU trial's other ranks reselect nothing: the selection rewrites eval/sel/ and trial_metadata.json's
+    # chkpt for the whole coord, which is rank 0's to do -- under the phase's report lock, which only rank 0 takes
+    # (train.run_training). A rank doing it outside the lock would rewrite what another trial's aggregation reads
+    (tmp_path / "coord_metadata.json").write_text(json.dumps({"n_crashes": {}, "sel_chkpt": {}}))
+    _write_trial_evals(tmp_path / "_trial" / "1", (("0.10", "0.10"), ("0.90", "0.90")), selected=False)
+    monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
+    monkeypatch.setattr(ArtifactManager, "dpath_trial", tmp_path / "_trial" / "1")
+    monkeypatch.setattr(ArtifactManager, "dataset", "cub")
+    monkeypatch.setattr("torch.distributed.is_initialized", lambda: True)
+    monkeypatch.setattr("torch.distributed.get_rank", lambda: 1)
+
+    report.update_chkpt_selection(_EVAL_GROUPS, _stats())
+
+    assert not (tmp_path / "_trial" / "1" / "eval" / "sel").exists() and not (tmp_path / "coord_summary").exists()
+    assert _trial_chkpt(tmp_path / "_trial" / "1") == {"sel": None, "best": None}
+
+
 def test_update_chkpt_selection_scores_every_group_at_natives_pick(tmp_path, monkeypatch) -> None:
     # native alone selects: joint's own curve peaks at chkpt 1, but every group's sel/ and best/ file
     # is the eval native picked (chkpt 2) -- one eval per trial across groups. joint's chkpt_means keep
@@ -217,6 +240,7 @@ def test_update_chkpt_selection_scores_every_group_at_natives_pick(tmp_path, mon
     (tmp_path / "coord_metadata.json").write_text(json.dumps({"n_crashes": {}, "sel_chkpt": {}}))
 
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
+    monkeypatch.setattr(ArtifactManager, "dpath_trial", dpath_trial)  # the trial that has just finished: this process's own
     monkeypatch.setattr(ArtifactManager, "dataset", "cub")
 
     report.update_chkpt_selection(_EVAL_GROUPS, _stats())
@@ -271,7 +295,7 @@ def test_update_chkpt_selection_excludes_unfinished_trials(tmp_path, monkeypatch
     dpath_coord = tmp_path
     (tmp_path / "coord_metadata.json").write_text(json.dumps({"n_crashes": {}, "sel_chkpt": {}}))
     _write_trial_evals(dpath_coord / "_trial" / "1", (("0.90", "0.90"), ("0.10", "0.10"), ("0.30", "0.30")))
-    _write_trial_evals(dpath_coord / "_trial" / "2", (("0.10", "0.10"), ("0.99", "0.99")), n_chkpts=2)
+    _write_trial_evals(dpath_coord / "_trial" / "2", (("0.10", "0.10"), ("0.99", "0.99")), n_chkpts=2, selected=False)
 
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
     monkeypatch.setattr(ArtifactManager, "dataset", dataset)
@@ -326,6 +350,35 @@ def test_chkpt_dpaths_completes_a_killed_trial_at_its_kill_checkpoint(tmp_path) 
 
     assert [d.name for d in report._chkpt_dpaths(tmp_path / "killed")] == ["0", "1", "2"]
     assert report._chkpt_dpaths(tmp_path / "short") is None
+
+
+def test_chkpt_dpaths_counts_another_trial_only_once_it_has_been_selected(tmp_path, monkeypatch) -> None:
+    # trials can finish side by side (a job chain's workers). One whose final eval is in but whose own end-of-trial
+    # aggregation has not run yet -- chkpt unset: nothing has selected it, it has no eval/sel/ -- is complete for
+    # its own process alone; for every other trial's aggregation it is not there yet
+    dpath_mine, dpath_other = tmp_path / "_trial" / "1", tmp_path / "_trial" / "2"
+    _write_trial_evals(dpath_mine, (("0.10", "0.10"), ("0.30", "0.30")), selected=False)
+    _write_trial_evals(dpath_other, (("0.10", "0.10"), ("0.90", "0.90")), selected=False)
+    (tmp_path / "coord_metadata.json").write_text(json.dumps({"n_crashes": {}, "sel_chkpt": {}}))
+    monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
+    monkeypatch.setattr(ArtifactManager, "dpath_trial", dpath_mine)
+    monkeypatch.setattr(ArtifactManager, "dataset", "cub")
+
+    assert [d.name for d in report._chkpt_dpaths(dpath_mine)] == ["0", "1"]
+    assert report._chkpt_dpaths(dpath_other) is None
+
+    report.update_chkpt_selection(_EVAL_GROUPS, _stats())  # this trial's own aggregation: over itself alone
+
+    assert load_pickle(tmp_path / "coord_summary" / "chkpt_means.pkl")["n_trials"] == 1
+    assert _trial_chkpt(dpath_mine) == {"sel": 1, "best": 1}
+    assert _trial_chkpt(dpath_other) == {"sel": None, "best": None} and not (dpath_other / "eval" / "sel").exists()
+
+    # ...and the other trial's turn, in its own process: the first is selected by now, so both are in
+    monkeypatch.setattr(ArtifactManager, "dpath_trial", dpath_other)
+    assert [d.name for d in report._chkpt_dpaths(dpath_mine)] == ["0", "1"]
+    report.update_chkpt_selection(_EVAL_GROUPS, _stats())
+    assert load_pickle(tmp_path / "coord_summary" / "chkpt_means.pkl")["n_trials"] == 2
+    assert _trial_chkpt(dpath_mine) == _trial_chkpt(dpath_other) == {"sel": 1, "best": 1}
 
 
 def test_update_chkpt_selection_scores_killed_trials_at_their_own_best(tmp_path, monkeypatch) -> None:
@@ -1079,6 +1132,28 @@ def test_update_coord_strips_pair_entropy_only_where_recorded(tmp_path, monkeypa
     assert sorted(fpath.stem for fpath, *_ in calls) == ["logscale", "logscale", "scale", "scale"]
 
 
+def test_update_coord_strips_leave_out_a_trial_still_to_aggregate(tmp_path, monkeypatch) -> None:
+    # two coords of an arm finishing side by side (a job chain's workers): b's trial has its final eval in, but its
+    # own aggregation -- which selects it and writes its eval/sel/ -- is still to come. a's aggregation draws a
+    # alone (read as complete off its evals, b would be asked for a score it doesn't have yet)
+    dpath_phase = tmp_path / "screen"
+    for coord in ("a", "b"):
+        _write_strip_trial(dpath_phase, "cub", "hp", coord, 1, [10.0, 20.0])
+    dpath_b = _dpath_coord(dpath_phase, "cub", "hp", "b") / "_trial" / "1"
+    shutil.rmtree(dpath_b / "eval" / "sel")
+    fpath_meta = dpath_b / "trial_metadata.json"
+    fpath_meta.write_text(json.dumps({**json.loads(fpath_meta.read_text()), "chkpt": {"sel": None, "best": None}}))
+    _write_meta(dpath_phase, ["hp"], ["a", "b"], ["cub"])
+
+    calls = []
+    monkeypatch.setattr(ArtifactManager, "dpath_phase", dpath_phase)
+    monkeypatch.setattr(report, "_render_strips", lambda strips, fpath, best, *args: calls.append((fpath, strips, best)))
+
+    report.update_coord_strips("cub", "hp", _stats())
+
+    assert calls and all([coord for coord, *_ in strips] == ["a"] and best == "a" for _, strips, best in calls)
+
+
 def test_update_coord_strips_rows_and_aggregation(tmp_path, monkeypatch) -> None:
     # a trial's figure draws that trial per coord, unbanded, over its bound trio, on an epoch axis rebuilt
     # from the recorded sample volume / n_epochs; the agg one draws the mean over the coord's trials with a
@@ -1405,6 +1480,25 @@ def test_pick_best_coords_by_native_map_all(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
     assert report.pick_best_coords() == {("a", "cub"): "c0", ("b", "cub"): "c0", ("a", "bryo"): "c1"}
+
+def test_pick_best_coords_sees_a_trial_this_node_last_saw_unfinished(tmp_path, monkeypatch) -> None:
+    # a job chain's workers aggregate and plan from different nodes of a shared filesystem, where a node that looked
+    # for a path before it existed can go on answering "no such file" for it after another node has created it --
+    # until it lists the directory above. Here that is the eval/sel/ of a's c1, a trial that finished elsewhere a
+    # moment ago: left out, the arm's pick would silently go to c0. So a trial's eval/sel/ is found by a listing
+    for coord, all_v in (("c0", 0.40), ("c1", 0.60)):
+        dpath_selected = _dpath_coord(tmp_path, "cub", "a", coord) / "_trial" / "1" / "eval" / "sel"
+        dpath_selected.mkdir(parents=True)
+        _write_group_metrics(dpath_selected, _scores_grp(_full_comp(all_v)))
+    _write_meta(tmp_path, ["a"], ["c0", "c1"], ["cub"])
+    monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
+    dpath_eval = _dpath_coord(tmp_path, "cub", "a", "c1") / "_trial" / "1" / "eval"
+    listed, listdir, exists = [], os.listdir, Path.exists
+    monkeypatch.setattr(os, "listdir", lambda dpath=".": (listed.append(Path(dpath)), listdir(dpath))[1])
+    monkeypatch.setattr(Path, "exists", lambda self: exists(self) and (dpath_eval / "sel" not in (self, *self.parents)
+                                                                        or dpath_eval in listed))
+
+    assert report.pick_best_coords() == {("a", "cub"): "c1"}
 
 
 def test_phase_matrix_drives_sweeps_and_rows(tmp_path, monkeypatch) -> None:

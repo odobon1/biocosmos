@@ -1,0 +1,17 @@
+#!/bin/bash
+# One session the job chain adds or replaces itself with. Submitted by utils/job_chain/sched.py (Scheduler.submit),
+# which passes every Slurm setting on the sbatch command line, from config/job_chain.yaml -- there are deliberately
+# no #SBATCH lines here. Arguments: <repo root> <pool id>.
+#
+# It does what the script the first session is started with by hand does -- load the shell setup, activate the conda
+# env, run the runner from the repo root -- plus what a job submitted from inside another job needs. That job is
+# submitted --export=NONE, so nothing of the submitting session's allocation reaches it (no CUDA_VISIBLE_DEVICES, DDP
+# ranks or SBATCH_* of the parent): its environment is built here, Slurm's clients included (the chain and each
+# trial's startup find them on PATH). --pool tells the runner which pool to join instead of starting a new one.
+pwd; hostname; date
+source ~/.bashrc
+conda activate biocosmos_b200
+export PATH="/opt/slurm/current/bin:$PATH"
+cd "$1" || exit 1
+# exec: the runner becomes the batch shell, the process Slurm's walltime warning (--signal=B:USR1@...) is sent to
+exec python -m job_chain_runner --pool "$2"

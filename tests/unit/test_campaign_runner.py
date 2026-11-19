@@ -465,6 +465,39 @@ def test_run_campaign_hands_back_inflight_render_instead_of_draining(tmp_path, m
     assert fake.waited is False  # ...still running, not drained at campaign exit
 
 
+def test_a_relaunch_redoes_a_render_that_was_cut_off(tmp_path, monkeypatch) -> None:
+    # a completed trial's post-trial render runs detached, and whatever ends the run under it -- an interrupt, a
+    # requested stop, the allocation -- ends the render too. The trial's own record says it is still owed one
+    # (render_owed: set with `complete`, cleared by the render at its end), so the next launch redoes it instead of
+    # leaving it to be redone by hand -- and a render that got to its end is not done again
+    scheduled = _setup_completing_campaign(tmp_path, monkeypatch)
+    _set_camp(monkeypatch, n_trials_screen=1, n_trials_refine=None, trainval=False, datasets=("cub",),
+              ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}, {"loss.loss1.targ": "phylo", "name": "hp"}]], hpo_coords=_BASE_COORD)
+    monkeypatch.setattr(cr, "_trial_has_manif_cache", lambda dpath_trial: dpath_trial.parents[3].name == "sp")  # sp's trial has viz to render
+    spawned = []
+
+    def spawn_render(trial_rel):
+        spawned.append(trial_rel)
+        return _FakeRender()  # never gets to its end: cut off with the run
+
+    monkeypatch.setattr(cr, "_spawn_render", spawn_render)
+    rel = "cmp_owed/_phase/screen/_dataset/cub/_arm/{}/_coord/base/_trial/1"
+    owed = lambda arm: json.loads((tmp_path / rel.format(arm) / "trial_metadata.json").read_text())["render_owed"]
+
+    assert cr.run_campaign("cmp_owed", "camp", None)[0]
+    assert len(scheduled) == 2 and spawned == [rel.format("sp")] and (owed("sp"), owed("hp")) == (True, False)
+
+    del scheduled[:], spawned[:]
+    assert cr.run_campaign("cmp_owed", "camp", None)[0]  # the next launch
+    assert scheduled == [] and spawned == [rel.format("sp")]  # nothing is trained again; the render that is owed is redone
+
+    with cr.update_json(tmp_path / rel.format("sp") / "trial_metadata.json") as metadata_trial:
+        metadata_trial["render_owed"] = False  # this time it gets to its end (tools.regen_manifold_viz.render_trial's last step)
+    del spawned[:]
+    assert cr.run_campaign("cmp_owed", "camp", None)[0]
+    assert scheduled == [] and spawned == []
+
+
 def test_main_drains_the_carried_render_only_at_queue_end(tmp_path, monkeypatch) -> None:
     dpath_config = _wire_queue(tmp_path, monkeypatch)
     _add_camp_config(dpath_config, "a", "b")
@@ -868,7 +901,7 @@ def test_run_campaign_failed_cleanup_does_not_restart_the_completed_trial(tmp_pa
     assert (dpath_trial / "chkpts").exists() and not (dpath_trial / "error.log").exists()
     assert "could not delete" in capsys.readouterr().out
     manifest = (tmp_path / "cmp_cleanup" / "_phase" / "screen" / "manifest.log").read_text(encoding="utf-8")
-    assert "\u2705 Completed:\ncub/sp/base/42" in manifest
+    assert "\u2705 Completed:\ncub/sp/base/1" in manifest
 
     cr.run_campaign("cmp_cleanup", "camp", None)  # the relaunch: storage is back
 
@@ -993,8 +1026,8 @@ def test_run_campaign_checkpointed_stop_is_neither_completion_nor_failure(tmp_pa
         "\U0001f3c3 In Progress:\n"
         "\n"
         "\u23f3 Queued:\n"
-        "cub/sp/base/42\n"
-        "lepid/sp/base/42\n"
+        "cub/sp/base/1\n"
+        "lepid/sp/base/1\n"
     )
 
     # the next launch (the request gone) resumes that trial, where a stop left it, and runs the campaign out
@@ -1072,22 +1105,15 @@ def test_run_campaign_does_not_retry_a_crash_while_a_stop_is_pending(tmp_path, m
     assert not (dpath_trial / "error.log").exists()  # retries not exhausted: not failed for good
 
 
-def test_main_refuses_checkpoint_and_stop_on_multi_gpu(tmp_path, monkeypatch) -> None:
-    # the stop mechanism is single-GPU only: opting in on a multi-GPU allocation is refused before anything is
-    # launched, rather than running with a stop that the ranks would not act on together
+def test_main_refuses_a_stop_file_whose_directory_does_not_exist(tmp_path, monkeypatch) -> None:
+    # found out before anything is launched, not when a signalled stop can't be passed on to the trial
     dpath_config = _wire_queue(tmp_path, monkeypatch)
     _add_camp_config(dpath_config, "a")
     _write_queue(dpath_config, ["camp.a"])
     launched = []
     monkeypatch.setattr(cr, "run_campaign", lambda *args: launched.append(args))
-    monkeypatch.setenv(stop.ENV_STOP_FILE, str(tmp_path / "stop"))
-    monkeypatch.setattr(cr.torch.cuda, "device_count", lambda: 2)
-
-    with pytest.raises(SystemExit, match="single-GPU runs only; 2 GPUs are visible"):
-        cr.main()
-
-    monkeypatch.setattr(cr.torch.cuda, "device_count", lambda: 1)
     monkeypatch.setenv(stop.ENV_STOP_FILE, str(tmp_path / "no_such_dir" / "stop"))
+
     with pytest.raises(SystemExit, match="its directory does not exist"):
         cr.main()
     assert launched == []
@@ -1574,7 +1600,6 @@ def test_log_trial_error_writes_to_trial_dir_with_stderr(tmp_path, monkeypatch) 
         dpath_trial=dpath_trial,
         idx_trial=3,
         n_trials=10,
-        seed=42,
         dataset="cub",
         arm="sp",
         coord="base",
@@ -1610,7 +1635,6 @@ def test_log_trial_error_strips_precrash_noise(tmp_path, monkeypatch) -> None:
         dpath_trial=dpath_trial,
         idx_trial=1,
         n_trials=1,
-        seed=42,
         dataset="cub",
         arm="sp",
         coord="base",
@@ -1665,17 +1689,17 @@ def test_manifest_buckets_and_formats(tmp_path) -> None:
                     "progress": {"epoch": epoch, "n_epochs": 35, "n_samps_seen": 0},
                 }, f)
         if failure is not None:  # errored, with the failure= marker _log_trial_error writes
-            (d / "error.log").write_text(f"TRIAL FAILED\n  seed={seed}, dataset={dataset}, arm={arm}, coord={coord}, failure={failure}\nboom")
+            (d / "error.log").write_text(f"TRIAL FAILED\n  trial={d.name}, dataset={dataset}, arm={arm}, coord={coord}, failure={failure}\nboom")
 
     _make_trial("cub", "hp", "c0", 42, complete=True, runtime="113723.9", epoch=35)  # completed
     _make_trial("cub", "mp", "c0", 42, complete=True, runtime="1234.5", epoch=3, killed=True)  # completed: killed
     _make_trial("lepid", "hp", "c0", 42, complete=False, failure="VRAM", runtime="3723.4", epoch=19)  # failed
-    # moss/hp/c0/42 -> failed before ever writing metadata (e.g. crashed at startup): no runtime to show
+    # moss/hp/c0/1 -> failed before ever writing metadata (e.g. crashed at startup): no runtime to show
     _make_trial("moss", "hp", "c0", 42, failure="Mixed")
-    # nymph/hp/c0/42 -> in progress: it's a resume-after-failure, so it carries a stale error.log; the
+    # nymph/hp/c0/1 -> in progress: it's a resume-after-failure, so it carries a stale error.log; the
     # running trial (passed explicitly) must outrank that error.log and bucket as In Progress, not Failed
     _make_trial("nymph", "hp", "c0", 42, failure="Other")
-    # cub/hp/c1/42  -> queued (no dir at all)
+    # cub/hp/c1/1  -> queued (no dir at all)
 
     trials = [
         ("cub", "hp", "c0", 42),
@@ -1685,25 +1709,25 @@ def test_manifest_buckets_and_formats(tmp_path) -> None:
         ("nymph", "hp", "c0", 42),
         ("cub", "hp", "c1", 42),
     ]
-    PrintLog.manifest(dpath_phase, trials, [42], in_progress=("nymph", "hp", "c0", 42))
+    PrintLog.manifest(dpath_phase, trials, [42], in_progress=[("nymph", "hp", "c0", 42)])
 
     # Completed/Failed entries carry the trial wall-clock, dash-padded per section (min 3 dashes at the
     # longest trial id) so the times line up; a killed trial (kill_thresh) is tagged
     text = (dpath_phase / "manifest.log").read_text(encoding="utf-8")
     assert text == (
         "❌ Failed:\n"
-        "lepid/hp/c0/42 --- 0-01:02:03 --- 19/35 --- VRAM\n"
-        "moss/hp/c0/42 ---- n/a --- Mixed\n"
+        "lepid/hp/c0/1 --- 0-01:02:03 --- 19/35 --- VRAM\n"
+        "moss/hp/c0/1 ---- n/a --- Mixed\n"
         "\n"
         "✅ Completed:\n"
-        "cub/hp/c0/42 --- 1-07:35:23\n"
-        "cub/mp/c0/42 --- 0-00:20:34 --- ABANDON SHIP\n"
+        "cub/hp/c0/1 --- 1-07:35:23\n"
+        "cub/mp/c0/1 --- 0-00:20:34 --- ABANDON SHIP\n"
         "\n"
         "🏃 In Progress:\n"
-        "nymph/hp/c0/42\n"
+        "nymph/hp/c0/1\n"
         "\n"
         "⏳ Queued:\n"
-        "cub/hp/c1/42\n"
+        "cub/hp/c1/1\n"
     )
 
 
@@ -1722,14 +1746,14 @@ def test_manifest_completed_beats_stale_error_log(tmp_path) -> None:
         }, f)
     (d / "error.log").write_text("old failure")
 
-    PrintLog.manifest(dpath_phase, [("cub", "hp", "c0", 42)], [42], in_progress=None)
+    PrintLog.manifest(dpath_phase, [("cub", "hp", "c0", 42)], [42], in_progress=[])
 
     text = (dpath_phase / "manifest.log").read_text(encoding="utf-8")
     assert text == (
         "❌ Failed:\n"
         "\n"
         "✅ Completed:\n"
-        "cub/hp/c0/42 --- 0-12:34:56\n"
+        "cub/hp/c0/1 --- 0-12:34:56\n"
         "\n"
         "🏃 In Progress:\n"
         "\n"
@@ -1741,7 +1765,7 @@ def test_manifest_shows_all_headers_at_kickoff(tmp_path) -> None:
     dpath_phase = Path(tmp_path) / "cmp_manifest_kickoff"
     dpath_phase.mkdir(parents=True)
 
-    PrintLog.manifest(dpath_phase, [("cub", "hp", "c0", 42), ("lepid", "hp", "c0", 42)], [42], in_progress=None)
+    PrintLog.manifest(dpath_phase, [("cub", "hp", "c0", 42), ("lepid", "hp", "c0", 42)], [42], in_progress=[])
 
     text = (dpath_phase / "manifest.log").read_text(encoding="utf-8")
     assert text == (
@@ -1752,8 +1776,8 @@ def test_manifest_shows_all_headers_at_kickoff(tmp_path) -> None:
         "🏃 In Progress:\n"
         "\n"
         "⏳ Queued:\n"
-        "cub/hp/c0/42\n"
-        "lepid/hp/c0/42\n"
+        "cub/hp/c0/1\n"
+        "lepid/hp/c0/1\n"
     )
 
 
@@ -1778,7 +1802,7 @@ def test_run_campaign_writes_manifest_tracking_outcomes(tmp_path, monkeypatch) -
 
     # cub completes cleanly; lepid crashes without progress on every attempt (retried up to the cap)
     def _fake_run_trial_subprocess(cfg_dict, spare_render_pid=None):
-        cur = f"{cfg_dict['dataset']}/{cfg_dict['arm']}/{cfg_dict['coord']}/{cfg_dict['seed']}"
+        cur = f"{cfg_dict['dataset']}/{cfg_dict['arm']}/{cfg_dict['coord']}/{cfg_dict['idx_seed'] + 1}"
         in_progress_snapshots.append((cur, (dpath_phase / "manifest.log").read_text(encoding="utf-8")))
         d = _dpath_trial(tmp_path, cfg_dict)
         (d / "chkpts" / "in_progress").mkdir(parents=True, exist_ok=True)
@@ -1801,17 +1825,17 @@ def test_run_campaign_writes_manifest_tracking_outcomes(tmp_path, monkeypatch) -
     # each trial showed under In Progress while it was running (lepid appears once per retry; collapse them)
     order = [cur for cur, _ in in_progress_snapshots]
     distinct_order = [cur for i, cur in enumerate(order) if i == 0 or cur != order[i - 1]]
-    assert distinct_order == ["cub/sp/base/42", "lepid/sp/base/42"]
+    assert distinct_order == ["cub/sp/base/1", "lepid/sp/base/1"]
     for cur, snapshot in in_progress_snapshots:
         assert f"🏃 In Progress:\n{cur}\n" in snapshot
 
     text = (dpath_phase / "manifest.log").read_text(encoding="utf-8")
     assert text == (
         "❌ Failed:\n"
-        "lepid/sp/base/42 --- 0-01:01:01 --- 1/35 --- Other\n"
+        "lepid/sp/base/1 --- 0-01:01:01 --- 1/35 --- Other\n"
         "\n"
         "✅ Completed:\n"
-        "cub/sp/base/42 --- 0-01:01:01\n"
+        "cub/sp/base/1 --- 0-01:01:01\n"
         "\n"
         "🏃 In Progress:\n"
         "\n"
@@ -1855,8 +1879,8 @@ def test_run_campaign_clears_in_progress_on_interrupt(tmp_path, monkeypatch) -> 
         "🏃 In Progress:\n"
         "\n"
         "⏳ Queued:\n"
-        "cub/sp/base/42\n"
-        "lepid/sp/base/42\n"
+        "cub/sp/base/1\n"
+        "lepid/sp/base/1\n"
     )
 
 
@@ -1949,7 +1973,7 @@ def test_run_campaign_records_campaign_and_phase_datetimes(tmp_path, monkeypatch
     fpath_camp = tmp_path / "cmp_dt" / "campaign_metadata.json"
     fpath_phase = tmp_path / "cmp_dt" / "_phase" / "screen" / "phase_metadata.json"
     meta_camp = json.loads(fpath_camp.read_text())
-    assert list(meta_camp) == ["datetime_start", "datetime_last_seen"]
+    assert list(meta_camp) == ["datetime_start", "datetime_last_seen", "runner"] and meta_camp["runner"] == "campaign_runner"
     assert meta_camp["datetime_start"] == meta_camp["datetime_last_seen"]
     datetime.strptime(meta_camp["datetime_start"], "%Y-%m-%dT%H:%M:%SZ")  # the trial metadata's UTC stamp format
     assert list(json.loads(fpath_phase.read_text()))[:2] == ["datetime_start", "datetime_last_seen"]
@@ -2041,7 +2065,7 @@ def test_run_campaign_prunes_removed_arm(tmp_path, monkeypatch) -> None:
     meta = json.loads((tmp_path / "cmp_rm_arm" / "_phase" / "screen" / "phase_metadata.json").read_text())
     assert meta["matrix"] == {"cub": {"sp": ["base"]}}
     text = (tmp_path / "cmp_rm_arm" / "_phase" / "screen" / "manifest.log").read_text(encoding="utf-8")
-    assert "cub/hp/" not in text and "cub/sp/base/42 ---" in text
+    assert "cub/hp/" not in text and "cub/sp/base/1 ---" in text
 
 
 def test_run_campaign_prunes_removed_coord(tmp_path, monkeypatch) -> None:
@@ -2110,7 +2134,7 @@ def test_run_campaign_prunes_removed_seed(tmp_path, monkeypatch) -> None:
     meta = json.loads((tmp_path / "cmp_rm_seed" / "_phase" / "screen" / "phase_metadata.json").read_text())
     assert meta["seeds"] == [42] and meta["matrix"] == {"cub": {"sp": ["base"], "hp": ["base"]}}
     text = (tmp_path / "cmp_rm_seed" / "_phase" / "screen" / "manifest.log").read_text(encoding="utf-8")
-    assert "cub/sp/base/42 ---" in text and "cub/hp/base/42 ---" in text and "/43" not in text
+    assert "cub/sp/base/1 ---" in text and "cub/hp/base/1 ---" in text and "base/2" not in text
 
 
 def test_run_campaign_drops_a_best_coord_mirror_when_a_coord_is_added(tmp_path, monkeypatch) -> None:
@@ -2589,7 +2613,7 @@ def test_run_campaign_refine_copies_picks_and_tops_up_seeds(tmp_path, monkeypatc
     assert meta["seeds"] == [42, 43, 44]
     # the refine manifest: the copied trial counts as completed there, the unpicked coords are not planned
     text = (dpath_refine / "manifest.log").read_text(encoding="utf-8")
-    assert "cub/sp/loss.sim-geo/42 ---" in text and "cub/sp/loss.sim-cos" not in text
+    assert "cub/sp/loss.sim-geo/1 ---" in text and "cub/sp/loss.sim-cos" not in text
     # the refine phase's own stats tree renders on the way out (phase_summary workbooks and dataset_summary
     # pngs): the arms/ workbooks only -- each arm has its single pick there, so no armcoords/
     assert fpath_workbook(dpath_refine, "arms", "native").exists()
@@ -2628,7 +2652,7 @@ def test_run_campaign_refine_prunes_removed_seed(tmp_path, monkeypatch) -> None:
     assert reselected == [("refine", "loss.sim-geo"), ("refine", "loss.sim-cos")]
     assert json.loads((dpath_refine / "phase_metadata.json").read_text())["seeds"] == [42, 43]
     text = (dpath_refine / "manifest.log").read_text(encoding="utf-8")
-    assert "cub/sp/loss.sim-geo/43 ---" in text and "/44" not in text
+    assert "cub/sp/loss.sim-geo/2 ---" in text and "sim-geo/3" not in text and "sim-cos/3" not in text
     dpath_screen = tmp_path / "cmp_refine_rm_seed" / "_phase" / "screen"
     assert json.loads((dpath_screen / "phase_metadata.json").read_text())["seeds"] == [42]
     assert (dpath_screen / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "loss.sim-geo" / "_trial" / "1" / "trial_metadata.json").exists()
@@ -2733,7 +2757,7 @@ def test_run_campaign_stops_after_incomplete_phase(tmp_path, monkeypatch, capsys
     assert [t[0] for t in scheduled] == ["screen"] * 3  # the 3 that ran clean; the failed one retried without landing
     assert not (tmp_path / "cmp_halt" / "_phase" / "refine").exists()
     assert "screen incomplete -- 1 trial(s) failed" in capsys.readouterr().out
-    assert "cub/hp/loss.sim-geo/42 ---" in (tmp_path / "cmp_halt" / "_phase" / "screen" / "manifest.log").read_text(encoding="utf-8").split("Completed")[0]
+    assert "cub/hp/loss.sim-geo/1 ---" in (tmp_path / "cmp_halt" / "_phase" / "screen" / "manifest.log").read_text(encoding="utf-8").split("Completed")[0]
 
 
 def test_run_campaign_removed_coord_drops_its_refine_pick(tmp_path, monkeypatch) -> None:
@@ -2783,7 +2807,7 @@ def test_run_campaign_live_edit_adds_trials_between_trials(tmp_path, monkeypatch
     meta = json.loads((tmp_path / "cmp_live_add" / "_phase" / "screen" / "phase_metadata.json").read_text())
     assert meta["matrix"] == {"cub": {"sp": ["base"], "hp": ["base"]}}
     text = (tmp_path / "cmp_live_add" / "_phase" / "screen" / "manifest.log").read_text(encoding="utf-8")
-    assert "cub/hp/base/43 ---" in text
+    assert "cub/hp/base/2 ---" in text
 
 
 def test_run_campaign_live_edit_removes_items_between_trials(tmp_path, monkeypatch) -> None:
@@ -2951,6 +2975,28 @@ def test_stash_nccl_dumps_moves_dumps_and_strips_prefix(tmp_path) -> None:
     assert (tmp_path / "nccl_traces" / "sp_base_cub_42_rank1").read_text() == "dump1"
     assert not list(tmp_path.glob("nccl_trace_*"))
     assert (tmp_path / "cfg_baseline.json").exists()
+
+
+def test_stash_nccl_dumps_tolerates_another_attempt_stashing_the_same_dumps(tmp_path, monkeypatch) -> None:
+    # every attempt stashes whatever dumps the phase dir holds on its way out, and a job chain's workers run several
+    # attempts of one phase at a time: two that end together list the same files, and the one that comes second to a
+    # file finds it gone -- moved, by the other, to where it was going. That is no failure of its (finished) trial
+    for rank in range(3):
+        (tmp_path / f"nccl_trace_sp_base_cub_42_rank{rank}").write_text(f"dump{rank}")
+    rename, others = Path.rename, []
+
+    def rename_after_the_other_attempt(self, target):
+        if not others:  # the other attempt gets to all of them between this one's listing and its first move
+            others.append(self)
+            cr._stash_nccl_dumps(tmp_path)
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", rename_after_the_other_attempt)
+
+    cr._stash_nccl_dumps(tmp_path)
+
+    assert sorted(fpath.name for fpath in (tmp_path / "nccl_traces").iterdir()) == [f"sp_base_cub_42_rank{rank}" for rank in range(3)]
+    assert not list(tmp_path.glob("nccl_trace_*"))
 
 
 def test_stash_nccl_dumps_without_dumps_creates_nothing(tmp_path) -> None:

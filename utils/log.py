@@ -41,12 +41,13 @@ class PrintLog:
             PrintLog.log_text_eval = open(dpath_logs / "text_eval.log", "a", buffering=1)
 
     @staticmethod
-    def manifest(dpath_phase: Path, trials: List[tuple], seeds: List[int], in_progress: Optional[tuple]) -> None:
+    def manifest(dpath_phase: Path, trials: List[tuple], seeds: List[int], in_progress: List[tuple]) -> None:
         """Write <dpath_phase>/manifest.log: a human-readable snapshot bucketing every planned trial
         into Failed / Completed / In Progress / Queued. Regenerated at campaign kickoff and at each trial's
         start and finish so it tracks progress. `trials` is the full planned set of (dataset, arm, coord, seed)
         tuples in launch order, `seeds` the phase's seed sweep (a trial's dir is _trial/<n>, n its seed's 1-based index
-        there); `in_progress` is the trial currently running (None when nothing is). A trial
+        there, and its trial_id here dataset/arm/coord/<n>); `in_progress` are the trials currently running (the campaign runner's one, or every trial a pool
+        worker owns; empty when nothing is). A trial
         is Completed if its metadata says so, In Progress if it's the running one, Failed if it left an
         error.log behind, else Queued. Completed and Failed entries carry the trial's recorded wall-clock
         as 'trial_id --- D-HH:MM:SS', dash-aligned per section; a Completed trial that kill_thresh cut
@@ -54,8 +55,8 @@ class PrintLog:
         progress as ' --- E/N' (epoch index / n_epochs) and the failure type as
         ' --- RAM|VRAM|Other|Mixed' (the aggregate cause over the fatal retry loop's crashes, parsed
         from error.log's 'failure=' marker written by campaign_runner._log_trial_error). A trial that
-        failed before ever writing metadata shows 'n/a'. Trials run sequentially, so the filesystem can't tell a running trial
-        from a crashed one (both leave chkpts/in_progress); the runner passes the live trial in explicitly."""
+        failed before ever writing metadata shows 'n/a'. The filesystem can't tell a running trial
+        from a crashed one (both leave chkpts/in_progress); the caller passes the live trials in explicitly."""
 
         def fmt_trial_time(metadata_trial):
             seconds = int(float(metadata_trial["runtime"]["trial"]))
@@ -72,13 +73,13 @@ class PrintLog:
         for trial in trials:
             dataset, arm, coord, seed = trial
             dpath_trial = dpath_phase / "_dataset" / dataset / "_arm" / arm / "_coord" / coord / "_trial" / str(seeds.index(seed) + 1)
-            trial_id = f"{dataset}/{arm}/{coord}/{seed}"
+            trial_id = f"{dataset}/{arm}/{coord}/{dpath_trial.name}"
             fpath_metadata_trial = dpath_trial / "trial_metadata.json"
             metadata_trial = load_json(fpath_metadata_trial) if fpath_metadata_trial.exists() else None
             if metadata_trial is not None and metadata_trial["complete"]:
                 killed = metadata_trial["killed"]
                 buckets["Completed"].append((trial_id, fmt_trial_time(metadata_trial) + (" --- ABANDON SHIP" if killed else "")))
-            elif trial == in_progress:
+            elif trial in in_progress:
                 buckets["In Progress"].append(trial_id)
             elif (dpath_trial / "error.log").exists():
                 failure = re.search(r"failure=(\w+)", (dpath_trial / "error.log").read_text()).group(1)

@@ -1,6 +1,8 @@
 artifacts/*
 !artifacts/.gitkeep
 
+_job_chain/
+
 temp/*
 !temp/.gitkeep
 

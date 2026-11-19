@@ -91,7 +91,7 @@ def _relevant_stderr(stderr: str) -> str:
     idx = stderr.find(marker)
     return stderr if idx == -1 else stderr[idx:]
 
-def _log_trial_error(dpath_trial: Path, idx_trial: int, n_trials: int, seed: int, dataset: str, arm: str, coord: str,
+def _log_trial_error(dpath_trial: Path, idx_trial: int, n_trials: int, dataset: str, arm: str, coord: str,
                      exc: Exception, failure: str) -> None:
     """Log trial error to stdout and to error.log in the trial-seed's directory. `failure` is the
     aggregate cause over the fatal retry loop's crashes -- RAM / VRAM / Other when every crash was
@@ -102,7 +102,7 @@ def _log_trial_error(dpath_trial: Path, idx_trial: int, n_trials: int, seed: int
     # Format error message with context
     error_msg = (
         f"\n[{idx_trial}/{n_trials}] TRIAL FAILED\n"
-        f"  seed={seed}, dataset={dataset}, arm={arm}, coord={coord}, failure={failure}"
+        f"  trial={dpath_trial.name}, dataset={dataset}, arm={arm}, coord={coord}, failure={failure}"
     )
     stderr_body = None
     if isinstance(exc, subprocess.CalledProcessError):
@@ -195,8 +195,9 @@ def _render_phase_tables(campaign: str, phase: str, groups: dict) -> None:
 def _bump_crash_counts(dpath_trial: Path, dpath_phase: Path, kind: str) -> None:
     """Increment n_crashes[kind] ('ram' | 'vram' | 'other', see _classify_crash) at the trial,
     coord, and campaign levels. The three counters are bumped independently rather than re-summed
-    from the trials, so the coord and campaign totals stay accurate even when a no-progress restart
-    wipes the trial dir (which resets that trial's own counts). Each file seeds the zeroed dict at
+    from the trials, so the coord and campaign totals stay accurate even when a trial's own counts are reset
+    (a trial that never checkpointed is restarted from scratch; a trial dir is deleted by hand to rerun the
+    trial). Each file seeds the zeroed dict at
     creation (campaign at kickoff, coord/trial by the subprocess), so a bump is a plain
     read-increment-save -- one critical section per file, under the lock its other writers take (update_json);
     the coord/trial files are guarded because a crash can precede the
@@ -603,7 +604,12 @@ def _stash_nccl_dumps(dpath_phase: Path) -> None:
     dpath_traces = dpath_phase / "nccl_traces"
     dpath_traces.mkdir(exist_ok=True)
     for fpath in fpaths:
-        fpath.rename(dpath_traces / fpath.name.removeprefix("nccl_trace_"))
+        try:
+            fpath.rename(dpath_traces / fpath.name.removeprefix("nccl_trace_"))
+        except FileNotFoundError:
+            # another attempt of the phase, ending at the same moment, stashed it first (a job chain's workers
+            # run several at a time, and each stashes every dump the phase dir holds)
+            pass
 
 def _build_trial_cfg_dict(cfg_snapshot: dict, campaign: str, phase: str, arm: str, coord: str, overrides: dict,
                           seed: int, dataset: str, idx_seed: int,
@@ -644,8 +650,8 @@ def _run_trial_subprocess(cfg_dict: dict, spare_render_pid: int | None = None) -
     # that is dumped on a watchdog timeout, so a hang leaves a trace naming which collective each rank was
     # stuck on (and its state: scheduled/started/completed) — far more than the one-line "last enqueued/
     # completed" the crash log otherwise gives. The C++ writer won't create parent dirs (a dump into a
-    # missing dir is silently lost), so dumps target a prefix at the phase dir (always exists, survives
-    # trial-dir wipes on resume) and are stashed into nccl_traces/ post-trial — the dir exists only if some
+    # missing dir is silently lost), so dumps target a prefix at the phase dir (always exists, even before
+    # the trial's own dir does) and are stashed into nccl_traces/ post-trial — the dir exists only if some
     # trial actually dumped. The per-trial prefix keeps trials from clobbering each other. Analyze with
     # `torchfrtrace`.
     dpath_phase = _dpath_phase(cfg_dict["campaign"], cfg_dict["phase"])
@@ -727,9 +733,18 @@ def _mark_trial_complete(dpath_trial: Path) -> None:
     # marked only after a clean subprocess exit, so a mid-finalization crash never leaves a
     # trial falsely flagged complete (which would make a re-run skip it instead of resuming) -- and BEFORE its
     # recovery checkpoints are deleted (_remove_chkpts), so no crash in between leaves a finished trial that
-    # reads as an unfinished one with nothing to resume from
+    # reads as an unfinished one with nothing to resume from. Whether the trial has a post-trial render to get goes on
+    # record with it (render_owed): the render clears that at its own end (tools.regen_manifold_viz.render_trial), so
+    # one that was cut off -- the run interrupted, stopped or killed with it in flight -- is redone by the next
+    # launch (_run_phase; a job chain: utils.job_chain.plan) instead of by hand
+    render_owed = _trial_has_manif_cache(dpath_trial)
     with update_json(dpath_trial / "trial_metadata.json") as metadata_trial:
         metadata_trial["complete"] = True
+        metadata_trial["render_owed"] = render_owed
+
+def _render_owed(dpath_trial: Path) -> bool:
+    """Whether a completed trial's post-trial render is still to be done (_mark_trial_complete)."""
+    return load_json(dpath_trial / "trial_metadata.json")["render_owed"]
 
 def _remove_chkpts(dpath_trial: Path) -> None:
     """Delete a completed trial's recovery checkpoints (chkpts/: it only holds in_progress/ -- no weights are saved
@@ -784,34 +799,42 @@ def _del_base_eval_cache() -> None:
         shutil.rmtree(dpath)
         print("deleted base_eval_cache/ (del_base_eval_cache)", flush=True)
 
-def _campaign_metadata(campaign: str) -> None:
+def _campaign_metadata(campaign: str, runner: str) -> None:
     """Create artifacts/<campaign>/campaign_metadata.json on the campaign's first launch, stamping its
-    datetime_start. datetime_last_seen is refreshed from there on by every trial's checkpoint write
+    datetime_start and the `runner` launching it -- the command's module: 'campaign_runner', or 'job_chain_runner'
+    (utils.job_chain.plan). datetime_last_seen is refreshed from there on by every trial's checkpoint write
     (utils.train.ArtifactManager.update_campaign_time), so on a campaign that is over it reads as the
-    campaign's completion time. A relaunch keeps the recorded start."""
+    campaign's completion time. A relaunch keeps the recorded start, and has to be by the same runner: a
+    campaign one of the two started is refused by the other (they hold a campaign to different rules -- a job
+    chain's sessions need not have the same number of GPUs)."""
     dpath_campaign = _dpath_campaign(campaign)
     dpath_campaign.mkdir(parents=True, exist_ok=True)
     fpath = dpath_campaign / "campaign_metadata.json"
     with dir_lock(dpath_campaign):  # the lock its updates hold (update_json): checked and created as one section
         if not fpath.exists():
             now = utc_now()
-            save_json({"datetime_start": now, "datetime_last_seen": now}, fpath)
+            save_json({"datetime_start": now, "datetime_last_seen": now, "runner": runner}, fpath)
+        elif (started_with := load_json(fpath)["runner"]) != runner:
+            raise SystemExit(f"campaign '{campaign}' was started with python -m {started_with}: python -m {runner} can't "
+                             f"pick it up.")
 
-def _phase_metadata(campaign: str, name: str, phase: str, seeds: list[int], matrix: dict, groups: dict) -> tuple[dict, Path]:
+def _phase_metadata(campaign: str, name: str, phase: str, seeds: list[int], matrix: dict, groups: dict,
+                    same_gpus: bool = True) -> tuple[dict, Path]:
     """Load (or, on the phase's first launch, create) the phase's phase_metadata.json and record its plan: `seeds` and
     `matrix` ({dataset: {arm: [coords]}} -- the phase's planned (dataset, arm, coord) combos in campaign order: every
     coord under every arm for the screening phase, each arm's picked coord for the refine and trainval phases -- the
     shape the stats code keys its sweep gates and table rows off). A plan that differs from the recorded one (a
     relaunch, or a live edit of the camp yaml) is reconciled with the tree: its additions are announced, and whatever
     the recorded plan has that it drops is deleted (_prune_removed) and the phase's cross-coord tables re-rendered
-    without it. The GPU count must match the phase's first launch. Returns (metadata, its path)."""
+    without it. The GPU count must match the phase's first launch -- unless `same_gpus` is False (a job chain, whose
+    sessions need not have the same number: utils.job_chain.plan). Returns (metadata, its path)."""
     n_gpus = torch.cuda.device_count()
     slurm_alloc = get_slurm_alloc()
     fpath_meta = _dpath_phase(campaign, phase) / "phase_metadata.json"
     pruned = False
     if fpath_meta.exists():
         metadata = load_json(fpath_meta)
-        if metadata["n_gpus"] != n_gpus:
+        if same_gpus and metadata["n_gpus"] != n_gpus:
             raise RuntimeError(
                 f"GPU count mismatch: campaign '{campaign}' was run with "
                 f"{metadata['n_gpus']} GPUs but current environment has {n_gpus}."
@@ -1005,7 +1028,7 @@ class _Camp:
                     except Exception as e:
                         raise ValueError(f"invalid config for arm '{arm}' / coord '{coord}' on dataset '{dataset}': {e}") from e
 
-def _apply_plan(campaign: str, name: str, phase: str, cfg_snapshot: dict, plan: _Plan) -> None:
+def _apply_plan(campaign: str, name: str, phase: str, cfg_snapshot: dict, plan: _Plan, same_gpus: bool = True) -> None:
     """Bring the phase's tree in line with `plan` -- at its first application (phase entry) and again whenever a
     re-read of the camp yaml changed it: the refine tree's new picks copied over from screening (_copy_refine_picks), the
     trainval tree's config snapshot (_write_phase_snapshot), phase_metadata.json reconciled (_phase_metadata: the
@@ -1017,7 +1040,8 @@ def _apply_plan(campaign: str, name: str, phase: str, cfg_snapshot: dict, plan: 
         _copy_refine_picks(campaign, plan.matrix, cfg_snapshot)
     elif phase == "trainval":
         _write_phase_snapshot(dpath_phase, cfg_snapshot)
-    _, fpath_meta = _phase_metadata(campaign, name, phase, plan.seeds, plan.matrix, eval_groups(cfg_snapshot["reporting"]))
+    _, fpath_meta = _phase_metadata(campaign, name, phase, plan.seeds, plan.matrix, eval_groups(cfg_snapshot["reporting"]),
+                                    same_gpus)
 
     # a plan that grows an arm (a coord or a seed added) leaves it short of its trials again: its arm_summary/best_coord/ mirror
     # goes here, the moment the edit is applied, rather than surviving until the arm's next completed trial -- the
@@ -1051,7 +1075,7 @@ def _apply_plan(campaign: str, name: str, phase: str, cfg_snapshot: dict, plan: 
 
     trials = plan.trials()
     print(f"Campaign: '{campaign}' {phase} ({len(trials)} trials)")
-    PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=None)
+    PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=[])
 
 def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done: set,
                render_proc: subprocess.Popen | None) -> tuple[str, subprocess.Popen | None]:
@@ -1118,9 +1142,16 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
             if (phase, *trial) in done:
                 continue
             if _check_trial_completion(_dpath_trial(dpath_phase, *trial)):
-                print(f"[{idx_trial}/{len(trials)}] SKIP (completed): {'/'.join(map(str, trial))}")
+                print(f"[{idx_trial}/{len(trials)}] SKIP (completed): {'/'.join(trial[:3])}/{plan.seeds.index(trial[3]) + 1}")
                 _remove_chkpts(_dpath_trial(dpath_phase, *trial))  # still there if the run that completed it never got to them
                 done.add((phase, *trial))
+                # its post-trial render was cut off (the run that completed it was interrupted, stopped or killed with
+                # the render in flight): redone here, one render in flight as ever
+                if _render_owed(_dpath_trial(dpath_phase, *trial)):
+                    print(f"[{idx_trial}/{len(trials)}] RENDER (resumed): {'/'.join(trial[:3])}/{plan.seeds.index(trial[3]) + 1}")
+                    if render_proc is not None and render_proc.poll() is None:
+                        render_proc.wait()
+                    render_proc = _spawn_render(str(_dpath_trial(dpath_phase, *trial).relative_to(paths["artifacts"])))
                 continue
             pending = idx_trial, trial
             break
@@ -1131,7 +1162,7 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
         n_trials_total = len(trials)
         dpath_coord = _dpath_coord(dpath_phase, dataset, arm, coord)
         dpath_trial = _dpath_trial(dpath_phase, dataset, arm, coord, seed)
-        trial_id = f"{dataset}/{arm}/{coord}/{seed}"
+        trial_id = f"{dataset}/{arm}/{coord}/{plan.seeds.index(seed) + 1}"
         # the trainval phase trains every combo on the trainval partition and stops it at its refine-selected checkpoint
         # (TrainConfig.chkpt_stop) instead of running to sample_volume
         chkpt_stop = plan.chkpt_stops[(dataset, arm, coord)] if plan.chkpt_stops is not None else None
@@ -1153,7 +1184,7 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
         if del_base_eval_cache == "trial":
             _del_base_eval_cache()
 
-        PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=(dataset, arm, coord, seed))
+        PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=[(dataset, arm, coord, seed)])
         spare_pid = render_proc.pid if render_proc is not None and render_proc.poll() is None else None
 
         # Retry-with-resume loop: a crash mid-training costs only the work since the last checkpoint,
@@ -1176,14 +1207,14 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
                 if render_proc is not None and render_proc.poll() is None:
                     render_proc.terminate()
                 _render_phase_tables(campaign, phase, groups)
-                PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=None)
+                PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=[])
                 return "interrupted", render_proc
             except Exception as e:
                 halt = _halt_code(e)
                 if halt == stop.EXIT_STOPPED:
                     # a requested stop (utils.stop): the trial has checkpointed and exited unfinished -- it is not
                     # complete, not failed and not retried; the next launch resumes it
-                    PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=None)
+                    PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=[])
                     _halt(halt, f"'{trial_id}' checkpointed and stopped on request", render_proc)
                 if halt == stop.EXIT_STORAGE:
                     # a confirmed full disk / exceeded quota: the trial's last committed checkpoint stands, and
@@ -1191,7 +1222,7 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
                     # best effort: it has the same disk to land on.
                     try:
                         _log_crash(dpath_trial, e)
-                        PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=None)
+                        PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=[])
                     except OSError:
                         pass
                     _halt(halt, f"'{trial_id}' failed on a full disk or an exceeded quota (not retried; its last "
@@ -1203,25 +1234,23 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
                 made_progress = chkpt.progress(dpath_chkpt) > chkpt_progress
                 stalled = 0 if made_progress else stalled + 1
                 if stalled > max_retries:
-                    # a no-progress restart wipes the trial dir (metadata + errors/), so the
-                    # in-loop crash_kinds is the only record covering ALL of this loop's crashes
+                    # the failure label covers ALL of this loop's crashes, not just the last
                     kinds = set(crash_kinds)
                     failure = {"ram": "RAM", "vram": "VRAM", "other": "Other"}[next(iter(kinds))] if len(kinds) == 1 else "Mixed"
                     _log_trial_error(
                         dpath_trial=dpath_trial,
                         idx_trial=idx_trial,
                         n_trials=n_trials_total,
-                        seed=seed,
                         dataset=dataset,
                         arm=arm,
                         coord=coord,
                         exc=e,
                         failure=failure,
                     )
-                    PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=None)
+                    PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=[])
                     break
                 if stop.stop_requested():  # the trial crashed with a stop pending: nothing is relaunched
-                    PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=None)
+                    PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=[])
                     _halt(1, f"'{trial_id}' crashed while a stop was requested (not retried; a relaunch resumes it "
                              f"from its last committed checkpoint)", render_proc)
                 reason = "resumed past last checkpoint" if made_progress else f"no progress {stalled}/{max_retries}"
@@ -1229,12 +1258,12 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
                     f"\n[{idx_trial}/{n_trials_total}] TRIAL FAILED ({reason}) — retrying with resume: {trial_id}",
                     flush=True,
                 )
-                PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=(dataset, arm, coord, seed))
+                PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=[(dataset, arm, coord, seed)])
             else:
                 # outside the try: a failure here is the runner's own, not a crash of the (finished) trial to retry
                 _mark_trial_complete(dpath_trial)
                 _remove_chkpts(dpath_trial)
-                PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=None)
+                PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=[])
                 succeeded = True
                 break
 
@@ -1300,7 +1329,7 @@ def run_campaign(campaign: str, name: str, render_proc: subprocess.Popen | None)
     # campaign-level fires once, when the campaign is first created -- a relaunch (resume/extension)
     # is not a new beginning, so the cache the campaign's own trials built survives it
     first_launch = not (_dpath_phase(campaign, "screen") / "phase_metadata.json").exists()
-    _campaign_metadata(campaign)
+    _campaign_metadata(campaign, "campaign_runner")
     cfg_snapshot = _load_or_create_campaign_config(campaign)
     if first_launch and cfg_snapshot["train"]["operational"]["del_base_eval_cache"] == "campaign":
         _del_base_eval_cache()
@@ -1424,9 +1453,6 @@ def main() -> None:
     if sys.argv[1:]:
         raise SystemExit("Usage: python -m campaign_runner (no arguments; campaigns are queued in config/campaign_queue.yaml)")
     if stop.stop_enabled():  # opt-in checkpoint-and-stop (utils.stop; README): SIGUSR1, or the stop file itself, requests it
-        if torch.cuda.device_count() != 1:
-            raise SystemExit(f"{stop.ENV_STOP_FILE} (checkpoint-and-stop) supports single-GPU runs only; "
-                             f"{torch.cuda.device_count()} GPUs are visible. Unset it to run multi-GPU.")
         if not Path(os.environ[stop.ENV_STOP_FILE]).parent.is_dir():  # found out now, not when a request can't be passed on
             raise SystemExit(f"{stop.ENV_STOP_FILE}={os.environ[stop.ENV_STOP_FILE]}: its directory does not exist.")
         stop.install_stop_handler()
@@ -1468,8 +1494,8 @@ def main() -> None:
             print(f"campaign_queue: '{run.spec}' interrupted -- exiting queue", flush=True)
             return
     # nothing is left for the GPUs; drain the last campaign's render -- exiting would kill it mid-write. An
-    # idle-GPU cancellation landing during this wait costs only this render (tools.regen_manifold_viz redoes
-    # it by hand); every campaign is already complete.
+    # idle-GPU cancellation landing during this wait costs only this render (the next launch redoes it:
+    # _mark_trial_complete's render_owed); every campaign is already complete.
     if render_proc is not None:
         try:
             render_proc.wait()

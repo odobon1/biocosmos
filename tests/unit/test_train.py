@@ -2,17 +2,22 @@ import errno
 import json
 import math
 import os
+import random
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
+import torch.distributed as dist
+import torch.multiprocessing as mp
 
 import train
 from train import TrainPipeline, _deliver_base_model, kill_chkpt, pass_epoch_span, samps_stop
-from utils import chkpt
+from tests.unit.test_chunked_loss_ddp import _free_port
+from utils import chkpt, stop
 from utils.timing import TimeTracker
 from utils.train import ArtifactManager, TrialData, format_mem, merge_mem
 from utils.utils import save_json, save_pickle, load_pickle
@@ -622,6 +627,32 @@ def test_save_model_writes_unwrapped_state_dict(tmp_path, monkeypatch) -> None:
     assert torch.equal(state["weight"], model.weight.detach())
 
 
+def test_rng_untouched_puts_every_generator_back() -> None:
+    # what an eval draws depends on things the training run must not -- a base eval computed here draws where one
+    # loaded from the cache doesn't: run under _rng_untouched, whatever a block drew, the stream after it is the
+    # one it would have been without the block
+    def draws():
+        on_gpu = [torch.rand(3, device=f"cuda:{i}").cpu() for i in range(torch.cuda.device_count())]
+        return torch.rand(3), on_gpu, np.random.rand(3), random.random()
+
+    def seed():
+        torch.manual_seed(7)
+        torch.cuda.manual_seed_all(7)
+        np.random.seed(7)
+        random.seed(7)
+
+    seed()
+    expected = draws()
+    seed()
+    with train._rng_untouched():
+        consumed = draws(), torch.randperm(50), np.random.permutation(50), random.sample(range(50), 10)
+    after = draws()
+
+    assert torch.equal(consumed[0][0], expected[0])  # the block itself drew from the seeded stream...
+    assert torch.equal(after[0], expected[0]) and all(torch.equal(a, e) for a, e in zip(after[1], expected[1]))  # ...and left it there
+    assert np.array_equal(after[2], expected[2]) and after[3] == expected[3]
+
+
 @pytest.mark.parametrize("lr_warmup", [1_500, 4_100])  # a warmup ending one batch in; one ending on a near-full batch
 def test_lr_warmup_hands_the_full_base_lrs_to_the_cosine(lr_warmup) -> None:
     # the train loop's LR sequence: each batch adds B to n_samps_seen, sets the warmup LR, and steps the cosine
@@ -821,21 +852,179 @@ def test_stop_checkpoint_saves_the_resume_state_and_nothing_else(trial) -> None:
     assert pipe.data.data["epoch"]["n_samps_seen"] == [700]
 
 
-def test_trial_dir_that_never_checkpointed_is_restarted_clean(trial) -> None:
-    # a crash before the first checkpoint leaves a trial dir with nothing to resume and no progress recorded: the
-    # next launch starts it over from an empty dir, as it always has -- an abandoned half-written generation included
+def test_resume_takes_a_checkpoint_written_on_another_number_of_gpus(trial, monkeypatch) -> None:
+    # a job chain's sessions need not have the same number of GPUs, so a trial stopped on one count can be resumed on
+    # another: a rank the checkpoint holds an RNG state for restores it -- GPU generators only as far as this run has
+    # GPUs -- and a rank it holds none for keeps the state it has
     cfg, dpath_trial, _ = trial
     pipe = _launch(cfg)
+    _train_to(pipe, 1_000)
+    torch.manual_seed(7)
+    saved = torch.get_rng_state()
+    monkeypatch.setattr(torch.cuda, "get_rng_state_all", lambda: ["gpu0", "gpu1"])  # written by rank 0 of a 2-GPU run...
+    pipe._checkpoint(header="1/5", idx_batch=9)
+
+    pipe = _launch(cfg)  # ...and resumed on 1: its second GPU's generator has nowhere to go
+    assert ArtifactManager.load_rng_state(0)["rng_cuda"] == ["gpu0", "gpu1"]
+    restored = []
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(torch.cuda, "set_rng_state_all", restored.append)
+    torch.manual_seed(8)
+    pipe._restore_rng()
+    assert restored == [["gpu0"]] and torch.equal(torch.get_rng_state(), saved)
+
+    pipe._local_rank = 1  # a rank the checkpoint's run did not have (the checkpoint here holds rank 0's state alone)
+    assert ArtifactManager.load_rng_state(1) is None
+    torch.manual_seed(8)
+    kept = torch.get_rng_state()
+    pipe._restore_rng()
+    assert restored == [["gpu0"]] and torch.equal(torch.get_rng_state(), kept)
+
+
+def test_a_stop_one_rank_has_seen_is_every_ranks_stop(tmp_path, monkeypatch) -> None:
+    # a multi-GPU trial's ranks each poll the stop file, and a request can land between two ranks' polls of the same
+    # batch: what they saw is max-reduced over the ranks, so every rank gets the one answer and they stop at the same
+    # batch. With the mechanism off (BC_STOP_FILE unset) nothing is polled and no collective is run
+    pipe = object.__new__(TrainPipeline)
+    pipe.cfg = SimpleNamespace(device=torch.device("cpu"))
+    other, reduced = 0, []  # what the other rank saw; what this one put in
+
+    def all_reduce(tensor, op):
+        assert op == dist.ReduceOp.MAX
+        reduced.append(tensor.item())
+        tensor.fill_(max(tensor.item(), other))
+
+    monkeypatch.setattr(dist, "all_reduce", all_reduce)
+    monkeypatch.delenv(stop.ENV_STOP_FILE, raising=False)
+    assert pipe._stop_requested() is False and reduced == []
+
+    monkeypatch.setenv(stop.ENV_STOP_FILE, str(tmp_path / "stop"))
+    assert pipe._stop_requested() is False and reduced == [0]
+    other = 1  # the request landed after this rank's poll and before the other's
+    assert pipe._stop_requested() is True and reduced == [0, 0]
+    other = 0
+    (tmp_path / "stop").touch()  # ...or the other way around
+    assert pipe._stop_requested() is True and reduced == [0, 0, 1]
+
+
+def _stop_seen_by_rank_1_alone(rank, port, fpath_stop):
+    os.environ.update(MASTER_ADDR="localhost", MASTER_PORT=str(port), **{stop.ENV_STOP_FILE: fpath_stop})
+    dist.init_process_group("nccl", rank=rank, world_size=2)
+    pipe = object.__new__(TrainPipeline)
+    pipe.cfg = SimpleNamespace(device=torch.device(f"cuda:{rank}"))
+    assert pipe._stop_requested() is False  # no request: every rank trains on
+    train.stop_requested = lambda: rank == 1
+    assert pipe._stop_requested() is True  # rank 0 has not seen it, and stops with rank 1 all the same
+    dist.destroy_process_group()
+
+
+@pytest.mark.skipif(torch.cuda.device_count() < 2, reason="needs >= 2 CUDA devices")
+def test_ddp_ranks_stop_together_on_a_request_only_one_of_them_has_seen(tmp_path) -> None:
+    # the same, over a real 2-rank process group; an assertion failing in either rank propagates out of mp.spawn
+    mp.spawn(_stop_seen_by_rank_1_alone, args=(_free_port(), str(tmp_path / "stop")), nprocs=2, join=True)
+
+
+def test_trial_that_never_checkpointed_is_restarted_in_place(trial) -> None:
+    # a trial killed before its first checkpoint (during model load, the base eval, a first checkpoint's write)
+    # leaves an initialized trial dir with nothing to resume. Its fresh marker is still there -- no checkpoint was
+    # ever committed -- so the next launch starts it from scratch, in place: nothing of the dead attempt is deleted
+    cfg, dpath_trial, _ = trial
+    _launch(cfg)
     ArtifactManager.dpath_gen(1)
     (dpath_trial / "chkpts" / "in_progress" / "gen-000001" / "train_state.pt").write_text("half a checkpoint")
     (dpath_trial / "logs" / "epoch.log").write_text("the dead attempt's")
+    before = sorted(p.relative_to(dpath_trial) for p in dpath_trial.rglob("*"))
+
+    pipe = _launch(cfg)  # the next launch
+
+    assert not ArtifactManager.resuming and (pipe.n_samps_seen, pipe._chkpt_gen) == (0, 0)
+    assert sorted(p.relative_to(dpath_trial) for p in dpath_trial.rglob("*")) == before
+    assert (dpath_trial / "logs" / "epoch.log").read_text() == "the dead attempt's"
+
+    # ...and from there it checkpoints (over the dead attempt's half-written generation) and resumes like any trial
+    _train_to(pipe, 1_000)
+    pipe._checkpoint(header="1/5", idx_batch=9)
+    pipe = _launch(cfg)
+    assert ArtifactManager.resuming and pipe.n_samps_seen == 1_000
+
+
+def test_first_commit_removes_the_fresh_marker_before_it_publishes(trial, monkeypatch) -> None:
+    # the marker is what lets a trial be restarted from scratch, so it must never be there beside a committed
+    # checkpoint -- not even for the instant a kill could land in: it goes before the manifest is published
+    cfg, dpath_trial, _ = trial
+    fpath_fresh = dpath_trial / "chkpts" / "in_progress" / chkpt.FRESH
+    pipe = _launch(cfg)
+    assert fpath_fresh.exists()
+    there, save_json_ = [], chkpt.save_json
+    monkeypatch.setattr(chkpt, "save_json", lambda obj, fpath: (there.append(fpath_fresh.exists()), save_json_(obj, fpath)))
+
+    _train_to(pipe, 1_000)
+    pipe._checkpoint(header="1/5", idx_batch=9)
+
+    assert there == [False] and not fpath_fresh.exists()  # gone by the time the manifest was written
+    _train_to(pipe, 2_000)
+    pipe._checkpoint(header="2/5", idx_batch=19)
+    assert not fpath_fresh.exists()
+
+
+def test_initialized_trial_with_neither_checkpoint_nor_fresh_marker_is_left_alone(trial) -> None:
+    # nothing to resume, and nothing that says no checkpoint was ever committed (here: the trial died between its
+    # first commit's removal of the marker and the manifest). That is uncertain state -- the checkpoint may also be
+    # unreadable, or not visible from this node -- so the launch neither restarts the trial nor deletes anything
+    # of it: it fails, naming the dir
+    cfg, dpath_trial, _ = trial
+    _launch(cfg)
+    ArtifactManager.dpath_gen(1)
+    (dpath_trial / "chkpts" / "in_progress" / "gen-000001" / "train_state.pt").write_text("a checkpoint, unpublished")
+    (dpath_trial / "chkpts" / "in_progress" / chkpt.FRESH).unlink()
+    before = sorted(p.relative_to(dpath_trial) for p in dpath_trial.rglob("*"))
 
     ArtifactManager.set_paths(cfg)
     assert not ArtifactManager.resuming
+    with pytest.raises(chkpt.ChkptError, match="initialized by an earlier launch but holds no checkpoint"):
+        ArtifactManager.create_trial_dirs()
+
+    assert sorted(p.relative_to(dpath_trial) for p in dpath_trial.rglob("*")) == before
+
+
+def test_checkpointed_trial_survives_a_node_that_sees_none_of_it(trial, monkeypatch) -> None:
+    # the destructive-startup regression: a trial with a committed checkpoint and recorded progress, launched on a
+    # node whose cached view of the shared filesystem shows neither -- the listing of chkpts/in_progress comes
+    # back empty and trial_metadata.json "does not exist". Nothing readable says the trial ever ran, and it still
+    # must not be reinitialized or deleted: creating its logs/ dir is answered by the server, which has it
+    cfg, dpath_trial, _ = trial
+    pipe = _launch(cfg)
+    _train_to(pipe, 1_000)
+    pipe._checkpoint(header="1/5", idx_batch=9)
+    before = sorted(p.relative_to(dpath_trial) for p in dpath_trial.rglob("*"))
+
+    monkeypatch.setattr(chkpt, "_entries", lambda dpath_chkpt: [])  # the stale listing
+    exists = Path.exists
+    monkeypatch.setattr(Path, "exists", lambda self: False if self.name == "trial_metadata.json" else exists(self))
+
+    ArtifactManager.set_paths(cfg)
+    assert not ArtifactManager.resuming  # as far as this node can tell, there is nothing to resume
+    with pytest.raises(chkpt.ChkptError, match="initialized by an earlier launch but holds no checkpoint"):
+        ArtifactManager.create_trial_dirs()
+
+    monkeypatch.undo()
+    assert sorted(p.relative_to(dpath_trial) for p in dpath_trial.rglob("*")) == before
+    assert chkpt.progress(dpath_trial / "chkpts" / "in_progress") == 1_000  # the committed checkpoint is intact
+
+
+def test_fresh_trial_initializes_beside_its_launchers_crash_logs(trial) -> None:
+    # an attempt that died before it initialized the trial left only what the launcher wrote about it (errors/,
+    # error.log: campaign_runner._log_crash / _log_trial_error). No launch has initialized the trial, so the next
+    # one does -- into that dir, with the logs kept
+    cfg, dpath_trial, _ = trial
+    (dpath_trial / "errors").mkdir(parents=True)
+    (dpath_trial / "errors" / "error-0-0.log").write_text("died at startup")
+
+    ArtifactManager.set_paths(cfg)
     ArtifactManager.create_trial_dirs()
 
-    assert sorted(p.name for p in dpath_trial.iterdir()) == ["chkpts", "logs"]
-    assert list((dpath_trial / "logs").iterdir()) == [] and list((dpath_trial / "chkpts" / "in_progress").iterdir()) == []
+    assert sorted(p.name for p in dpath_trial.iterdir()) == ["chkpts", "errors", "logs"]
+    assert (dpath_trial / "errors" / "error-0-0.log").read_text() == "died at startup"
 
 
 @pytest.mark.parametrize("left", ["no chkpts dir", "an uncommitted generation"])

@@ -35,11 +35,6 @@ COMMON_TEXT_TEMPLATES: dict[str, TextTemplate] = {
 }
 
 DATASET_TEXT_SPECS: dict[str, TextGeneratorSpec] = {
-    "bryo": TextGeneratorSpec(
-        dataset="bryo",
-        taxonomy_prefix=("animalia", "bryozoa", "gymnolaemata", "cheilostomatida"),
-        taxonomy_fields=("family", "genus"),
-    ),
     "cub": TextGeneratorSpec(
         dataset="cub",
         taxonomy_prefix=("animalia", "chordata", "aves"),
@@ -66,8 +61,8 @@ DATASET_TEXT_SPECS: dict[str, TextGeneratorSpec] = {
             ],
         },
     ),
-    "lepid": TextGeneratorSpec(
-        dataset="lepid",
+    "leps": TextGeneratorSpec(
+        dataset="leps",
         taxonomy_prefix=("animalia", "arthropoda", "insecta", "lepidoptera"),
         taxonomy_fields=("family", "genus", "species"),
         template_overrides={
@@ -91,11 +86,6 @@ DATASET_TEXT_SPECS: dict[str, TextGeneratorSpec] = {
                 ],
             ],
         },
-    ),
-    "nymph": TextGeneratorSpec(
-        dataset="nymph",
-        taxonomy_prefix=("animalia", "arthropoda", "insecta", "lepidoptera", "nymphalidae"),
-        taxonomy_fields=("subfamily", "genus", "species"),
     ),
 }
 
@@ -136,7 +126,6 @@ class DatasetTextGenerator:
             "TAX": tax_text,
             "COM": com_text,
             "SEX": "" if meta_data.get("sex") is None else f"{meta_data['sex']} ",
-            "POS": "" if meta_data.get("pos") is None else f", {meta_data['pos']} view",
         }
 
         prompt = ""
@@ -172,7 +161,7 @@ class DatasetTextGenerator:
 
     def _resolve_common_name(self, common_name: Any, sci_text: str, tax_text: str) -> str:
         if isinstance(common_name, str) and common_name:
-            return common_name
+            return self._format_value(common_name)
 
         fallback_token = random.choice(self.spec.common_name_fallbacks)
         if fallback_token == "SCI":

@@ -111,6 +111,16 @@ def test_source_snapshot_is_tracked_plus_listed_untracked(root: Path) -> None:
     }
 
 
+def test_tracked_file_deleted_from_disk_drops_out(root: Path) -> None:
+    (root / "train.py").unlink()  # unstaged deletion: still in the index
+
+    fpath_zip, n_files = zip_tool.zip_snapshot([])
+
+    assert n_files == 4
+    assert "biocosmos/train.py" not in _names(fpath_zip)
+    assert "biocosmos/utils/config.py" in _names(fpath_zip)
+
+
 def test_campaign_core_ships_with_every_toggle_off(root: Path) -> None:
     _make_campaign(root)
 

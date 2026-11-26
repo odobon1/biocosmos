@@ -2,13 +2,19 @@
 python -m pytest tests/unit/test_split_gen.py
 """
 
+import numpy as np
 import pytest
+from PIL import Image
 from types import SimpleNamespace
 
+import preprocessing.common.split_gen as split_gen
 from preprocessing.common.split_gen import (
+    GenSplitDataManager,
     add_trainval,
     build_data_indexes,
     build_nshot,
+    compute_norm_stats,
+    save_split,
 )
 from utils.data import assemble_data_index
 
@@ -164,3 +170,54 @@ def test_assemble_data_index_composites_and_raw():
 
     with pytest.raises(KeyError):
         assemble_data_index(data_indexes, "bogus")
+
+
+def test_compute_norm_stats_one_pass_matches_per_partition_pixel_stats(tmp_path, monkeypatch) -> None:
+    # 9 images of mixed resolution and mode (alpha / grayscale go through convert("RGB"), as in the dataloader)
+    rng = np.random.default_rng(0)
+    specs = [("RGB", (7, 5)), ("RGB", (16, 16)), ("RGBA", (9, 4)), ("L", (5, 5)), ("RGB", (3, 11)),
+             ("RGBA", (8, 8)), ("RGB", (2, 2)), ("L", (6, 3)), ("RGB", (12, 7))]
+    rfpaths = []
+    for i, (mode, (w, h)) in enumerate(specs):
+        n_channels = {"RGB": 3, "RGBA": 4, "L": 1}[mode]
+        # a per-image brightness offset, so the between-image spread of the means is not negligible
+        arr = rng.integers(0, 256 - 20 * i, size=(h, w, n_channels), dtype=np.uint8).squeeze()
+        rfpaths.append(f"img{i}.png")
+        Image.fromarray(arr).save(tmp_path / rfpaths[-1])  # mode inferred from the shape
+
+    def index(idxs):
+        return [{"rfpath": rfpaths[i]} for i in idxs]
+
+    data_indexes = {
+        "train": index([0, 1, 2, 3]),
+        "val": {"id": index([4]), "ood": index([5, 6])},
+        "test": {"id": index([7]), "ood": index([8])},
+    }
+    monkeypatch.setitem(split_gen.paths, "imgs", {"toy": tmp_path})
+    monkeypatch.setattr(GenSplitDataManager, "dataset", "toy")
+    monkeypatch.setattr(split_gen, "NORM_STATS_CHUNK_SIZE", 3)  # several chunks per partition group
+
+    norm_stats = compute_norm_stats(data_indexes)
+
+    assert list(norm_stats) == ["train", "trainval", "whole"]
+    for pt in norm_stats:
+        # reference: every image weighs the same whatever its resolution, i.e. the mean over images of the
+        # per-image channel means / mean squares
+        pixels = [
+            np.asarray(Image.open(tmp_path / datum["rfpath"]).convert("RGB"), dtype=np.float64).reshape(-1, 3) / 255.0
+            for datum in assemble_data_index(data_indexes, pt)
+        ]
+        mean = np.mean([px.mean(axis=0) for px in pixels], axis=0)
+        std = np.sqrt(np.mean([(px**2).mean(axis=0) for px in pixels], axis=0) - mean**2)
+        assert norm_stats[pt]["mean"] == pytest.approx(mean, rel=1e-12)
+        assert norm_stats[pt]["std"] == pytest.approx(std, rel=1e-12)
+        assert all(isinstance(x, float) for x in norm_stats[pt]["mean"] + norm_stats[pt]["std"])
+    assert norm_stats["train"] != norm_stats["trainval"] != norm_stats["whole"]
+
+
+def test_save_split_writes_the_pickle_alone(tmp_path) -> None:
+    # figures belong to the full split and are made where they are drawn (main()): a saved split -- the dev
+    # split included -- is its split.pkl and nothing else
+    save_split({}, {}, {}, {}, {}, tmp_path / "dev")
+
+    assert [fpath.name for fpath in (tmp_path / "dev").iterdir()] == ["split.pkl"]

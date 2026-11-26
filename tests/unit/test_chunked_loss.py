@@ -48,7 +48,7 @@ def import_loss_module():
 
 L = import_loss_module()
 # phylo-target params for get_phylo_vcv's constructor call (DummyPhyloVCV ignores them)
-L.configure_phylo_targs(split="D10", train_pt="train", batch_size=4, kernel="laplace", beta=1.0, shuffle=False, seed=None)
+L.configure_phylo_targs(split="main7", train_pt="train", batch_size=4, kernel="laplace", beta=1.0, shuffle=False, seed=None)
 
 
 def _cfg(crit="bce", lambda_=0.0, dsmr=True, focal_gamma=2.0, sim="cos", cls_imb_norm=False, center=None, neut=False,

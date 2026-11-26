@@ -2,15 +2,23 @@
 The preprocessors emit uint8 and the fp32 cast + normalization happen on-device
 (normalize_imgs_u8, via VLMWrapper.prep_imgs). These tests pin the split pipeline to the old
 in-worker arithmetic (to_tensor + Normalize): bit-identical, not just close.
+
+The stats normalized with are the ones img_norm selects (VLMWrapper.__init__): the base model's own, or
+the dataset's.
 """
+
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
+import torch.nn as nn
 from PIL import Image
 from torchvision.transforms import CenterCrop, Compose, Normalize, Resize
 from torchvision.transforms.functional import to_tensor
 
+import models
+from models import CLIPWrapper
 from utils.data import (
     MaybeConvertMode,
     MaybePILToTensor,
@@ -82,3 +90,32 @@ def test_normalize_imgs_u8_rejects_non_uint8():
     mean, std = _norm_tensors()
     with pytest.raises(TypeError, match="uint8"):
         normalize_imgs_u8(torch.rand(2, 3, 8, 8), mean, std)
+
+
+class _FakeOpenClipModel(nn.Module):
+    def set_grad_checkpointing(self, enable):
+        pass
+
+
+@pytest.mark.parametrize("img_norm", ["base", "dataset"])
+def test_wrapper_normalizes_with_the_stats_img_norm_selects(monkeypatch, img_norm):
+    # the real constructor against a stand-in open_clip model, whose released pipeline normalizes with
+    # NORM_MEAN / NORM_STD (the trailing Normalize; a Resize's size at [1] gives a CLIP wrapper its img_res)
+    resize, norm = SimpleNamespace(size=(32, 32)), SimpleNamespace(mean=NORM_MEAN, std=NORM_STD)
+    pp = SimpleNamespace(transforms=[resize, resize, norm])
+    monkeypatch.setattr(models.open_clip, "create_model_and_transforms", lambda *a, **k: (_FakeOpenClipModel(), pp, pp))
+    monkeypatch.setattr(models.open_clip, "get_tokenizer", lambda name: (lambda txts: torch.zeros(1)))
+    monkeypatch.setattr(models.dist, "get_rank", lambda: 0)
+    monkeypatch.setattr(models.dist, "get_world_size", lambda: 1)
+    stats_dataset = {"mean": (0.48, 0.5, 0.43), "std": (0.23, 0.22, 0.27)}
+    config = SimpleNamespace(
+        model={"arch": {"model_type": "clip_vitb16"}}, device=torch.device("cpu"), hw=SimpleNamespace(act_chkpt=False),
+        img_norm=img_norm, norm_stats=stats_dataset if img_norm == "dataset" else None,
+    )
+    modelw = CLIPWrapper(config)
+    modelw.set_image_preprocessors()
+
+    mean, std = (stats_dataset["mean"], stats_dataset["std"]) if img_norm == "dataset" else (NORM_MEAN, NORM_STD)
+    img = _random_pil(32, 32, seed=3)
+    out = modelw.prep_imgs(modelw.img_pp_inf(img))
+    assert torch.equal(out, Normalize(mean=mean, std=std)(to_tensor(img)))

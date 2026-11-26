@@ -2,19 +2,20 @@
 python -m pytest tests/integration/test_splits.py
 """
 
+import pandas as pd
 import pytest
 
 from utils.utils import load_pickle
 from utils.paths import paths
 
 
-DATASETS = ["bryo", "cub", "lepid", "nymph"]  # all tests run on each dataset
+DATASETS = ["cub", "leps"]  # all tests run on each dataset
 
 
 @pytest.fixture(scope="module", params=DATASETS)
 def split_data(request):
     dataset = request.param
-    split = load_pickle(paths["metadata"][dataset] / "splits/D10/split.pkl")
+    split = load_pickle(paths["metadata"][dataset] / "splits/main7/split.pkl")
     enc2cid = split.enc2cid
     pts = ["train", "val_id", "val_ood", "test_id", "test_ood", "trainval", "whole"]
     return {
@@ -35,6 +36,21 @@ def split_data(request):
             for pt in pts
         },
     }
+
+
+# ─── normalization stats ─────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("dataset", DATASETS)
+@pytest.mark.parametrize("split_name", ["main7", "dev"])
+def test_norm_stats_cover_the_train_partitions(dataset, split_name):
+    norm_stats = load_pickle(paths["metadata"][dataset] / f"splits/{split_name}/split.pkl").norm_stats
+    assert set(norm_stats) == {"train", "trainval", "whole"}
+    for stats in norm_stats.values():
+        assert set(stats) == {"mean", "std"}
+        assert len(stats["mean"]) == len(stats["std"]) == 3  # RGB
+        # [0, 1] pixel scale; a [0, 1] variable's std is at most 0.5
+        assert all(0.0 < x < 1.0 for x in stats["mean"])
+        assert all(0.0 < x <= 0.5 for x in stats["std"])
 
 
 # ─── rfpath coverage ─────────────────────────────────────────────────────────
@@ -79,6 +95,19 @@ def test_train_eval_partitions_disjoint(split_data):
     assert r["val_ood"] & r["test_ood"] == set()
 
     assert r["test_id"] & r["test_ood"] == set()
+
+
+# ─── specimen records ─────────────────────────────────────────────────────────
+
+@pytest.mark.integration
+@pytest.mark.parametrize("split_name", ["main7", "dev"])
+def test_leps_split_holds_one_image_per_specimen_record(split_name):
+    # A specimen record's (uuid's) images are mostly near-duplicate photos of the one specimen: two of them in
+    # the split can sit in train and in an ID eval partition.
+    split = load_pickle(paths["metadata"]["leps"] / f"splits/{split_name}/split.pkl")
+    mask_names = [d["rfpath"].split("/")[-1] for d in split.get_data("whole")]
+    uuids = pd.read_csv(paths["csv"]["leps"]["imgs"], usecols=["mask_name", "uuid"]).set_index("mask_name").uuid
+    assert uuids[mask_names].is_unique
 
 
 # ─── cid consistency ──────────────────────────────────────────────────────────

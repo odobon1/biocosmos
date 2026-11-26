@@ -1,4 +1,4 @@
-datasets: [nymph, lepid]
+datasets: [leps]
 
 n_trials_screen: 3
 n_trials_refine: null  # {null, [int]} >= n_trials_screen; seeds each arm's best coord per dataset is topped up to in the refine phase; (null) no refine phase

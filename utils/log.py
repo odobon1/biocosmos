@@ -385,7 +385,6 @@ class PrintLog:
                 ("Epochs",      f"{cfg_train.n_epochs} ({cfg_train.sample_volume:,} samples)"),
                 ("Checkpoints", f"{cfg_train.n_chkpts} (every {cfg_train.chkpt_interval:,} samples)"),
                 ("Batch Size",  f"{cfg_train.batch_size}"),
-                ("DV Batching", f"{cfg_train.dv_batching}"),
             )),
             "",
             "=== Architecture ===",

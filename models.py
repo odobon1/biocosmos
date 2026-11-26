@@ -280,9 +280,12 @@ class VLMWrapper(abc.ABC):
         self.model = model.to(self.device).eval()
         self.img_pp_train = img_pp_train
         self.img_pp_inf = img_pp_inf
-        # base-model default normalization stats, from the released inference pipeline's trailing Normalize
-        self.norm_mean = img_pp_inf.transforms[-1].mean
-        self.norm_std = img_pp_inf.transforms[-1].std
+        if config.img_norm == "base":  # the base model's own stats, from the released inference pipeline's trailing Normalize
+            self.norm_mean = img_pp_inf.transforms[-1].mean
+            self.norm_std = img_pp_inf.transforms[-1].std
+        else:  # dataset: the trained-on partition's stats, from the split (TrainConfig.norm_stats)
+            self.norm_mean = config.norm_stats["mean"]
+            self.norm_std = config.norm_stats["std"]
 
         tokenizer = open_clip.get_tokenizer(model_name)
         self.txt_pp = lambda txts: tokenizer(txts).to(self.device)

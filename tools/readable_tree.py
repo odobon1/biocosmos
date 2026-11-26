@@ -66,8 +66,7 @@ def ascii_tree_lines(
 
 if __name__ == "__main__":
     
-    DATASET = "nymph"
-    # DATASET = "lepid"
+    DATASET = "leps"
     FPATH_READABLE_TREE = "tools/readable_tree.txt"
 
     tree = get_tree(DATASET)

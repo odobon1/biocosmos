@@ -24,7 +24,7 @@ import pdb
 
 
 parser = ArgumentParser()
-parser.add_argument("--dataset", required=True, choices=("bryo", "cub", "lepid", "nymph"))
+parser.add_argument("--dataset", required=True, choices=("cub", "leps"))
 args = parser.parse_args()
 
 _, device = setup_ddp()

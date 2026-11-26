@@ -66,7 +66,7 @@ class _FakeCoordCfg:
     idx_trial: int = 1
     n_trials_total: int = 8
     dataset: str = "cub"
-    split: dict = field(default_factory=lambda: {"split": "D10", "train_pt": "train"})
+    split: dict = field(default_factory=lambda: {"split": "main7", "train_pt": "train"})
     n_epochs: int = 5
     n_chkpts: int = 5
     batch_size: int = 1_024
@@ -379,26 +379,34 @@ def test_base_eval_key_normalizes_family_inert_components() -> None:
     # non_causal is CLIP-only, vis_proj_head is SigLIP-only, and seed only enters through the random
     # init of a linear/mlp vis_proj_head -- inert components read as None so equivalent configs
     # share one cache entry
-    def cfg(model_type, non_causal=False, vis_proj_head=None):
+    def cfg(model_type, non_causal=False, vis_proj_head=None, img_norm="base", train_pt="train"):
         return SimpleNamespace(
             model={"arch": {"model_type": model_type, "clip": {"non_causal": non_causal}, "siglip": {"vis_proj_head": vis_proj_head}}},
-            dataset="cub", split={"split": "dev", "train_pt": "train"},
+            dataset="cub", split={"split": "dev", "train_pt": train_pt}, img_norm=img_norm,
             text_template={"train": "train", "eval": "sci"}, seed=42,
         )
 
     assert ArtifactManager.base_eval_key(cfg("siglip_vitb16")) == \
-        ("siglip_vitb16", "cub", "dev", None, "sci", None, None)  # headless: seed shared
+        ("siglip_vitb16", "cub", "dev", "base", None, "sci", None, None)  # headless: seed shared
     assert ArtifactManager.base_eval_key(cfg("siglip_vitb16", vis_proj_head="mlp")) == \
-        ("siglip_vitb16", "cub", "dev", None, "sci", "mlp", 42)  # random head: seed kept
+        ("siglip_vitb16", "cub", "dev", "base", None, "sci", "mlp", 42)  # random head: seed kept
     assert ArtifactManager.base_eval_key(cfg("clip_vitb16", non_causal=True)) == \
-        ("clip_vitb16", "cub", "dev", True, "sci", None, None)
+        ("clip_vitb16", "cub", "dev", "base", True, "sci", None, None)
     # non_causal true vs false are two separate cached readings
     assert ArtifactManager.base_eval_key(cfg("clip_vitb16", non_causal=True)) != \
         ArtifactManager.base_eval_key(cfg("clip_vitb16", non_causal=False))
+    # dataset-wise normalization stats are the trained-on partition's: one reading per partition, and under
+    # the base model's own stats the partition does not enter
+    assert ArtifactManager.base_eval_key(cfg("clip_vitb16", img_norm="dataset")) == \
+        ("clip_vitb16", "cub", "dev", "dataset-train", False, "sci", None, None)
+    assert ArtifactManager.base_eval_key(cfg("clip_vitb16", img_norm="dataset", train_pt="trainval")) == \
+        ("clip_vitb16", "cub", "dev", "dataset-trainval", False, "sci", None, None)
+    assert ArtifactManager.base_eval_key(cfg("clip_vitb16", train_pt="trainval")) == \
+        ArtifactManager.base_eval_key(cfg("clip_vitb16"))
     # the combo key serializes to the flat per-combo cache filename
     fpath = ArtifactManager.base_eval_cache_fpath(cfg("siglip_vitb16", vis_proj_head="mlp"))
     assert fpath.parent.name == "base_eval_cache"
-    assert fpath.name == "siglip_vitb16__cub__dev__None__sci__mlp__42.pkl"
+    assert fpath.name == "siglip_vitb16__cub__dev__base__None__sci__mlp__42.pkl"
 
 
 def test_format_and_merge_mem_running_max() -> None:
@@ -495,20 +503,20 @@ def test_logit_scalar_values_read_the_scale_parameters_own_signed_grad() -> None
 
 
 def test_pass_epoch_span_shares_the_straddled_epoch_between_passes() -> None:
-    # chain_floor 16_000, batch_size 512, train set 4_935, n_epochs 5 -> chain_perms 4, so a pass is
-    # 4 x 4_935 = 19_740 nominal, batch-aligned down to 19_456 (38 batches); the 284-sample tail of
-    # permutation 4 carries into pass 2. Pass 1 therefore covers epochs 1-4 (ending 284 samples shy
-    # of epoch 4's end) and pass 2 picks epoch 4 back up and runs to 5 -- the boundary epoch counted
+    # chain_floor 16_000, batch_size 512, train set 5_549, n_epochs 5 -> chain_perms 3, so a pass is
+    # 3 x 5_549 = 16_647 nominal, batch-aligned down to 16_384 (32 batches); the 263-sample tail of
+    # permutation 3 carries into pass 2. Pass 1 therefore covers epochs 1-3 (ending 263 samples shy
+    # of epoch 3's end) and pass 2 picks epoch 3 back up and runs to 5 -- the boundary epoch counted
     # in BOTH passes, not skipped.
-    cfg = SimpleNamespace(samps_per_pass=19_456, samps_per_epoch=4_935, sample_volume=24_675)
+    cfg = SimpleNamespace(samps_per_pass=16_384, samps_per_epoch=5_549, sample_volume=27_745)
 
-    assert pass_epoch_span(cfg, 1) == (1, 4)
-    assert pass_epoch_span(cfg, 2) == (4, 5)
+    assert pass_epoch_span(cfg, 1) == (1, 3)
+    assert pass_epoch_span(cfg, 2) == (3, 5)
 
 
 def test_pass_epoch_span_without_chaining_is_one_epoch_per_pass() -> None:
     # no chain-shuffle: an epoch IS a batch-truncated pass, so every pass spans exactly its own epoch
-    cfg = SimpleNamespace(samps_per_pass=4_928, samps_per_epoch=4_928, sample_volume=24_640)
+    cfg = SimpleNamespace(samps_per_pass=5_536, samps_per_epoch=5_536, sample_volume=27_680)
 
     assert [pass_epoch_span(cfg, p) for p in range(1, 6)] == [(1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]
 
@@ -592,7 +600,7 @@ def test_deliver_base_model_fills_the_trial_dir_with_untrained_weights(tmp_path,
     monkeypatch.setattr(ArtifactManager, "fpath_metadata_trial", dpath_trial / "trial_metadata.json")
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path / "_arm" / "sp" / "_coord" / "base")
     monkeypatch.setattr(ArtifactManager, "dataset", "cub")
-    monkeypatch.setattr(ArtifactManager, "split", "D10")
+    monkeypatch.setattr(ArtifactManager, "split", "main7")
     model = torch.nn.Linear(2, 1)
     cfg = SimpleNamespace(
         n_epochs=5,
@@ -690,7 +698,7 @@ def test_lr_warmup_hands_the_full_base_lrs_to_the_cosine(lr_warmup) -> None:
 # ---- checkpoint path: a TrainPipeline carrying just the state that path touches, over a real trial dir
 
 _CHKPT_CFG = dict(campaign="cmp", phase="screen", dataset="cub", arm="sp", coord="base", idx_seed=0,
-                  split={"split": "D10", "train_pt": "train"}, n_chkpts=5, n_epochs=5, samps_per_epoch=1_000,
+                  split={"split": "main7", "train_pt": "train"}, n_chkpts=5, n_epochs=5, samps_per_epoch=1_000,
                   device=torch.device("cpu"),
                   reporting={"plot_every": "chkpt", "learning_curves": {"hpsm": {"kappas": [0.0], "multimodal": False}},
                              "eval": {"native_macro": False, "joint": False, "joint_macro": False}})

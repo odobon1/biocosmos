@@ -439,20 +439,20 @@ def test_seed_sweep_complete(tmp_path, monkeypatch) -> None:
     # the phase workbooks re-render only once a trial number has completed across the whole matrix (the arm's
     # and dataset's pngs refresh at every trial completion instead). A trial short of its final eval doesn't count.
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
-    _write_meta(tmp_path, ["sp", "mp"], ["c0", "c1"], ["cub", "lepid"])
+    _write_meta(tmp_path, ["sp", "mp"], ["c0", "c1"], ["cub", "leps"])
     scores = (("0.10", "0.10"), ("0.30", "0.30"))
     for arm in ("sp", "mp"):
         for coord in ("c0", "c1"):
-            for dataset in ("cub", "lepid"):
+            for dataset in ("cub", "leps"):
                 _write_trial_evals(_dpath_coord(tmp_path, dataset, arm, coord) / "_trial" / "1", scores)
-                # trial 2 has run everywhere but mp/c1/lepid, where it stopped short of its final eval
-                short = (arm, coord, dataset) == ("mp", "c1", "lepid")
+                # trial 2 has run everywhere but mp/c1/leps, where it stopped short of its final eval
+                short = (arm, coord, dataset) == ("mp", "c1", "leps")
                 _write_trial_evals(_dpath_coord(tmp_path, dataset, arm, coord) / "_trial" / "2", scores, n_chkpts=2 if short else None)
 
     assert report.seed_sweep_complete(1)
-    assert not report.seed_sweep_complete(2)  # mp/c1/lepid still short
+    assert not report.seed_sweep_complete(2)  # mp/c1/leps still short
 
-    dpath_eval = _dpath_coord(tmp_path, "lepid", "mp", "c1") / "_trial" / "2" / "eval" / "all" / "2"
+    dpath_eval = _dpath_coord(tmp_path, "leps", "mp", "c1") / "_trial" / "2" / "eval" / "all" / "2"
     dpath_eval.mkdir()
     for group_key in _GROUP_KEYS:  # its final eval lands -> the sweep closes
         _scores_file(dpath_eval, group_key).write_text(json.dumps(
@@ -1402,12 +1402,12 @@ def _write_chkpt_means(dpath_phase, dataset, arm, coord, means, idx_best) -> Non
 
 def test_update_dataset_metrics_writes_pngs(tmp_path, monkeypatch) -> None:
     # the dataset's dataset_summary/ tables + convergence plots: 'Arm' + 'Coord' rows at each arm's best coord. "mp"
-    # is planned but has no completed trials in this dataset -> no row; a dataset with no dir (planned "bryo", never
+    # is planned but has no completed trials in this dataset -> no row; a dataset with no dir (planned "leps", never
     # launched) is skipped.
     dpath_selected = _dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / "1" / "eval" / "sel"
     dpath_selected.mkdir(parents=True)
     _write_group_metrics(dpath_selected, _scores_grp(_comp(0.50)))
-    _write_meta(tmp_path, ["hp", "mp"], ["c0"], ["cub", "bryo"])
+    _write_meta(tmp_path, ["hp", "mp"], ["c0"], ["cub", "leps"])
 
     grids = []
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
@@ -1420,12 +1420,12 @@ def test_update_dataset_metrics_writes_pngs(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(report, "_render_stats_table", _spy)
 
     report.update_dataset_metrics("cub", _EVAL_GROUPS, _stats(bold_high=True, heatmap=True))
-    report.update_dataset_metrics("bryo", _EVAL_GROUPS, _stats(bold_high=True, heatmap=True))
+    report.update_dataset_metrics("leps", _EVAL_GROUPS, _stats(bold_high=True, heatmap=True))
     dpath_perf = tmp_path / "_dataset" / "cub" / "dataset_summary" / "performance"
     for group_key in _GROUP_KEYS:
         assert (group_path(dpath_perf, group_key, "scores", ".png")).exists()
         assert (group_path(dpath_perf, group_key, "convergence", ".png")).exists()
-    assert not (tmp_path / "_dataset" / "bryo").exists()
+    assert not (tmp_path / "_dataset" / "leps").exists()
     assert _captured(grids, "dataset_summary", "performance") == [
         ["Arm", "Coord", *_MAP_LABELS],
         ["hp", "c0 (1)", "50.00", "52.00", "51.00", "53.00", "54.00", "55.00"],
@@ -1465,21 +1465,21 @@ def test_pick_best_coords_by_native_map_all(tmp_path, monkeypatch) -> None:
     # the refine phase's selection: per (arm, dataset), the planned coord with the highest across-trial mean Native
     # mAP composite All -- group native: a's c1 has the higher acc and the higher native_macro
     # mAP, but c0 wins on native comp.map.all (60 > 40); ties go to the first coord in campaign order (b: 50 =
-    # 50 -> c0); a coord is a candidate only where it has completed trials (a on bryo: c1 alone); an arm with
-    # none there (b on bryo) or anywhere (planned "c") gets no entry
+    # 50 -> c0); a coord is a candidate only where it has completed trials (a on leps: c1 alone); an arm with
+    # none there (b on leps) or anywhere (planned "c") gets no entry
     vals = {  # (arm, coord, dataset) -> (map all, acc i2t)
         ("a", "c0", "cub"): (0.60, "0.20"), ("a", "c1", "cub"): (0.40, "0.80"),
         ("b", "c0", "cub"): (0.50, "0.10"), ("b", "c1", "cub"): (0.50, "0.90"),
-        ("a", "c1", "bryo"): (0.30, "0.10"),
+        ("a", "c1", "leps"): (0.30, "0.10"),
     }
     for (arm, coord, dataset), (all_v, acc_v) in vals.items():
         dpath_selected = _dpath_coord(tmp_path, dataset, arm, coord) / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
         _write_group_metrics(dpath_selected, _scores_grp(_full_comp(all_v, acc_v)), macro=_scores_grp(_full_comp(0.99 if coord == "c1" else 0.01)))
-    _write_meta(tmp_path, ["a", "b", "c"], ["c0", "c1"], ["cub", "bryo"])
+    _write_meta(tmp_path, ["a", "b", "c"], ["c0", "c1"], ["cub", "leps"])
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    assert report.pick_best_coords() == {("a", "cub"): "c0", ("b", "cub"): "c0", ("a", "bryo"): "c1"}
+    assert report.pick_best_coords() == {("a", "cub"): "c0", ("b", "cub"): "c0", ("a", "leps"): "c1"}
 
 def test_pick_best_coords_sees_a_trial_this_node_last_saw_unfinished(tmp_path, monkeypatch) -> None:
     # a job chain's workers aggregate and plan from different nodes of a shared filesystem, where a node that looked
@@ -1539,19 +1539,19 @@ def test_phase_matrix_drives_sweeps_and_rows(tmp_path, monkeypatch) -> None:
 
 def test_update_dataset_metrics_ordered_localized_per_metric(tmp_path, monkeypatch) -> None:
     # ordered=True: each png orders its rows by their mAP means over ITS dataset's trials
-    # only. The bryo data makes cub's local order the opposite of the cross-dataset one: cub-local
+    # only. The leps data makes cub's local order the opposite of the cross-dataset one: cub-local
     # mAP gives a=60 > b=40 -> [a, b] (cross-dataset means 35 vs 40 would say [b, a]). "c" completed
-    # only in bryo -> no row in cub's pngs (blank rows are xlsx-only).
+    # only in leps -> no row in cub's pngs (blank rows are xlsx-only).
     comp_vals = {  # (arm, dataset) -> (map "all", acc "i2t")
-        ("a", "cub"): (0.60, "0.20"), ("a", "bryo"): (0.10, "0.90"),
-        ("b", "cub"): (0.40, "0.80"), ("b", "bryo"): (0.40, "0.10"),
-        ("c", "bryo"): (0.90, "0.90"),
+        ("a", "cub"): (0.60, "0.20"), ("a", "leps"): (0.10, "0.90"),
+        ("b", "cub"): (0.40, "0.80"), ("b", "leps"): (0.40, "0.10"),
+        ("c", "leps"): (0.90, "0.90"),
     }
     for (arm, dataset), (all_v, acc_v) in comp_vals.items():
         dpath_selected = _dpath_coord(tmp_path, dataset, arm, "c0") / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
         _write_group_metrics(dpath_selected, _scores_grp(_full_comp(all_v, acc_v)))
-    _write_meta(tmp_path, ["a", "b", "c"], ["c0"], ["cub", "bryo"])
+    _write_meta(tmp_path, ["a", "b", "c"], ["c0"], ["cub", "leps"])
 
     grids = []
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
@@ -1591,13 +1591,13 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     # in each dataset, '-' where it has no trials there and in the Mean table -- see
     # test_update_phase_metrics_arm_coords_layout for the (arm, coord)-keyed one)
     # two datasets -> two stacked tables sharing the same rows (in phase_metadata order). "hp" has 2
-    # cub trials (mean ± spread) and none in bryo -> a blank "-" row in the Bryozoa table; "mp" has no
+    # cub trials (mean ± spread) and none in leps -> a blank "-" row in the Lepidoptera table; "mp" has no
     # completed trials anywhere -> no rows at all until its first trial completes.
     for trial, base in (("1", 0.50), ("2", 0.60)):
         dpath_selected = _dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / trial / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
         _write_group_metrics(dpath_selected, _scores_grp(_comp(base)))
-    _write_meta(tmp_path, ["hp", "mp"], ["c0"], ["cub", "bryo"])
+    _write_meta(tmp_path, ["hp", "mp"], ["c0"], ["cub", "leps"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
@@ -1614,7 +1614,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     grid = rows_as_lists()
     # campaign banner ("<parent-dir> - <campaign> (<eval group name>)") + blank row, then the dataset tables, then the
     # always-on cross-dataset mean table (one row per arm) at the bottom. "mp" (no completed
-    # trials anywhere) gets no rows; "hp" completed only in cub, so the Bryozoa table still gets its
+    # trials anywhere) gets no rows; "hp" completed only in cub, so the Lepidoptera table still gets its
     # blank "-" row. mean cells are point values (no spread), unlike the per-dataset "± spread".
     # (the banner names the campaign, the phase dir's parent -- here tmp_path stands in for the phase dir)
     assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parent.parent.name} (Native; mean ± STD)"
@@ -1623,7 +1623,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     assert grid[3][:8] == ["Arm", "Coord", "All", "ID", "OOD", "I2T", "I2I", "T2I"]
     assert grid[4][:3] == ["hp", "c0 (2)", "55.00 ± 7.07"]  # hp: 2 trials, at its cub pick
     assert grid[5][:8] == [None] * 8  # spacer row -- no "mp" row
-    assert grid[6][0] == "Bryozoa"
+    assert grid[6][0] == "Lepidoptera"
     assert grid[7][:8] == ["Arm", "Coord", "All", "ID", "OOD", "I2T", "I2I", "T2I"]
     assert grid[8][:3] == ["hp", "- (0)", "-"]  # hp's blank entries still added for the trial-less dataset: no pick there
     assert grid[10][0] == "Mean"  # cross-dataset mean table sits at the bottom
@@ -1639,8 +1639,8 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     assert grid[2][9] == "CUB"
     assert grid[3][9:17] == ["Arm", "Coord", "All", "ID", "OOD", "I2T", "I2I", "T2I"]
     assert grid[4][9:17] == ["hp", "c0", "50.00", "52.00", "51.00", "53.00", "54.00", "55.00"]   # trial 1 CUB, aligned with aggregate CUB
-    assert grid[6][9] == "Bryozoa"
-    assert grid[8][9:17] == ["hp", "-", "-", "-", "-", "-", "-", "-"]                           # trial 1 Bryozoa
+    assert grid[6][9] == "Lepidoptera"
+    assert grid[8][9:17] == ["hp", "-", "-", "-", "-", "-", "-", "-"]                           # trial 1 Lepidoptera
     assert grid[4][18:26] == ["hp", "c0", "60.00", "62.00", "61.00", "63.00", "64.00", "65.00"]  # trial 2 CUB
     assert grid[10][9] is None  # trial blocks have no Mean table (bottom band stays blank)
     assert not any(r[9] == "Mean" for r in grid)  # no trial-mean table in trial blocks
@@ -1678,7 +1678,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     assert agrid[2][0] == "CUB"
     assert agrid[3][:3] == ["Arm", "Coord", "I2T"]
     assert agrid[4][:3] == ["hp", "c0 (2)", "61.00 ± 7.07"]
-    assert agrid[6][0] == "Bryozoa"
+    assert agrid[6][0] == "Lepidoptera"
     assert agrid[8][:3] == ["hp", "- (0)", "-"]
     assert agrid[10][0] == "Mean"
     assert agrid[12][:3] == ["hp", "-", "61.00"]
@@ -1688,7 +1688,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     assert agrid[2][4] == "CUB"
     assert agrid[4][4:7] == ["hp", "c0", "56.00"]   # trial 1 CUB, aligned with aggregate CUB
     assert agrid[4][8:11] == ["hp", "c0", "66.00"]  # trial 2 CUB
-    assert agrid[8][4:7] == ["hp", "-", "-"]        # trial 1 Bryozoa
+    assert agrid[8][4:7] == ["hp", "-", "-"]        # trial 1 Lepidoptera
     # 3rd/4th sheets: the logit-scale analogs, same layout/row order over each trial's scale (log-scale) series at
     # its init / selected / best / final checkpoints -- the fixture's flat 10.0 series -> 10.00 ± 0.00 -- aggregated
     # like the scores (the Mean table's point means, the trial blocks' single-trial cells), with no shading
@@ -1698,7 +1698,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     assert sgrid[2][0] == "CUB"
     assert sgrid[3][:6] == ["Arm", "Coord", "Init", "Sel", "Best", "Final"]
     assert sgrid[4][:6] == ["hp", "c0 (2)", "10.00 ± 0.00", "10.00 ± 0.00", "10.00 ± 0.00", "10.00 ± 0.00"]
-    assert sgrid[6][0] == "Bryozoa"
+    assert sgrid[6][0] == "Lepidoptera"
     assert sgrid[8][:3] == ["hp", "- (0)", "-"]
     assert sgrid[10][0] == "Mean"
     assert sgrid[12][:6] == ["hp", "-", "10.00", "10.00", "10.00", "10.00"]
@@ -1715,7 +1715,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     assert hgrid[2][0] == "CUB"
     assert hgrid[3][:7] == ["Arm", "Coord", "Time Trial", "Mean Time Train", "Mean Time Eval", "Peak RAM", "Peak VRAM"]
     assert hgrid[4][:2] == ["hp", "c0 (2)"]
-    assert hgrid[6][0] == "Bryozoa"
+    assert hgrid[6][0] == "Lepidoptera"
     assert hgrid[8][:3] == ["hp", "- (0)", "-"]
     assert hgrid[10][0] == "Mean"
     assert hgrid[11][:10] == ["Arm", "Coord", "Time Trial", "Mean Time Train", "Mean Time Eval", "Peak RAM", "Peak VRAM",
@@ -1734,7 +1734,7 @@ def test_update_phase_metrics_arm_coords_layout(tmp_path, monkeypatch) -> None:
         dpath_selected = _dpath_coord(tmp_path, "cub", arm, coord) / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
         _write_group_metrics(dpath_selected, _scores_grp(_comp(base)))
-    _write_meta(tmp_path, ["hp", "mp"], ["c0", "c1"], ["cub", "bryo"])
+    _write_meta(tmp_path, ["hp", "mp"], ["c0", "c1"], ["cub", "leps"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
@@ -1753,7 +1753,7 @@ def test_update_phase_metrics_arm_coords_layout(tmp_path, monkeypatch) -> None:
     assert grid[5][:3] == ["hp", "c1 (1)", "60.00"]
     assert grid[6][:3] == ["mp", "c1 (1)", "40.00"]  # (mp, c0) has no trials anywhere -> no row
     assert grid[7][:14] == [None] * 14
-    assert grid[8][0] == "Bryozoa"
+    assert grid[8][0] == "Lepidoptera"
     assert grid[10][:3] == ["hp", "c0 (0)", "-"]
     assert grid[14][0] == "Mean"
     assert grid[15][:2] == ["Arm", "Coord"]
@@ -1789,12 +1789,12 @@ def test_update_phase_metrics_arm_coords_layout(tmp_path, monkeypatch) -> None:
 def test_update_phase_metrics_bold_high(tmp_path, monkeypatch) -> None:
     # bold_high=True: the highest-mean cell in each score column is bolded. "hp" (base 0.60)
     # outranks "mp" (base 0.50) in every column, so hp's cells bold and mp's do not; "sp" completed
-    # only in bryo, so its CUB row is blank "-" -- ignored and never bolded.
-    for arm, dataset, base in (("hp", "cub", 0.60), ("mp", "cub", 0.50), ("sp", "bryo", 0.10)):
+    # only in leps, so its CUB row is blank "-" -- ignored and never bolded.
+    for arm, dataset, base in (("hp", "cub", 0.60), ("mp", "cub", 0.50), ("sp", "leps", 0.10)):
         dpath_selected = _dpath_coord(tmp_path, dataset, arm, "c0") / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
         _write_group_metrics(dpath_selected, _scores_grp(_comp(base)))
-    _write_meta(tmp_path, ["hp", "mp", "sp"], ["c0"], ["cub", "bryo"])
+    _write_meta(tmp_path, ["hp", "mp", "sp"], ["c0"], ["cub", "leps"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
@@ -1888,12 +1888,12 @@ def test_update_phase_metrics_ordered_per_sheet_metric(tmp_path, monkeypatch) ->
     # two sheets may disagree. Campaign order is [a, b]; mAP mean-All gives a=mean(20,40)=30.00 <
     # b=mean(40,40)=40.00 -> mAP sheet flips to [b, a], while acc mean-I2T gives a=80.00 > b=20.00
     # -> accuracy sheet keeps [a, b].
-    for arm, acc_v, cub_all, bryo_all in (("a", "0.80", 0.20, 0.40), ("b", "0.20", 0.40, 0.40)):
-        for dataset, all_v in (("cub", cub_all), ("bryo", bryo_all)):
+    for arm, acc_v, cub_all, leps_all in (("a", "0.80", 0.20, 0.40), ("b", "0.20", 0.40, 0.40)):
+        for dataset, all_v in (("cub", cub_all), ("leps", leps_all)):
             dpath_selected = _dpath_coord(tmp_path, dataset, arm, "c0") / "_trial" / "1" / "eval" / "sel"
             dpath_selected.mkdir(parents=True)
             _write_group_metrics(dpath_selected, _scores_grp(_full_comp(all_v, acc_v)))
-    _write_meta(tmp_path, ["a", "b"], ["c0"], ["cub", "bryo"])
+    _write_meta(tmp_path, ["a", "b"], ["c0"], ["cub", "leps"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
@@ -1907,7 +1907,7 @@ def test_update_phase_metrics_ordered_per_sheet_metric(tmp_path, monkeypatch) ->
     assert grid[3][:8] == ["Arm", "Coord", "All", "ID", "OOD", "I2T", "I2I", "T2I"]
     assert grid[4][:3] == ["b", "c0 (1)", "40.00"]
     assert grid[5][:3] == ["a", "c0 (1)", "20.00"]
-    assert grid[7][0] == "Bryozoa"
+    assert grid[7][0] == "Lepidoptera"
     assert grid[9][:3] == ["b", "c0 (1)", "40.00"]
     assert grid[10][:3] == ["a", "c0 (1)", "40.00"]
     assert grid[12][0] == "Mean"
@@ -2133,14 +2133,14 @@ def test_update_phase_metrics_supp_n_shot(tmp_path, monkeypatch) -> None:
     # supp_scores.n_shot appends one column per ID-partition n-shot bucket to the right of every
     # table (after the primitive columns when both are on): the bucket's composite mAP on the mAP
     # sheet (under an 'N-Shot Scores' group header), its I2T accuracy on the accuracy sheet. Bucket
-    # names come from the eval files, merged in their order: bryo (first in campaign order) lacks
+    # names come from the eval files, merged in their order: leps (first in campaign order) lacks
     # few-shot (no classes there, as on the dev split), cub has all three -> [few, med, many]; the
-    # absent bucket renders "-" in bryo's rows and is left out of the Mean (cub's value alone).
-    for dataset, nshot in (("bryo", _NSHOT_NO_FEW), ("cub", _NSHOT_FULL)):
+    # absent bucket renders "-" in leps's rows and is left out of the Mean (cub's value alone).
+    for dataset, nshot in (("leps", _NSHOT_NO_FEW), ("cub", _NSHOT_FULL)):
         dpath_selected = _dpath_coord(tmp_path, dataset, "hp", "c0") / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
         _write_group_metrics(dpath_selected, _nshot_scores_grp(*nshot))
-    _write_meta(tmp_path, ["hp"], ["c0"], ["bryo", "cub"])
+    _write_meta(tmp_path, ["hp"], ["c0"], ["leps", "cub"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
@@ -2151,17 +2151,17 @@ def test_update_phase_metrics_supp_n_shot(tmp_path, monkeypatch) -> None:
     grid = [[c.value for c in r] for r in ws.iter_rows()]
     merged = {str(m) for m in ws.merged_cells.ranges}
     # 17-wide tables: Arm + Coord + 6 comp + 6 prim + 3 n-shot; three group headers over the banner
-    assert grid[2][:3] == ["Bryozoa", None, "Composite Scores"]
+    assert grid[2][:3] == ["Lepidoptera", None, "Composite Scores"]
     assert grid[2][8] == "Primitive Scores"
     assert grid[2][14] == "N-Shot Scores"
     assert "C3:H3" in merged and "I3:N3" in merged and "O3:Q3" in merged
     assert grid[3][:17] == ["Arm", "Coord", *_PRIM_MAP_LABELS, "few-shot", "med-shot", "many-shot"]
-    assert grid[4][14:17] == ["-", "52.00", "53.00"]  # Bryozoa: no few-shot bucket
+    assert grid[4][14:17] == ["-", "52.00", "53.00"]  # Lepidoptera: no few-shot bucket
     assert grid[6][0] == "CUB"
     assert grid[8][14:17] == ["31.00", "32.00", "33.00"]
     assert grid[10][0] == "Mean"
     assert grid[11][14:17] == ["few-shot", "med-shot", "many-shot"]
-    assert grid[12][14:17] == ["31.00", "42.00", "43.00"]  # few-shot: cub alone; others mean bryo/cub
+    assert grid[12][14:17] == ["31.00", "42.00", "43.00"]  # few-shot: cub alone; others mean leps/cub
     # trial block (one separator past the 17-wide aggregate) carries the columns too
     assert grid[0][18] == "trial 1"
     assert grid[3][32:35] == ["few-shot", "med-shot", "many-shot"]
@@ -2181,7 +2181,7 @@ def test_update_phase_metrics_supp_n_shot(tmp_path, monkeypatch) -> None:
 
     ws = load_workbook(_fpath_wb(tmp_path, "arms")).active
     grid = [[c.value for c in r] for r in ws.iter_rows()]
-    assert grid[2][:3] == ["Bryozoa", None, "Composite Scores"]
+    assert grid[2][:3] == ["Lepidoptera", None, "Composite Scores"]
     assert grid[2][8] == "N-Shot Scores"
     assert "I3:K3" in {str(m) for m in ws.merged_cells.ranges}
     assert grid[3][:11] == ["Arm", "Coord", *_MAP_LABELS, "few-shot", "med-shot", "many-shot"]
@@ -2296,12 +2296,12 @@ def test_update_phase_metrics_overrides_bands(tmp_path, monkeypatch) -> None:
 
 def test_update_phase_metrics_arms_coord_band_dropped_when_picks_differ_per_dataset(tmp_path, monkeypatch) -> None:
     # an arms/ row's best coord is picked per dataset: while every arm's picks agree across its datasets (hp
-    # lo and mp hi, on cub and bryo alike) the arms workbook carries the Coord Overrides band off that coord's
-    # config; once some arm's picks differ (bryo's hp/hi trial rescored so hi wins there) the workbook has a
+    # lo and mp hi, on cub and leps alike) the arms workbook carries the Coord Overrides band off that coord's
+    # config; once some arm's picks differ (leps's hp/hi trial rescored so hi wins there) the workbook has a
     # row with no single coord config to show, and the band is dropped -- the Arm Overrides band stays
     coords = {"lo": 1.0e-5, "hi": 1.0e-4}
     for arm, bases in (("hp", (("lo", 0.50), ("hi", 0.40))), ("mp", (("lo", 0.40), ("hi", 0.50)))):
-        for dataset in ("cub", "bryo"):
+        for dataset in ("cub", "leps"):
             for coord, base in bases:
                 dpath_coord = _dpath_coord(tmp_path, dataset, arm, coord)
                 dpath_selected = dpath_coord / "_trial" / "1" / "eval" / "sel"
@@ -2309,7 +2309,7 @@ def test_update_phase_metrics_arms_coord_band_dropped_when_picks_differ_per_data
                 _write_group_metrics(dpath_selected, _scores_grp(_comp(base)))
                 (dpath_coord / "overrides.json").write_text(json.dumps({"arm": {"loss.loss1.targ": arm}, "coord": {"lr.init": coords[coord]}}))
                 (dpath_coord / "config.json").write_text(json.dumps({"loss": {"loss1": {"targ": arm}}, "lr": {"init": coords[coord]}}))
-    _write_meta(tmp_path, ["hp", "mp"], ["lo", "hi"], ["cub", "bryo"])
+    _write_meta(tmp_path, ["hp", "mp"], ["lo", "hi"], ["cub", "leps"])
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
     fpath_arms = _fpath_wb(tmp_path, "arms")
 
@@ -2321,7 +2321,7 @@ def test_update_phase_metrics_arms_coord_band_dropped_when_picks_differ_per_data
     assert grid[i + 2][:3] == ["hp", None, "1e-05"] and grid[i + 2][4:6] == ["hp", "-"]
     assert grid[i + 3][:3] == ["mp", None, "0.0001"] and grid[i + 3][4:6] == ["mp", "-"]
 
-    _write_group_metrics(_dpath_coord(tmp_path, "bryo", "hp", "hi") / "_trial" / "1" / "eval" / "sel", _scores_grp(_comp(0.60)))
+    _write_group_metrics(_dpath_coord(tmp_path, "leps", "hp", "hi") / "_trial" / "1" / "eval" / "sel", _scores_grp(_comp(0.60)))
     report.update_phase_metrics(_EVAL_GROUPS, _stats(overrides=True))
     grid = [[c.value for c in r] for r in load_workbook(fpath_arms).active.iter_rows()]
     assert not any(v == "Coord Overrides" for r in grid for v in r)
@@ -2330,7 +2330,7 @@ def test_update_phase_metrics_arms_coord_band_dropped_when_picks_differ_per_data
     assert grid[i + 1][:3] == ["loss.loss1.targ", None, "Arm"]
     assert grid[i + 2][:4] == ["hp", None, "hp", "-"]
     assert grid[i + 3][:4] == ["mp", None, "mp", "-"]
-    # its per-dataset tables still name each pick: hp at hi on bryo, lo on cub
+    # its per-dataset tables still name each pick: hp at hi on leps, lo on cub
     assert ["hp", "hi (1)"] in [r[2:4] for r in grid] and ["hp", "lo (1)"] in [r[2:4] for r in grid]
 
 
@@ -2359,19 +2359,19 @@ def test_update_phase_metrics_overrides_all_uniform_omits_bands(tmp_path, monkey
 
 def test_update_phase_metrics_arms_workbook_picks_best_coord_per_dataset(tmp_path, monkeypatch) -> None:
     # the arms workbooks show each arm at its best coord PER DATASET (highest across-trial mean comp
-    # mAP All): on cub a's c0 (60 > 40), on bryo a's c1 (30 > 20). The Mean
+    # mAP All): on cub a's c0 (60 > 40), on leps a's c1 (30 > 20). The Mean
     # table then averages those per-dataset bests (45.00), the trial blocks carry the best coord's
     # trial, the accuracy sheet shows the mAP-picked coord's acc (not the best acc), and the hardware
     # sheet reads the best coords' trials and sums their coord_metadata crash counts (cub c0: 1 ram,
-    # bryo c1: 2 vram).
+    # leps c1: 2 vram).
     vals = {  # (dataset, coord) -> (map all, acc i2t), arm 'a' throughout
         ("cub", "c0"): (0.60, "0.20"), ("cub", "c1"): (0.40, "0.80"),
-        ("bryo", "c0"): (0.20, "0.70"), ("bryo", "c1"): (0.30, "0.10"),
+        ("leps", "c0"): (0.20, "0.70"), ("leps", "c1"): (0.30, "0.10"),
     }
-    trial_t = {("cub", "c0"): "100.00", ("cub", "c1"): "200.00", ("bryo", "c0"): "300.00", ("bryo", "c1"): "400.00"}
+    trial_t = {("cub", "c0"): "100.00", ("cub", "c1"): "200.00", ("leps", "c0"): "300.00", ("leps", "c1"): "400.00"}
     crashes = {
         ("cub", "c0"): {"ram": 1, "vram": 0, "other": 0}, ("cub", "c1"): {"ram": 5, "vram": 5, "other": 5},
-        ("bryo", "c0"): {"ram": 7, "vram": 7, "other": 7}, ("bryo", "c1"): {"ram": 0, "vram": 2, "other": 0},
+        ("leps", "c0"): {"ram": 7, "vram": 7, "other": 7}, ("leps", "c1"): {"ram": 0, "vram": 2, "other": 0},
     }
     for (dataset, coord), (all_v, acc_v) in vals.items():
         dpath_coord = _dpath_coord(tmp_path, dataset, "a", coord)
@@ -2385,7 +2385,7 @@ def test_update_phase_metrics_arms_workbook_picks_best_coord_per_dataset(tmp_pat
             "chkpt": {"sel": 1, "best": 1},
         }))
         (dpath_coord / "coord_metadata.json").write_text(json.dumps({"n_crashes": crashes[(dataset, coord)]}))
-    _write_meta(tmp_path, ["a"], ["c0", "c1"], ["cub", "bryo"])
+    _write_meta(tmp_path, ["a"], ["c0", "c1"], ["cub", "leps"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
@@ -2396,16 +2396,16 @@ def test_update_phase_metrics_arms_workbook_picks_best_coord_per_dataset(tmp_pat
     grid = [[c.value for c in r] for r in wb.active.iter_rows()]
     assert grid[3][:3] == ["Arm", "Coord", "All"]
     assert grid[4][:3] == ["a", "c0 (1)", "60.00"]   # CUB: c0
-    assert grid[8][:3] == ["a", "c1 (1)", "30.00"]   # Bryozoa: c1
+    assert grid[8][:3] == ["a", "c1 (1)", "30.00"]   # Lepidoptera: c1
     assert grid[12][:3] == ["a", "-", "45.00"]       # Mean of the per-dataset bests
     assert grid[4][9:12] == ["a", "c0", "60.00"] and grid[8][9:12] == ["a", "c1", "30.00"]  # trial 1 block
     agrid = [[c.value for c in r] for r in wb["Acc"].iter_rows()]
     assert agrid[4][:3] == ["a", "c0 (1)", "20.00"] and agrid[8][:3] == ["a", "c1 (1)", "10.00"]  # the mAP-picked coords' acc
     hgrid = [[c.value for c in r] for r in wb["HW"].iter_rows()]
     assert hgrid[4][:3] == ["a", "c0 (1)", "100"]    # cub c0's trial
-    assert hgrid[8][:3] == ["a", "c1 (1)", "400"]    # bryo c1's trial
+    assert hgrid[8][:3] == ["a", "c1 (1)", "400"]    # leps c1's trial
     assert hgrid[12][:3] == ["a", "-", "250"]
-    assert hgrid[12][7:10] == ["1", "2", "0"]        # crash totals: cub c0's + bryo c1's
+    assert hgrid[12][7:10] == ["1", "2", "0"]        # crash totals: cub c0's + leps c1's
     # the armcoords workbook keeps every coord as its own row, so nothing is picked there
     grid = [[c.value for c in r] for r in load_workbook(_fpath_wb(tmp_path, "armcoords")).active.iter_rows()]
     assert grid[4][:3] == ["a", "c0 (1)", "60.00"] and grid[5][:3] == ["a", "c1 (1)", "40.00"]
@@ -2418,7 +2418,7 @@ def test_update_phase_metrics_hw_sheet(tmp_path, monkeypatch) -> None:
     # score tables, rounded to the nearest int. Dataset tables mean that dataset's completed trials
     # ("<arm> (n)" labels, "-" row where an arm has none), trial-block tables carry that trial's single
     # trial, and the Mean table means the per-dataset trial means across datasets -- hp's cub trial
-    # times (100.4, 200.4) mean to 150.4, then with bryo's 350.0 -> 250.2 -> "250" (a pooled per-trial
+    # times (100.4, 200.4) mean to 150.4, then with leps's 350.0 -> 250.2 -> "250" (a pooled per-trial
     # mean would give 217: the two-level aggregation matters) -- plus the Total Crashes RAM/VRAM/Other
     # columns (Mean table only, crash totals don't decompose per dataset/trial) summed over the
     # per-dataset coord_metadata.json n_crashes (per-row totals across trials + datasets). Hardware
@@ -2427,7 +2427,7 @@ def test_update_phase_metrics_hw_sheet(tmp_path, monkeypatch) -> None:
     hw_vals = {  # (arm, dataset, trial) -> (trial runtime, train mean, eval mean, ram, vram)
         ("hp", "cub", "1"): ("100.40", "10.10", "5.10", "100.2/128.0 GB", "20.2/178.4 GB"),
         ("hp", "cub", "2"): ("200.40", "20.10", "7.10", "110.2/128.0 GB", "24.2/178.4 GB"),
-        ("hp", "bryo", "1"): ("350.00", "30.10", "9.10", "120.2/128.0 GB", "30.2/178.4 GB"),
+        ("hp", "leps", "1"): ("350.00", "30.10", "9.10", "120.2/128.0 GB", "30.2/178.4 GB"),
         ("mp", "cub", "1"): ("63.49", "7.70", "6.49", "117.2/128.0 GB", "26.3/178.4 GB"),
     }
     for (arm, dataset, trial), (trial_t, train_t, eval_t, ram, vram) in hw_vals.items():
@@ -2442,17 +2442,17 @@ def test_update_phase_metrics_hw_sheet(tmp_path, monkeypatch) -> None:
             "chkpt": {"sel": 1, "best": 1},
         }))
     # the per-dataset coord files: overrides/config identical across a coord's datasets, the
-    # crash counters per dataset (hp's 2/1/0 total is split across cub and bryo)
+    # crash counters per dataset (hp's 2/1/0 total is split across cub and leps)
     for arm, dataset, overrides, meta, crashes in (
         ("hp", "cub", {"loss.blend.lambda": 0.3}, {"loss": {"blend": {"lambda": 0.3}}}, {"ram": 1, "vram": 1, "other": 0}),
-        ("hp", "bryo", {"loss.blend.lambda": 0.3}, {"loss": {"blend": {"lambda": 0.3}}}, {"ram": 1, "vram": 0, "other": 0}),
+        ("hp", "leps", {"loss.blend.lambda": 0.3}, {"loss": {"blend": {"lambda": 0.3}}}, {"ram": 1, "vram": 0, "other": 0}),
         ("mp", "cub", {"loss.loss1.targ": "mp"}, {"loss": {"loss1": {"targ": "mp"}}}, {"ram": 0, "vram": 0, "other": 3}),
     ):
         dpath_coord = _dpath_coord(tmp_path, dataset, arm, "c0")
         (dpath_coord / "overrides.json").write_text(json.dumps({"arm": overrides, "coord": {}}))
         (dpath_coord / "config.json").write_text(json.dumps({**meta}))
         (dpath_coord / "coord_metadata.json").write_text(json.dumps({"n_crashes": crashes}))
-    _write_meta(tmp_path, ["hp", "mp"], ["c0"], ["cub", "bryo"])
+    _write_meta(tmp_path, ["hp", "mp"], ["c0"], ["cub", "leps"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
@@ -2480,8 +2480,8 @@ def test_update_phase_metrics_hw_sheet(tmp_path, monkeypatch) -> None:
     assert grid[3][3:10] == ["Arm", "Coord", "Time Trial", "Mean Time Train", "Mean Time Eval", "Peak RAM", "Peak VRAM"]
     assert grid[4][3:10] == ["hp", "c0 (2)", "150", "15", "6", "105", "22"]
     assert grid[5][3:10] == ["mp", "c0 (1)", "63", "8", "6", "117", "26"]
-    # Bryozoa table: hp's single trial passes through; mp has no bryo trials -> "-" row, no pick
-    assert grid[7][3] == "Bryozoa"
+    # Lepidoptera table: hp's single trial passes through; mp has no leps trials -> "-" row, no pick
+    assert grid[7][3] == "Lepidoptera"
     assert grid[9][3:10] == ["hp", "c0 (1)", "350", "30", "9", "120", "30"]
     assert grid[10][3:10] == ["mp", "- (0)", "-", "-", "-", "-", "-"]
     # Mean table: cross-dataset means of the per-dataset trial means + the crash-total columns
@@ -2499,8 +2499,8 @@ def test_update_phase_metrics_hw_sheet(tmp_path, monkeypatch) -> None:
     assert grid[2][14] == "CUB"
     assert grid[4][14:21] == ["hp", "c0", "100", "10", "5", "100", "20"]   # trial 1 CUB, hp's trial 1 alone
     assert grid[5][14:21] == ["mp", "c0", "63", "8", "6", "117", "26"]     # mp's only trial
-    assert grid[9][14:21] == ["hp", "c0", "350", "30", "9", "120", "30"]   # trial 1 Bryozoa
-    assert grid[10][14:21] == ["mp", "-", "-", "-", "-", "-", "-"]         # mp: no bryo trial
+    assert grid[9][14:21] == ["hp", "c0", "350", "30", "9", "120", "30"]   # trial 1 Lepidoptera
+    assert grid[10][14:21] == ["mp", "-", "-", "-", "-", "-", "-"]         # mp: no leps trial
     assert grid[12][14] is None  # no Mean table in trial blocks
     assert grid[4][22:29] == ["hp", "c0", "200", "20", "7", "110", "24"]   # trial 2 CUB, hp's trial 2 alone
     assert grid[5][22:29] == ["mp", "c0", "-", "-", "-", "-", "-"]         # mp has no trial 2 (its cub pick still named)
@@ -2544,12 +2544,12 @@ def test_update_test_stats_writes_stacked_tables_with_chkpt_column(tmp_path, mon
     # secondary/<campaign>_test-arms_<group>.xlsx), laid out like the campaign
     # armcoords workbooks -- score sheets of stacked per-dataset tables + Mean table + per-trial
     # blocks -- but with a third 'Chkpt' key column (the combo's saved-checkpoint index) and no
-    # 'HW' sheet. hp/c0 has 2 scored cub trials (chkpt 7) and none in bryo (blank
+    # 'HW' sheet. hp/c0 has 2 scored cub trials (chkpt 7) and none in leps (blank
     # row, '-' chkpt); mp has none anywhere -> no rows. The Mean table shows '-' for chkpt (a
     # per-dataset value).
     for trial, base in (("1", 0.50), ("2", 0.60)):
         _write_test_scores(_dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / trial, _scores_grp(_comp(base)), 7)
-    _write_meta(tmp_path, ["hp", "mp"], ["c0"], ["cub", "bryo"])
+    _write_meta(tmp_path, ["hp", "mp"], ["c0"], ["cub", "leps"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
@@ -2565,8 +2565,8 @@ def test_update_test_stats_writes_stacked_tables_with_chkpt_column(tmp_path, mon
     assert grid[2][0] == "CUB"
     assert grid[3][:9] == ["Arm", "Coord", "Chkpt", "All", "ID", "OOD", "I2T", "I2I", "T2I"]
     assert grid[4][:4] == ["hp", "c0 (2)", "7", "55.00 ± 7.07"]
-    assert grid[6][0] == "Bryozoa"
-    assert grid[8][:4] == ["hp", "c0 (0)", "-", "-"]  # no bryo trials: blank row, no chkpt either
+    assert grid[6][0] == "Lepidoptera"
+    assert grid[8][:4] == ["hp", "c0 (0)", "-", "-"]  # no leps trials: blank row, no chkpt either
     assert grid[10][0] == "Mean"
     assert grid[12][:9] == ["hp", "c0", "-", "55.00", "57.00", "56.00", "58.00", "59.00", "60.00"]
     assert not any(v in ("mp", "mp (0)") for r in grid for v in r)  # no completed trials anywhere -> no rows
@@ -2579,7 +2579,7 @@ def test_update_test_stats_writes_stacked_tables_with_chkpt_column(tmp_path, mon
     assert grid[0][20] == "trial 2"
     assert grid[2][10] == "CUB"
     assert grid[4][10:19] == ["hp", "c0", "7", "50.00", "52.00", "51.00", "53.00", "54.00", "55.00"]
-    assert grid[8][10:13] == ["hp", "c0", "-"]  # trial 1 bryo: no trial
+    assert grid[8][10:13] == ["hp", "c0", "-"]  # trial 1 leps: no trial
     assert grid[4][20:24] == ["hp", "c0", "7", "60.00"]
     assert all(r[9] is None and r[19] is None for r in grid)  # separator columns stay empty
     assert not any(r[10] == "Mean" for r in grid)  # trial blocks have no Mean table
@@ -2595,11 +2595,11 @@ def test_update_test_stats_writes_stacked_tables_with_chkpt_column(tmp_path, mon
 def test_update_test_stats_writes_dataset_pngs(tmp_path, monkeypatch) -> None:
     # alongside the workbooks, per-dataset score tables like the phase's dataset_summary/ ones: one
     # ('Arm', 'Coord') row per arm with scored trials in the dataset, no convergence plot (test scores one
-    # checkpoint); a dataset with no scored trials (bryo) gets none
+    # checkpoint); a dataset with no scored trials (leps) gets none
     for trial, base in (("1", 0.50), ("2", 0.60)):
         _write_test_scores(_dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / trial, _scores_grp(_comp(base)), 7)
     _write_test_scores(_dpath_coord(tmp_path, "cub", "mp", "c1") / "_trial" / "1", _scores_grp(_comp(0.40)), 4)
-    _write_meta(tmp_path, None, None, None, matrix={dataset: {"hp": ["c0"], "mp": ["c1"]} for dataset in ("cub", "bryo")})
+    _write_meta(tmp_path, None, None, None, matrix={dataset: {"hp": ["c0"], "mp": ["c1"]} for dataset in ("cub", "leps")})
 
     grids = []
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
@@ -2616,15 +2616,15 @@ def test_update_test_stats_writes_dataset_pngs(tmp_path, monkeypatch) -> None:
         ["hp", "c0 (2)", "55.00 ± 7.07", "57.00 ± 7.07", "56.00 ± 7.07", "58.00 ± 7.07", "59.00 ± 7.07", "60.00 ± 7.07"],
         ["mp", "c1 (1)", "40.00", "42.00", "41.00", "43.00", "44.00", "45.00"],
     ]
-    assert not (tmp_path / "_dataset" / "bryo").exists()
+    assert not (tmp_path / "_dataset" / "leps").exists()
 
 
 def test_update_test_stats_chkpt_per_dataset(tmp_path, monkeypatch) -> None:
     # a coord's refine-selected checkpoint differs per dataset, so each dataset table (aggregate and
     # trial blocks alike) carries its own value; the cross-dataset Mean table has no single one -> '-'
     _write_test_scores(_dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / "1", _scores_grp(_comp(0.50)), 3)
-    _write_test_scores(_dpath_coord(tmp_path, "bryo", "hp", "c0") / "_trial" / "1", _scores_grp(_comp(0.60)), 9)
-    _write_meta(tmp_path, ["hp"], ["c0"], ["cub", "bryo"])
+    _write_test_scores(_dpath_coord(tmp_path, "leps", "hp", "c0") / "_trial" / "1", _scores_grp(_comp(0.60)), 9)
+    _write_meta(tmp_path, ["hp"], ["c0"], ["cub", "leps"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
@@ -2633,7 +2633,7 @@ def test_update_test_stats_chkpt_per_dataset(tmp_path, monkeypatch) -> None:
     grid = [[c.value for c in row] for row in load_workbook(_fpath_wb(tmp_path, "arms")).active.iter_rows()]
     assert grid[2][0] == "CUB"
     assert grid[4][:4] == ["hp", "c0 (1)", "3", "50.00"]
-    assert grid[6][0] == "Bryozoa"
+    assert grid[6][0] == "Lepidoptera"
     assert grid[8][:4] == ["hp", "c0 (1)", "9", "60.00"]
     assert grid[10][0] == "Mean"
     assert grid[12][:4] == ["hp", "c0", "-", "55.00"]

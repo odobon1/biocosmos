@@ -53,7 +53,7 @@ COMMON_NAME_CORRECTIONS = {
     "Mockingbird": "Northern Mockingbird",
 }
 
-INAT_GBIF_BACKBONE = "d7dddbf4-2cf0-4f39-9b2a-bb099caae36c"
+GBIF_BACKBONE = "d7dddbf4-2cf0-4f39-9b2a-bb099caae36c"
 
 
 def load_common_names(fpath_att_splits: str) -> list[str]:
@@ -84,7 +84,7 @@ def build_df_class_data(df_common_names: pd.DataFrame) -> tuple[pd.DataFrame, li
         # Each query result is atomic: if the backbone hit is unusable, fall back to the
         # whole general result. Never merge field-by-field -- that can stitch together
         # fields from two different species.
-        result = query_gbif(queried_name, INAT_GBIF_BACKBONE)
+        result = query_gbif(queried_name, GBIF_BACKBONE)
         if result["species"] is None:
             result = query_gbif(queried_name)
         rows.append({"common_name": cname, "class_name": clname, **result})

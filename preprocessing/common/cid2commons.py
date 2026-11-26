@@ -1,3 +1,4 @@
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
 from typing import Dict, Iterable
@@ -31,6 +32,24 @@ def _get_thread_session(thread_local: threading.local, max_workers: int) -> requ
         thread_local.session = _make_session(max_workers)
     return thread_local.session
 
+def _gbif_vernacular_names(session: requests.Session, key: int, lang: str, timeout: int) -> list[str]:
+    """The vernacular names in `lang` of one GBIF name record, one per source."""
+    # the whole list: GBIF pages it 20 records at a time by default, sorted by name across every language, so the
+    # first page of a widely named species holds few of its names in `lang`, if any
+    r = session.get(
+        f"https://api.gbif.org/v1/species/{key}/vernacularNames",
+        params={"limit": 1000},
+        timeout=timeout,
+    )
+    r.raise_for_status()
+
+    names = [
+        (x.get("vernacularName") or "").strip()
+        for x in r.json().get("results", [])
+        if (x.get("language") or "").lower() == lang.lower()
+    ]
+    return [name for name in names if name]
+
 def _gbif_common_name(
     scientific_name: str,
     thread_local: threading.local,
@@ -48,26 +67,43 @@ def _gbif_common_name(
     r1.raise_for_status()
     m = r1.json()
 
+    # Only an exact species-rank match carries the species' own common name. GBIF matches a name it can't resolve
+    # at the nearest rank it can place it in (as far up as the kingdom, vernacular "Animals"), and one it does
+    # not hold onto the nearest spelling it does hold, which may be another species (the butterfly "pieris
+    # pallida" lands on the shrub Pieris polita, "Japanese pieris")
+    if m.get("rank") != "SPECIES" or m.get("matchType") != "EXACT":
+        return None
+
     key = m.get("usageKey") or m.get("speciesKey") or m.get("acceptedUsageKey")
     if not key:
         return None
 
-    r2 = session.get(
-        f"https://api.gbif.org/v1/species/{key}/vernacularNames",
-        timeout=timeout,
-    )
-    r2.raise_for_status()
-    data = r2.json()
+    names = _gbif_vernacular_names(session, key, lang, timeout)
 
-    items = [
-        x for x in data.get("results", [])
-        if (x.get("language") or "").lower() == lang.lower()
-    ]
-    if not items:
+    species_key = m.get("speciesKey")
+    if not names and species_key:
+        # GBIF keeps vernacular names per name record, and a species' records do not share them: the name
+        # matched may have none while the species has one under another of its names. Those records are the
+        # accepted species and its species-rank synonyms (a subspecies' vernacular is not the species').
+        r2 = session.get(
+            f"https://api.gbif.org/v1/species/{species_key}/synonyms",
+            params={"limit": 1000},
+            timeout=timeout,
+        )
+        r2.raise_for_status()
+        other_keys = [species_key] + [x["key"] for x in r2.json().get("results", []) if x.get("rank") == "SPECIES"]
+        names = [
+            name
+            for other_key in other_keys
+            if other_key != key
+            for name in _gbif_vernacular_names(session, other_key, lang, timeout)
+        ]
+
+    if not names:
         return None
 
-    name = (items[0].get("vernacularName") or "").strip()
-    return name or None
+    # one record per source: the name most sources use (the first listed on a tie)
+    return Counter(names).most_common(1)[0][0]
 
 def build_cids2commons(
     cids: Iterable[str],
@@ -93,13 +129,17 @@ def build_cids2commons(
             )
             return cid, common
         except Exception as exc:
-            print(f"[WARN] Failed for {cid}: {exc}")
-            return cid, None
+            # a lookup the session's retries could not get through is not a class without a common name
+            raise RuntimeError(f"GBIF lookup failed for {cid}") from exc
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = {executor.submit(fetch_one, cid): cid for cid in cids}
-        for future in tqdm(as_completed(futures), total=len(futures), desc=progress_desc):
-            cid, common = future.result()
-            cids2commons[cid] = common
+        try:
+            for future in tqdm(as_completed(futures), total=len(futures), desc=progress_desc):
+                cid, common = future.result()
+                cids2commons[cid] = common
+        finally:
+            # a failed lookup fails the step: the ones still queued behind it are not run
+            executor.shutdown(cancel_futures=True)
 
     return cids2commons

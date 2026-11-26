@@ -1,0 +1,55 @@
+Validation run of the Lepidoptera preprocessing, 2026-11-25: Catalogue of Life release 2026-10-16 XR
+(ChecklistBank dataset 316691), with the reviewed lists, the record table and the pinned table of names
+(data/leps/col_names.csv) as they are in the repo.
+
+The chain was run in a scratch directory holding a copy of the repo's config/ and a link to its data/, with
+PYTHONPATH set to the repo, so the code and the reviewed files are the repo's and every output went to the
+scratch directory. The repo's metadata/ was not written. classes.csv, beside this file, is the class table of
+this run; records_read.csv is every specimen record whose museum name was read, with what came of it.
+
+Chain, in order (python -W ignore -m <module>, from the scratch directory)
+  preprocessing.leps.synonyms       exit 0
+  preprocessing.leps.cids2commons   exit 0
+  preprocessing.leps.class_data     exit 0
+  preprocessing.leps.phylo          exit 0
+  preprocessing.leps.rank_encs      exit 0
+  preprocessing.leps.split_gen      exit 0
+
+Results
+  images                 446,596 (dorsal, one per specimen record, of butterflies)
+  classes                8,660
+                         8,101 go by an accepted species name of the release, to the letter (440,709 images)
+                         6 by an accepted species of the release in the usual spelling of its name (1,173 images)
+                         553 by a name the release does not hold: not species of the release (4,714 images)
+  reviewed lists         classes with a name a list entry is applied to: NAME_OTHER_NAME 97 | NAME_MISSPELLED
+                         25 | NAME_MISAPPLIED 4 | COL_LISTED_TWICE 17 | COL_MISSPELLED 6
+                         (classes.csv, column `reviewed`)
+  taxonomy               7 families, 1,551 genera; 8,614 classes with a family from the release or the reviewed
+                         list (46 take their image directory's), 6,885 with a subfamily, 4,738 with a tribe
+  common names           4,313 classes (396,784 images)
+  tree                   8,660 tips, every class on one of them and nothing else: True
+  tree tips              3,202 classes stand on a tip of a source tree; 3,080 on a tip of the merged tree. The others
+                         lose their tip to the merge: 116 on a Lepidoptera-tree tip of a Nymphalidae species the
+                         Nymphalidae tree lacks (4,590 images), 6 on an outgroup tip of the Nymphalidae tree
+                         (2,645 images)
+  placement of classes   tip 3,080 (287,747 images) | genus graft 5,231 (147,673) | tribe 153 (3,326) |
+                         subfamily 144 (7,485) | family 52 (365) | root 0
+  record table           3,006 records in 51 directories: 3,004 read under a species, 2 left out
+                         3,004 of the 3,004 are in the main split under the class of that species; left-out
+                         records in it: 0
+  records read           7,449: 3,004 read under another species than their directory's | 4,273 the release holds
+                         under the directory's species | 11 a reviewed list reads as the directory's species | 124 the
+                         release does not hold | 34 it holds as another author's | 1 no species name | 2 left out
+  main split             446,596 samples, each image once: True, and under its class: True
+                         train 267,974 | val id 44,660, ood 44,652 | test id 44,660, ood 44,650
+
+Tests
+  from the repo:
+    python -m pytest tests/unit/test_leps_preprocessing.py tests/unit/test_cid2commons.py tests/unit/test_split_gen.py \
+        tests/unit/test_cub_split_gen.py tests/unit/test_zip.py tests/unit/test_phylo_targets.py -q
+    61 passed
+  from the scratch directory, on this run's outputs (PYTHONPATH=<repo>):
+    python -W ignore -m pytest <repo>/tests/unit/test_phylo.py -q -c <repo>/pytest.ini --rootdir <repo>
+    23 passed
+    python -W ignore -m pytest <repo>/tests/integration/test_splits.py -q -c <repo>/pytest.ini --rootdir <repo> -k "not cub"
+    13 passed, 11 deselected

@@ -2,7 +2,8 @@
 python -m tools.zip [<campaign> ...]
 
 Bundle a snapshot of the source tree -- every git-tracked file (per the index, so staged adds count and a `git rm`
-drops out), plus the untracked files config/render/zip.yaml lists -- and, optionally, whole campaigns
+drops out; a tracked file deleted from disk without staging is skipped too), plus the untracked files
+config/render/zip.yaml lists -- and, optionally, whole campaigns
 (artifacts/<campaign>/, every phase incl. test/, per-dataset results only for the datasets in DATASETS) into one zip
 under temp/:
 temp/biocosmos_<YYYYMMDD-HHMMSS>[_<campaign>...].zip, laid out as a checkout (everything under a top-level
@@ -46,10 +47,10 @@ def _bulky_toggle(rel):
     return None
 
 def source_files(cfg_zip):
-    """Root-relative paths of the source snapshot: every git-tracked file, plus zip.yaml's `untracked` entries --
-    each a file, or a dir taken whole."""
+    """Root-relative paths of the source snapshot: every git-tracked file still on disk, plus zip.yaml's `untracked`
+    entries -- each a file, or a dir taken whole."""
     out = subprocess.run(["git", "ls-files", "-z"], cwd=paths["root"], check=True, capture_output=True).stdout
-    files = [Path(p) for p in out.decode().split("\0") if p]
+    files = [Path(p) for p in out.decode().split("\0") if p and (paths["root"] / p).exists()]  # skip an unstaged deletion: still in the index, gone from disk
     for entry in cfg_zip["untracked"]:
         p = paths["root"] / entry
         if not p.exists():

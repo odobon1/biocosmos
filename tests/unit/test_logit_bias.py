@@ -55,7 +55,7 @@ def _build(monkeypatch, model_type, crit, bias_init=None, bias_freeze=False, sep
     }
     config = SimpleNamespace(
         model={"arch": {"model_type": model_type, "siglip": {"vis_proj_head": None}}}, device=torch.device("cpu"),
-        hw=SimpleNamespace(act_chkpt=False), loss=loss,
+        hw=SimpleNamespace(act_chkpt=False), loss=loss, img_norm="base",
     )
     return (SigLIPWrapper if siglip else CLIPWrapper)(config).model
 

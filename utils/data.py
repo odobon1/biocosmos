@@ -218,11 +218,13 @@ class Split:
         enc2cid: Dict[int, str],
         nshot: Dict[str, Any],
         class_counts: Dict[str, np.ndarray],
+        norm_stats: Dict[str, Dict[str, Tuple[float, ...]]],
     ) -> None:
         self._data_indexes = data_indexes
         self.enc2cid = enc2cid
         self.nshot = nshot
         self.class_counts = class_counts
+        self.norm_stats = norm_stats  # {train, trainval, whole: {mean, std: (R, G, B)}}, [0, 1] pixel scale
 
     def get_data(self, partition: str) -> List[Dict[str, Any]]:
         return assemble_data_index(self._data_indexes, partition)
@@ -303,102 +305,6 @@ class ExactDistributedSampler(Sampler[int]):
 
     def set_epoch(self, epoch: int) -> None:
         self.epoch = epoch
-
-class DorsalVentralBatchSampler:
-    """
-    Homogeneous-Position Batch Sampler
-    Batch sampler that yields batches composed entirely of either dorsal or ventral samples, drawn without replacement.
-
-    Only for training
-
-    Always shuffles
-    Always drops partial batch
-
-    n_perms > 1 (chain_floor chaining): each epoch chains n_perms independently shuffled
-    permutations of each position category, with pass-encoded index offsets like
-    ChainShuffleDistributedSampler; batch counts are cut from the chained streams.
-    """
-
-    def __init__(
-        self,
-        index_pos:  List[str],
-        batch_size: int,
-        seed:       int,
-        n_perms:    int = 1,
-    ) -> None:
-
-        self.n_replicas = dist.get_world_size()
-        self.subbatch_size = int(batch_size / self.n_replicas)
-        self.rank = dist.get_rank()
-        self.seed = seed
-        self.epoch = 0
-        self.n_samples = len(index_pos)
-        self.n_perms = n_perms
-
-        self.idxs_d = [i for i, p in enumerate(index_pos) if p == "dorsal"]
-        self.idxs_v = [i for i, p in enumerate(index_pos) if p == "ventral"]
-
-        self.n_batches_d = (n_perms * len(self.idxs_d)) // batch_size
-        self.n_batches_v = (n_perms * len(self.idxs_v)) // batch_size
-        self.n_batches   = self.n_batches_d + self.n_batches_v
-        if self.n_batches == 0:
-            raise ValueError(
-                f"batch_size {batch_size} yields zero dorsal/ventral batches "
-                f"(dorsal {n_perms * len(self.idxs_d)}, ventral {n_perms * len(self.idxs_v)} chained samples)"
-            )
-
-    def __len__(self) -> int:
-        return self.n_batches
-
-    def set_epoch(self, epoch: int) -> None:
-        self.epoch = epoch
-
-    def _get_idxs_pos_local(
-        self,
-        idxs_pos:      List[int],
-        n_batches_pos: int,
-        offset_seed:   int,
-    ) -> List[int]:
-
-        # shuffle ~ same seeds used across GPUs so shuffling is identical; pass-encoded offsets
-        # baked in so ImageTextDataset seeds augmentation per (pass, item)
-        chained = []
-        for p in range(self.n_perms):
-            idx_pass = self.epoch * self.n_perms + p
-            pass_offset = idx_pass * self.n_samples
-            chained += [i + pass_offset for i in shuffle_list(idxs_pos, self.seed + idx_pass + offset_seed)]
-
-        n_samps_local = self.subbatch_size * n_batches_pos
-
-        if self.n_perms == 1:  # one pass: contiguous per-rank blocks (pre-chaining behavior)
-            idx_start = self.rank * n_samps_local
-            idx_end   = idx_start + n_samps_local
-            return chained[idx_start:idx_end]
-        # chained passes: strided rank slicing (like ChainShuffleDistributedSampler) so each global
-        # batch reassembles a contiguous window of the chain -- contiguous per-rank blocks would put
-        # every rank's subbatch in a different pass, injecting cross-pass duplicates into every
-        # global batch instead of only pass-boundary straddles
-        n_total = n_samps_local * self.n_replicas
-        return chained[self.rank:n_total:self.n_replicas]
-
-    def __iter__(self):
-        idxs_d_local = self._get_idxs_pos_local(self.idxs_d, self.n_batches_d, offset_seed=0)
-        idxs_v_local = self._get_idxs_pos_local(self.idxs_v, self.n_batches_v, offset_seed=1)
-
-        pool_tags: list[str] = (["dorsal"] * self.n_batches_d) + (["ventral"] * self.n_batches_v)
-        pool_tags = shuffle_list(pool_tags, self.seed + self.epoch + 2)  # shuffle pool tags
-
-        idx_d = 0
-        idx_v = 0
-        for tag in pool_tags:
-            if tag == "dorsal":
-                subbatch = idxs_d_local[idx_d:idx_d+self.subbatch_size]
-                idx_d += self.subbatch_size
-            else:
-                subbatch = idxs_v_local[idx_v:idx_v+self.subbatch_size]
-                idx_v += self.subbatch_size
-
-            yield subbatch
 
 def dpath_img_cache_staged(dataset):
     """Node-local staging dir for a dataset's image pack. Root is picked cluster-agnostically: SLURM_TMPDIR,
@@ -652,14 +558,13 @@ def spawn_dataloader(
     shuffle: bool,
     drop_last: bool,
     img_pp: Callable,
-    use_dv_sampler: bool,
     exact_distributed: bool = False,
     persistent_workers: bool = True,
 ) -> Tuple[DataLoader, float | None]:
     """
 
     Args:
-    - index_data ------ Data indexes: Class encodings, relative filepaths to images, species ID's, position, sex
+    - index_data ------ Data indexes: Class encodings, relative filepaths to images, species ID's, sex
     - text_template --- List of text prepending selections that are randomly picked from to assemble train texts
     - config ---------- contains 1. batch_size (int), 2. n_workers (int) ~ Parallelism, 
                         3. prefetch_factor (int) ~ How many batches each worker 
@@ -672,74 +577,36 @@ def spawn_dataloader(
 
     dataset = ImageTextDataset(index_data, enc2cid, text_template, img_pp, config)
 
-    # conditionally use D/V sampling only when a config flag is set (so eval still uses the normal behaviour)
-    if use_dv_sampler:
-        index_pos = []
-        n_invalid_pos = 0
-        for datum in dataset.index_data:
-            meta = datum.get("meta")
-            pos = meta.get("pos") if isinstance(meta, Mapping) else None
-            index_pos.append(pos)
-            if pos not in ("dorsal", "ventral"):
-                n_invalid_pos += 1
-
-        # D/V batching requires every sample to carry a valid "dorsal"/"ventral" tag.
-        # If unavailable (e.g., bryo/cub), fallback to the standard distributed sampler.
-        use_dv_sampler = n_invalid_pos == 0
-        if not use_dv_sampler:
-            print(
-                "WARNING: dv_batching=True but "
-                f"{n_invalid_pos}/{len(index_pos)} samples have missing/invalid meta.pos; "
-                "falling back to standard distributed sampling."
-            )
-
-    if use_dv_sampler:
-        batch_sampler = DorsalVentralBatchSampler(
-            index_pos=index_pos,
-            batch_size=config.batch_size,
-            seed=config.seed,
-            n_perms=config.chain_perms or 1,
-        )
-        dataloader = DataLoader(
+    if exact_distributed:
+        sampler = ExactDistributedSampler(
             dataset,
-            batch_sampler=batch_sampler,
-            num_workers=config.n_workers,
-            pin_memory=config.hw.pin_memory,  # (True) speeds up host --> GPU copies, higher RAM cost
-            prefetch_factor=config.prefetch_factor,
-            collate_fn=collate_fn,
-            persistent_workers=persistent_workers,
+            shuffle=shuffle,
+            seed=getattr(config, "seed", 0),
+        )
+    elif shuffle and config.chain_perms:
+        sampler = ChainShuffleDistributedSampler(
+            dataset,
+            samps_per_pass=config.samps_per_pass,
         )
     else:
-        if exact_distributed:
-            sampler = ExactDistributedSampler(
-                dataset,
-                shuffle=shuffle,
-                seed=getattr(config, "seed", 0),
-            )
-        elif shuffle and config.chain_perms:
-            sampler = ChainShuffleDistributedSampler(
-                dataset,
-                samps_per_pass=config.samps_per_pass,
-            )
-        else:
-            sampler = EpochEncodingDistributedSampler(
-                dataset,
-                shuffle=shuffle,
-                drop_last=drop_last,
-            )
-        SB = config.batch_size // dist.get_world_size()
-        dataloader = DataLoader(
+        sampler = EpochEncodingDistributedSampler(
             dataset,
-            batch_size=SB,
-            shuffle=False,
-            num_workers=config.n_workers,
-            pin_memory=config.hw.pin_memory,  # (True) speeds up host --> GPU copies, higher RAM cost
-            prefetch_factor=config.prefetch_factor,
-            collate_fn=collate_fn,
+            shuffle=shuffle,
             drop_last=drop_last,
-            persistent_workers=persistent_workers,
-            sampler=sampler,
         )
+    SB = config.batch_size // dist.get_world_size()
+    dataloader = DataLoader(
+        dataset,
+        batch_size=SB,
+        shuffle=False,
+        num_workers=config.n_workers,
+        pin_memory=config.hw.pin_memory,  # (True) speeds up host --> GPU copies, higher RAM cost
+        prefetch_factor=config.prefetch_factor,
+        collate_fn=collate_fn,
+        drop_last=drop_last,
+        persistent_workers=persistent_workers,
+        sampler=sampler,
+    )
 
     return dataloader
 
@@ -752,10 +619,8 @@ def gen_text(
     return get_text_generator(dataset).generate(class_data_cid, combo_temp, meta)
 
 _PENULT_KEY: dict[str, str] = {
-    "bryo": "family",
     "cub": "genus",
-    "lepid": "genus",
-    "nymph": "genus",
+    "leps": "genus",
 }
 
 def load_cid_2_penult(dataset: str) -> dict:
@@ -771,9 +636,3 @@ def load_cid_2_nshot(dataset: str, split: str, eval_pt: str):
     bucket_key = {"val": "train/val", "test": "trainval/test"}[eval_pt]
     cid_2_nshot = {cid: name for name in sp.nshot["names"] for cid in sp.nshot["buckets"][bucket_key][name]}
     return cid_2_nshot, list(sp.nshot["names"])
-
-def truncate_subspecies(s: str) -> str:
-    parts = s.split("_", 2)
-    if len(parts) < 3:
-        return s
-    return parts[0] + "_" + parts[1]

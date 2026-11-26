@@ -12,7 +12,7 @@ import pdb
 
 
 def get_tree(dataset: str) -> Tree:
-    if dataset in ("bryo", "cub", "lepid", "nymph"):
+    if dataset in ("cub", "leps"):
         tree = load_pickle(paths["metadata"][dataset] / "tree.pkl")
     else:
         raise ValueError(f"Unknown dataset: {dataset}")
@@ -49,6 +49,9 @@ class PhyloVCV:
                 self._depth[child] = self._depth[node] + child.branch_length
                 stack.append(child)
             if node.is_terminal():
+                # the VCV is indexed by class id: two tips of one id would both be written into its one row
+                if node.name in self._cid_to_clade:
+                    raise ValueError(f"The {dataset} tree carries the class {node.name} on two tips")
                 self._cid_to_clade[node.name] = node
 
         self._cids:       List[str]      = sorted(list(self._cid_to_clade.keys()))

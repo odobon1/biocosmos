@@ -74,7 +74,7 @@ from utils.log import PrintLog
 
 # Trial subprocesses (torchrun) inherit this env. expandable_segments lets the CUDA caching allocator
 # hand the training step's reserved-but-unallocated pool to the large O(N^2) t-SNE buffers at eval time,
-# preventing combined-set OOM (e.g. lepid, N~94k). setdefault so an explicit shell override still wins.
+# preventing combined-set OOM (e.g. leps, N~94k). setdefault so an explicit shell override still wins.
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 
@@ -801,7 +801,7 @@ def _kill_render(render_proc: subprocess.Popen) -> None:
 def _reconcile_render(render_proc: subprocess.Popen | None, campaign: str, phase: str,
                       plans_new: list) -> subprocess.Popen | None:
     """Settle the in-flight render against the plans _run_phase is about to apply, never parking the GPUs
-    for the render's duration (~1.5 h on lepid, past the cluster's 1-hour 0%-utilization cancellation).
+    for the render's duration (~1.5 h on leps, past the cluster's 1-hour 0%-utilization cancellation).
     Another campaign's render rides through untouched: no plan here reaches its tree. A render of this
     campaign whose trial the reconciled plan of its own phase drops is killed before the prune deletes the
     dir it is writing (_prune_removed) -- its output goes with the dir anyway, and left alive its mkdirs
@@ -1160,7 +1160,7 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
     running at exit. Every (re-)plan application first settles it (_reconcile_render: killed when the new plans
     prune its trial, a bounded wait when the refine plan is about to pick-copy its coord, untouched otherwise),
     and the phase deliberately does NOT drain it on the way out: a blocking wait parks the GPUs for the render's
-    duration (~1.5 h on lepid), past the cluster's 1-hour 0%-utilization cancellation, so the caller overlaps it
+    duration (~1.5 h on leps), past the cluster's 1-hour 0%-utilization cancellation, so the caller overlaps it
     with the next phase/campaign's trials instead."""
     dpath_phase = _dpath_phase(campaign, phase)
     max_retries = cfg_snapshot["hardware"]["max_retries"]  # consecutive no-progress trial retries before giving up

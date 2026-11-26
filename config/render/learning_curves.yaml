@@ -5,4 +5,4 @@
 # how the recorded series are DRAWN -- no recompute, so editing them restyles any campaign's existing curves. What each
 # trial records (batch_diagnostics, learning_curves.hpsm) lives in config/trial/reporting.yaml.
 
-dpi: 150  # int; raster resolution of every learning-curve png
+dpi: 100  # int; raster resolution of every learning-curve png

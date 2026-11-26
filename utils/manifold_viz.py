@@ -70,7 +70,7 @@ def _set_suptitle(fig, text, x_left):
     fig.suptitle(text, fontsize=22, fontweight="bold", x=x_left, y=1 - _TITLE_TOP / fig.get_figheight(),
                  ha="left", va="top")
 
-_GIF_DPI = 100  # evolving-GIF frame resolution (lower than the 300-dpi static PNGs)
+_DPI = 100  # raster resolution of every manifold-viz figure: the still PNGs and the evolving-GIF frames
 _OOD_LABEL = "__OOD__"  # sentinel label for OOD points in the n-shot panel (always drawn black)
 
 # The projection methods, in figure order (left -> right across the cross-method grids). Each name maps to
@@ -378,7 +378,7 @@ def _class_coms(proj, vals, rows):
 def _class_rows(labels):
     """Group a label vector by class: (vals, counts, rows) -- the sorted classes, their sample counts, and each
     class's row indices in ascending order. One stable sort, where a boolean mask per class costs
-    O(N * classes) label compares -- minutes per eval sweep on lepid (~94k points x ~5.7k classes)."""
+    O(N * classes) label compares -- minutes per eval sweep on leps (~94k points x ~5.7k classes)."""
     vals, inv, counts = np.unique(labels, return_inverse=True, return_counts=True)  # vals sorted -> deterministic tie-break
     return vals, counts, np.split(np.argsort(inv, kind="stable"), np.cumsum(counts)[:-1])
 
@@ -786,11 +786,11 @@ def composite_plot(grid, comp, fpath_png, suptitle, style, limits=None):
     if limits is None:
         limits = {s: _limits_for(style.method, [comp[s][0]]) for s in stems}
     data = {s: (comp[s][0], comp[s][1]) for s in stems}
-    fig, sc_by = _composite_canvas(grid, limits, suptitle, _GIF_DPI, style)
+    fig, sc_by = _composite_canvas(grid, limits, suptitle, _DPI, style)
     _composite_frame(sc_by, data, style.marker_size)
-    # no bbox_inches="tight": it rasterizes the ~36-megapixel figure twice (once to measure, once to
+    # no bbox_inches="tight": it rasterizes the figure twice (once to measure, once to
     # write), and the margins are already engineered exactly (_grid_layout), so there's nothing to trim
-    fig.savefig(fpath_png, dpi=300)
+    fig.savefig(fpath_png, dpi=_DPI)
     plt.close(fig)
 
 def _cids_by(cids_id, cids_ood):
@@ -835,7 +835,7 @@ def composite_evolving_gif(grid, subject, viz_context, evals, names, frame_ms, c
     `orient`/`fname` select per-eval (oriented) vs pooled (shared-frame, `orient=False`) sources."""
     stems = _stems_of(grid)
     supt = lambda name: _manifold_title(style.method, viz_context, subject, name)
-    fig, sc_by = _composite_canvas(grid, limits, supt(names[0]), _GIF_DPI, style)
+    fig, sc_by = _composite_canvas(grid, limits, supt(names[0]), _DPI, style)
     def _frames():  # generator: render frames lazily (one eval loaded at a time) so they stream to disk
         for name, resolved in _resolved_evals(evals, names, stems, (style.method,), cmaps, ema_tau, orient, fname):
             _set_suptitle(fig, supt(name), fig.subplotpars.left)
@@ -895,9 +895,9 @@ def _6panel_render(leaf_stem, penult_stem, data, fpath, suptitle, style, limits=
     except cells whose (method, stem) is in `limits` -- the pooled pca_bounds='final' frame overriding the
     PCA row; the _RIGID methods' cells always auto-fit."""
     limits = {**{k: _limits_for(k[0], [data[k][0]]) for k in data}, **(limits or {})}  # k = (method, stem)
-    fig, sc_by = _6panel_canvas(leaf_stem, penult_stem, limits, suptitle, _GIF_DPI, style)
+    fig, sc_by = _6panel_canvas(leaf_stem, penult_stem, limits, suptitle, _DPI, style)
     _composite_frame(sc_by, data, style.marker_size)
-    fig.savefig(fpath, dpi=300)  # no bbox_inches="tight" -- double-rasterizes; margins already exact
+    fig.savefig(fpath, dpi=_DPI)  # no bbox_inches="tight" -- double-rasterizes; margins already exact
     plt.close(fig)
 
 def _6panel_evolving_gif(leaf_stem, penult_stem, subject, viz_context, evals, names, frame_ms, cmaps, ema_tau,
@@ -910,7 +910,7 @@ def _6panel_evolving_gif(leaf_stem, penult_stem, subject, viz_context, evals, na
     (oriented) vs pooled (shared-frame, `orient=False`) sources."""
     stems = {leaf_stem, penult_stem}
     supt = lambda name: _manifold_title(None, viz_context, subject, name)
-    fig, sc_by = _6panel_canvas(leaf_stem, penult_stem, limits, supt(names[0]), _GIF_DPI, style)
+    fig, sc_by = _6panel_canvas(leaf_stem, penult_stem, limits, supt(names[0]), _DPI, style)
     def _frames():  # generator: one cache load per eval, resolved for every method, streamed to disk
         for name, resolved in _resolved_evals(evals, names, stems, _METHODS, cmaps, ema_tau, orient, fname):
             _set_suptitle(fig, supt(name), fig.subplotpars.left)

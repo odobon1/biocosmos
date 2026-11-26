@@ -57,7 +57,7 @@ def vcv(monkeypatch, kernel):
     tree = Phylo.read(StringIO(NEWICK), "newick")
     monkeypatch.setattr(phylo_mod, "get_tree", lambda dataset: tree)
     monkeypatch.setattr(phylo_mod, "load_split", lambda dataset, split: FakeSplit())
-    return phylo_mod.PhyloVCV(dataset="cub", split="D10", train_pt="train", batch_size=BATCH_SIZE, kernel=kernel, beta=BETA)
+    return phylo_mod.PhyloVCV(dataset="cub", split="main7", train_pt="train", batch_size=BATCH_SIZE, kernel=kernel, beta=BETA)
 
 
 def test_targets_match_formula(vcv, kernel):
@@ -78,3 +78,13 @@ def test_targets_match_formula(vcv, kernel):
 
 def test_targets_unit_diagonal(vcv):
     np.testing.assert_array_equal(np.diag(vcv.targs), 1.0)
+
+
+def test_a_class_on_two_tips_fails(monkeypatch):
+    # the VCV is indexed by class id: both tips of a class would be written into its one row, and its variance
+    # (the diagonal) would take their shared depth on top of its own
+    tree = Phylo.read(StringIO("((a:1, a:2):1, c:4);"), "newick")
+    monkeypatch.setattr(phylo_mod, "get_tree", lambda dataset: tree)
+
+    with pytest.raises(ValueError, match="class a on two tips"):
+        phylo_mod.PhyloVCV(dataset="cub", split="main7", train_pt="train", batch_size=BATCH_SIZE, kernel="bm", beta=BETA)

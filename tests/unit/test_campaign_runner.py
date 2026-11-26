@@ -84,7 +84,7 @@ def _setup_completing_campaign(tmp_path, monkeypatch) -> list:
         "coord": "base_coord",
         "seed": 0,
         "dataset": "cub",
-        "split": {"split": "D10", "train_pt": "train"},
+        "split": {"split": "main7", "train_pt": "train"},
         "loss": {"crit": "bce", "sim": "cos", "loss1": {"targ": "sp"}},
         "operational": {"dev": False, "del_base_eval_cache": None},
     }
@@ -118,11 +118,11 @@ def _setup_completing_campaign(tmp_path, monkeypatch) -> list:
 def test_load_or_create_campaign_config_reuses_existing_file(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "imgs": {}, "img_cache": tmp_path / "img_cache"})
 
-    train_a = {"campaign": "dev", "split": {"split": "D10"}, "operational": {"dev": False}}
+    train_a = {"campaign": "dev", "split": {"split": "main7"}, "operational": {"dev": False}}
     hw_a = {"mixed_prec": True, "prefetch_factor": 4}
     mviz_a = {"tsne": {"perplexity": 30, "n_iter": 1000}}
     ms_a = {"siglip": {"wd": 0.0, "beta2": 0.95}, "clip": {"wd": 0.2, "beta2": 0.98}}
-    ds_a = {"cub": {"n_epochs": 100}, "lepid": {"n_epochs": 20}}
+    ds_a = {"cub": {"n_epochs": 100}, "leps": {"n_epochs": 20}}
     aug_a = {"hflip": False}
     rep_a = {"logging": True}
     dev_a = {"n_epochs": 1}
@@ -137,7 +137,7 @@ def test_load_or_create_campaign_config_reuses_existing_file(tmp_path, monkeypat
     hw_b = {"mixed_prec": False, "prefetch_factor": 2}
     mviz_b = {"tsne": {"perplexity": 5, "n_iter": 250}}
     ms_b = {"siglip": {"wd": 0.1, "beta2": 0.5}, "clip": {"wd": 0.3, "beta2": 0.7}}
-    ds_b = {"cub": {"n_epochs": 5}, "lepid": {"n_epochs": 2}}
+    ds_b = {"cub": {"n_epochs": 5}, "leps": {"n_epochs": 2}}
     aug_b = {"hflip": True}
     rep_b = {"logging": False}
     dev_b = {"n_epochs": 2}
@@ -217,7 +217,7 @@ def _stub_campaign_config(monkeypatch, hardware=None, manifold_viz=None, train_e
         "coord": "base_coord",
         "seed": 0,
         "dataset": "cub",
-        "split": {"split": "D10", "train_pt": "train"},
+        "split": {"split": "main7", "train_pt": "train"},
         "loss": {"crit": "bce", "sim": "cos", "loss1": {"targ": "sp"}},
         "operational": {"dev": False, "del_base_eval_cache": None},
         **(train_extra or {}),
@@ -257,7 +257,7 @@ def test_run_campaign_matrix(tmp_path, monkeypatch) -> None:
     _set_camp(
         monkeypatch,
         n_trials_screen=2, n_trials_refine=None, trainval=False,
-        datasets=("cub", "lepid"),
+        datasets=("cub", "leps"),
         ablation_arms=[[
             {"loss.loss1.targ": "sp", "name": "sp"},
             {"loss.loss1.targ": "phylo", "name": "hp"},
@@ -271,7 +271,7 @@ def test_run_campaign_matrix(tmp_path, monkeypatch) -> None:
     assert set(scheduled) == {
         (seed, dataset, arm, coord, targ, lr)
         for seed in (42, 43)
-        for dataset in ("cub", "lepid")
+        for dataset in ("cub", "leps")
         for arm, targ in (("sp", "sp"), ("hp", "phylo"))
         for coord, lr in (("LR-2e-5", 2.0e-5), ("LR-2e-6", 2.0e-6))
     }
@@ -282,10 +282,10 @@ def test_run_campaign_matrix(tmp_path, monkeypatch) -> None:
         (42, "cub", "hp", "LR-2e-5", "phylo", 2.0e-5),
         (42, "cub", "hp", "LR-2e-6", "phylo", 2.0e-6),
     ]
-    assert scheduled[4][1] == "lepid" and scheduled[8][0] == 43
+    assert scheduled[4][1] == "leps" and scheduled[8][0] == 43
 
     meta = json.loads((tmp_path / "cmp_b" / "_phase" / "screen" / "phase_metadata.json").read_text())
-    assert meta["matrix"] == {d: {a: ["LR-2e-5", "LR-2e-6"] for a in ("sp", "hp")} for d in ("cub", "lepid")}
+    assert meta["matrix"] == {d: {a: ["LR-2e-5", "LR-2e-6"] for a in ("sp", "hp")} for d in ("cub", "leps")}
 
 
 def test_run_campaign_raises_on_arm_coord_key_collision_before_side_effects(tmp_path, monkeypatch) -> None:
@@ -545,7 +545,7 @@ def _setup_replan_with_render_inflight(tmp_path, monkeypatch, coords_after) -> t
 def test_replan_spares_the_render_of_a_kept_trial(tmp_path, monkeypatch) -> None:
     # a plan edit that keeps the rendering trial (here: a coord added) must neither wait on nor kill its
     # in-flight render -- the prune touches nothing of a kept trial's tree, and the old unconditional drain
-    # idled the GPUs for the render's duration (~1.5 h on lepid), tripping the cluster's 1-hour
+    # idled the GPUs for the render's duration (~1.5 h on leps), tripping the cluster's 1-hour
     # 0%-utilization cancellation
     fake, kills, scheduled = _setup_replan_with_render_inflight(
         tmp_path, monkeypatch, coords_after=[[{"name": "cA"}, {"name": "cB"}]])
@@ -929,7 +929,7 @@ _TRIAL_METADATA = {"dataset": "cub", "complete": False, "killed": False, "runtim
 
 
 def _two_trial_campaign(tmp_path, monkeypatch, campaign) -> Path:
-    """Wire a campaign of two trials, the same arm / coord / seed on cub then lepid, over tmp_path; returns the
+    """Wire a campaign of two trials, the same arm / coord / seed on cub then leps, over tmp_path; returns the
     FIRST trial's dir (cub)."""
     monkeypatch.setattr(cr, "SEED0", 42)
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "imgs": {}, "img_cache": tmp_path / "img_cache"})
@@ -937,7 +937,7 @@ def _two_trial_campaign(tmp_path, monkeypatch, campaign) -> Path:
     _set_camp(
         monkeypatch,
         n_trials_screen=1, n_trials_refine=None, trainval=False,
-        datasets=("cub", "lepid"),
+        datasets=("cub", "leps"),
         ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]],
         hpo_coords=_BASE_COORD,
     )
@@ -999,7 +999,7 @@ def test_run_campaign_failed_cleanup_does_not_restart_the_completed_trial(tmp_pa
         patch.setattr(cr.shutil, "rmtree", _failing_rmtree)
         completed, _ = cr.run_campaign("cmp_cleanup", "camp", None)
 
-    assert completed is True and calls == ["cub", "lepid"]  # ran once, and the campaign moved on to the next trial
+    assert completed is True and calls == ["cub", "leps"]  # ran once, and the campaign moved on to the next trial
     assert json.loads((dpath_trial / "trial_metadata.json").read_text())["complete"] is True
     assert (dpath_trial / "chkpts").exists() and not (dpath_trial / "error.log").exists()
     assert "could not delete" in capsys.readouterr().out
@@ -1008,7 +1008,7 @@ def test_run_campaign_failed_cleanup_does_not_restart_the_completed_trial(tmp_pa
 
     cr.run_campaign("cmp_cleanup", "camp", None)  # the relaunch: storage is back
 
-    assert calls == ["cub", "lepid"]  # nothing rerun
+    assert calls == ["cub", "leps"]  # nothing rerun
     assert not (dpath_trial / "chkpts").exists()
 
 
@@ -1038,7 +1038,7 @@ def test_run_campaign_halts_on_a_full_disk_without_retrying(tmp_path, monkeypatc
         cr.run_campaign("cmp_full", "camp", None)
 
     assert exc.value.code == stop.EXIT_STORAGE
-    assert calls == ["cub"]  # one attempt: not retried, and the lepid trial never launched
+    assert calls == ["cub"]  # one attempt: not retried, and the leps trial never launched
     assert chkpt.resume_point(dpath_chkpt) == (dpath_chkpt / "gen-000001", 1)
     metadata = json.loads((dpath_trial / "trial_metadata.json").read_text())
     assert metadata["complete"] is False and not (dpath_trial / "error.log").exists()  # neither complete nor failed for good
@@ -1130,7 +1130,7 @@ def test_run_campaign_checkpointed_stop_is_neither_completion_nor_failure(tmp_pa
         "\n"
         "\u23f3 Queued:\n"
         "cub/sp/base/1\n"
-        "lepid/sp/base/1\n"
+        "leps/sp/base/1\n"
     )
 
     # the next launch (the request gone) resumes that trial, where a stop left it, and runs the campaign out
@@ -1144,7 +1144,7 @@ def test_run_campaign_checkpointed_stop_is_neither_completion_nor_failure(tmp_pa
     monkeypatch.setattr(cr, "_run_trial_subprocess", _fake_resumed_trial_subprocess)
     completed, _ = cr.run_campaign("cmp_stop", "camp", None)
 
-    assert completed is True and calls == ["cub", "cub", "lepid"]
+    assert completed is True and calls == ["cub", "cub", "leps"]
     assert json.loads((dpath_trial / "trial_metadata.json").read_text())["complete"] is True
 
 
@@ -1179,7 +1179,7 @@ def test_run_campaign_ignores_the_stop_file_unless_opted_in(tmp_path, monkeypatc
     monkeypatch.setattr(cr, "_run_trial_subprocess", _fake_run_trial_subprocess)
     completed, _ = cr.run_campaign("cmp_stop_off", "camp", None)
 
-    assert completed is True and calls == ["cub", "lepid"]
+    assert completed is True and calls == ["cub", "leps"]
 
 
 def test_run_campaign_does_not_retry_a_crash_while_a_stop_is_pending(tmp_path, monkeypatch) -> None:
@@ -1365,7 +1365,7 @@ def test_expand_combo_groups_universal_value_aliases() -> None:
         [
             [
                 {"htarg.shuffle": True, "chain_floor": None},
-                {"dv_batching": False},
+                {"htarg.shuffle": False},
                 {"loss.blend.lambda": 0.0},
                 {"loss.blend.lambda": 1.0},
             ]
@@ -1374,7 +1374,7 @@ def test_expand_combo_groups_universal_value_aliases() -> None:
     )
     assert [name for name, _ in members] == [
         "htarg.shuffle-T_chain_floor-N",
-        "dv_batching-F",
+        "htarg.shuffle-F",
         "Lambda-0.0",
         "Lambda-1.0",
     ]
@@ -1796,38 +1796,38 @@ def test_manifest_buckets_and_formats(tmp_path) -> None:
 
     _make_trial("cub", "hp", "c0", 42, complete=True, runtime="113723.9", epoch=35)  # completed
     _make_trial("cub", "mp", "c0", 42, complete=True, runtime="1234.5", epoch=3, killed=True)  # completed: killed
-    _make_trial("lepid", "hp", "c0", 42, complete=False, failure="VRAM", runtime="3723.4", epoch=19)  # failed
-    # moss/hp/c0/1 -> failed before ever writing metadata (e.g. crashed at startup): no runtime to show
-    _make_trial("moss", "hp", "c0", 42, failure="Mixed")
-    # nymph/hp/c0/1 -> in progress: it's a resume-after-failure, so it carries a stale error.log; the
+    _make_trial("leps", "hp", "c0", 42, complete=False, failure="VRAM", runtime="3723.4", epoch=19)  # failed
+    # ant/hp/c0/1 -> failed before ever writing metadata (e.g. crashed at startup): no runtime to show
+    _make_trial("ant", "hp", "c0", 42, failure="Mixed")
+    # bee/hp/c0/1 -> in progress: it's a resume-after-failure, so it carries a stale error.log; the
     # running trial (passed explicitly) must outrank that error.log and bucket as In Progress, not Failed
-    _make_trial("nymph", "hp", "c0", 42, failure="Other")
+    _make_trial("bee", "hp", "c0", 42, failure="Other")
     # cub/hp/c1/1  -> queued (no dir at all)
 
     trials = [
         ("cub", "hp", "c0", 42),
         ("cub", "mp", "c0", 42),
-        ("lepid", "hp", "c0", 42),
-        ("moss", "hp", "c0", 42),
-        ("nymph", "hp", "c0", 42),
+        ("leps", "hp", "c0", 42),
+        ("ant", "hp", "c0", 42),
+        ("bee", "hp", "c0", 42),
         ("cub", "hp", "c1", 42),
     ]
-    PrintLog.manifest(dpath_phase, trials, [42], in_progress=[("nymph", "hp", "c0", 42)])
+    PrintLog.manifest(dpath_phase, trials, [42], in_progress=[("bee", "hp", "c0", 42)])
 
     # Completed/Failed entries carry the trial wall-clock, dash-padded per section (min 3 dashes at the
     # longest trial id) so the times line up; a killed trial (kill_thresh) is tagged
     text = (dpath_phase / "manifest.log").read_text(encoding="utf-8")
     assert text == (
         "❌ Failed:\n"
-        "lepid/hp/c0/1 --- 0-01:02:03 --- 19/35 --- VRAM\n"
-        "moss/hp/c0/1 ---- n/a --- Mixed\n"
+        "leps/hp/c0/1 --- 0-01:02:03 --- 19/35 --- VRAM\n"
+        "ant/hp/c0/1 ---- n/a --- Mixed\n"
         "\n"
         "✅ Completed:\n"
         "cub/hp/c0/1 --- 1-07:35:23\n"
         "cub/mp/c0/1 --- 0-00:20:34 --- ABANDON SHIP\n"
         "\n"
         "🏃 In Progress:\n"
-        "nymph/hp/c0/1\n"
+        "bee/hp/c0/1\n"
         "\n"
         "⏳ Queued:\n"
         "cub/hp/c1/1\n"
@@ -1868,7 +1868,7 @@ def test_manifest_shows_all_headers_at_kickoff(tmp_path) -> None:
     dpath_phase = Path(tmp_path) / "cmp_manifest_kickoff"
     dpath_phase.mkdir(parents=True)
 
-    PrintLog.manifest(dpath_phase, [("cub", "hp", "c0", 42), ("lepid", "hp", "c0", 42)], [42], in_progress=[])
+    PrintLog.manifest(dpath_phase, [("cub", "hp", "c0", 42), ("leps", "hp", "c0", 42)], [42], in_progress=[])
 
     text = (dpath_phase / "manifest.log").read_text(encoding="utf-8")
     assert text == (
@@ -1880,7 +1880,7 @@ def test_manifest_shows_all_headers_at_kickoff(tmp_path) -> None:
         "\n"
         "⏳ Queued:\n"
         "cub/hp/c0/1\n"
-        "lepid/hp/c0/1\n"
+        "leps/hp/c0/1\n"
     )
 
 
@@ -1903,7 +1903,7 @@ def test_run_campaign_writes_manifest_tracking_outcomes(tmp_path, monkeypatch) -
     # the run so an AssertionError here can't be swallowed by run_campaign's per-trial except Exception.
     in_progress_snapshots = []
 
-    # cub completes cleanly; lepid crashes without progress on every attempt (retried up to the cap)
+    # cub completes cleanly; leps crashes without progress on every attempt (retried up to the cap)
     def _fake_run_trial_subprocess(cfg_dict, spare_render_pid=None):
         cur = f"{cfg_dict['dataset']}/{cfg_dict['arm']}/{cfg_dict['coord']}/{cfg_dict['idx_seed'] + 1}"
         in_progress_snapshots.append((cur, (dpath_phase / "manifest.log").read_text(encoding="utf-8")))
@@ -1911,7 +1911,7 @@ def test_run_campaign_writes_manifest_tracking_outcomes(tmp_path, monkeypatch) -
         (d / "chkpts" / "in_progress").mkdir(parents=True, exist_ok=True)
         with open(d / "trial_metadata.json", "w") as f:
             json.dump({"dataset": cfg_dict["dataset"], "complete": False, "killed": False, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_samps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
-        if cfg_dict["dataset"] == "lepid":
+        if cfg_dict["dataset"] == "leps":
             raise subprocess.CalledProcessError(1, ["torchrun"], stderr="boom")
 
     monkeypatch.setattr(cr, "_run_trial_subprocess", _fake_run_trial_subprocess)
@@ -1919,23 +1919,23 @@ def test_run_campaign_writes_manifest_tracking_outcomes(tmp_path, monkeypatch) -
     _set_camp(
         monkeypatch,
         n_trials_screen=1, n_trials_refine=None, trainval=False,
-        datasets=("cub", "lepid"),
+        datasets=("cub", "leps"),
         ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]],
         hpo_coords=_BASE_COORD,
     )
     cr.run_campaign("cmp_manifest_run", "camp", None)
 
-    # each trial showed under In Progress while it was running (lepid appears once per retry; collapse them)
+    # each trial showed under In Progress while it was running (leps appears once per retry; collapse them)
     order = [cur for cur, _ in in_progress_snapshots]
     distinct_order = [cur for i, cur in enumerate(order) if i == 0 or cur != order[i - 1]]
-    assert distinct_order == ["cub/sp/base/1", "lepid/sp/base/1"]
+    assert distinct_order == ["cub/sp/base/1", "leps/sp/base/1"]
     for cur, snapshot in in_progress_snapshots:
         assert f"🏃 In Progress:\n{cur}\n" in snapshot
 
     text = (dpath_phase / "manifest.log").read_text(encoding="utf-8")
     assert text == (
         "❌ Failed:\n"
-        "lepid/sp/base/1 --- 0-01:01:01 --- 1/35 --- Other\n"
+        "leps/sp/base/1 --- 0-01:01:01 --- 1/35 --- Other\n"
         "\n"
         "✅ Completed:\n"
         "cub/sp/base/1 --- 0-01:01:01\n"
@@ -1967,7 +1967,7 @@ def test_run_campaign_clears_in_progress_on_interrupt(tmp_path, monkeypatch) -> 
     _set_camp(
         monkeypatch,
         n_trials_screen=1, n_trials_refine=None, trainval=False,
-        datasets=("cub", "lepid"),
+        datasets=("cub", "leps"),
         ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]],
         hpo_coords=_BASE_COORD,
     )
@@ -1983,7 +1983,7 @@ def test_run_campaign_clears_in_progress_on_interrupt(tmp_path, monkeypatch) -> 
         "\n"
         "⏳ Queued:\n"
         "cub/sp/base/1\n"
-        "lepid/sp/base/1\n"
+        "leps/sp/base/1\n"
     )
 
 
@@ -2010,7 +2010,7 @@ def test_run_campaign_persists_and_grows_matrix(tmp_path, monkeypatch) -> None:
     _set_camp(
         monkeypatch,
         n_trials_screen=2, n_trials_refine=None, trainval=False,
-        datasets=("cub", "lepid"),
+        datasets=("cub", "leps"),
         ablation_arms=[[
             {"loss.loss1.targ": "sp", "name": "sp"},
             {"loss.loss1.targ": "phylo", "name": "hp"},
@@ -2022,7 +2022,7 @@ def test_run_campaign_persists_and_grows_matrix(tmp_path, monkeypatch) -> None:
     with open(tmp_path / "cmp_grow" / "_phase" / "screen" / "phase_metadata.json") as f:
         meta = json.load(f)
     assert meta["seeds"] == [42, 43]
-    assert meta["matrix"] == {d: {a: ["base", "loss.sim-geo"] for a in ("sp", "hp")} for d in ("cub", "lepid")}
+    assert meta["matrix"] == {d: {a: ["base", "loss.sim-geo"] for a in ("sp", "hp")} for d in ("cub", "leps")}
 
     # the already-completed cub/sp/base/42 trial is skipped; only the 15 newly-added trials run
     relaunch_calls = scheduled[n_before:]
@@ -2136,7 +2136,7 @@ def test_run_campaign_relaunch_survives_duration_only_metadata_rewrite(tmp_path,
     _set_camp(
         monkeypatch,
         n_trials_screen=1, n_trials_refine=None, trainval=False,
-        datasets=("cub", "lepid"),
+        datasets=("cub", "leps"),
         ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]],
         hpo_coords=_BASE_COORD,
     )
@@ -2144,7 +2144,7 @@ def test_run_campaign_relaunch_survives_duration_only_metadata_rewrite(tmp_path,
 
     meta = json.loads(fpath_meta.read_text())
     assert meta["duration"] == "0-01:23:45"
-    assert list(meta["matrix"]) == ["cub", "lepid"]
+    assert list(meta["matrix"]) == ["cub", "leps"]
 
 
 def test_run_campaign_prunes_removed_arm(tmp_path, monkeypatch) -> None:
@@ -2193,7 +2193,7 @@ def test_run_campaign_prunes_removed_coord(tmp_path, monkeypatch) -> None:
 
 def test_run_campaign_prunes_removed_dataset(tmp_path, monkeypatch) -> None:
     scheduled = _setup_completing_campaign(tmp_path, monkeypatch)
-    _set_camp(monkeypatch, n_trials_screen=1, n_trials_refine=None, trainval=False, datasets=("cub", "lepid"),
+    _set_camp(monkeypatch, n_trials_screen=1, n_trials_refine=None, trainval=False, datasets=("cub", "leps"),
               ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=_BASE_COORD)
     cr.run_campaign("cmp_rm_dataset", "camp", None)
 
@@ -2204,7 +2204,7 @@ def test_run_campaign_prunes_removed_dataset(tmp_path, monkeypatch) -> None:
 
     assert scheduled == []
     dpath_datasets = tmp_path / "cmp_rm_dataset" / "_phase" / "screen" / "_dataset"
-    assert not (dpath_datasets / "lepid").exists()
+    assert not (dpath_datasets / "leps").exists()
     assert (dpath_datasets / "cub" / "_arm" / "sp" / "_coord" / "base" / "_trial" / "1" / "trial_metadata.json").exists()
     meta = json.loads((tmp_path / "cmp_rm_dataset" / "_phase" / "screen" / "phase_metadata.json").read_text())
     assert meta["matrix"] == {"cub": {"sp": ["base"]}}
@@ -2267,9 +2267,9 @@ def test_run_campaign_drops_a_best_coord_mirror_when_a_coord_is_added(tmp_path, 
 
 def _stub_img_cache_campaign(tmp_path, monkeypatch, use_img_cache: bool) -> None:
     monkeypatch.setattr(cr, "SEED0", 42)
-    monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "imgs": {"bryo": None, "cub": None}, "img_cache": tmp_path / "img_cache"})
+    monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "imgs": {"leps": None, "cub": None}, "img_cache": tmp_path / "img_cache"})
     monkeypatch.setattr(cr, "_load_or_create_campaign_config", lambda campaign: {
-        "train": {"campaign": "c", "arm": "a", "coord": "c", "seed": 0, "dataset": "cub", "split": {"split": "D10", "train_pt": "train"}, "loss": {"crit": "bce", "sim": "cos", "loss1": {"targ": "sp"}}, "operational": {"dev": False, "del_base_eval_cache": None}},
+        "train": {"campaign": "c", "arm": "a", "coord": "c", "seed": 0, "dataset": "cub", "split": {"split": "main7", "train_pt": "train"}, "loss": {"crit": "bce", "sim": "cos", "loss1": {"targ": "sp"}}, "operational": {"dev": False, "del_base_eval_cache": None}},
         "hardware": {"max_retries": 2, "use_img_cache": use_img_cache},
         "manifold_viz": {},
         "model_specific": {},
@@ -2318,7 +2318,7 @@ def test_run_campaign_use_img_cache_records_staging_runtime(tmp_path, monkeypatc
 
     meta = json.loads((tmp_path / "cmp_ic_rt" / "_phase" / "screen" / "phase_metadata.json").read_text())
     # staged dataset gets round(seconds, 2); datasets not in this campaign stay null
-    assert meta["runtime_img_cache"] == {"bryo": None, "cub": 1.23}
+    assert meta["runtime_img_cache"] == {"leps": None, "cub": 1.23}
 
 
 @pytest.mark.parametrize("side", ["arm", "coord"])
@@ -2508,7 +2508,7 @@ _PLAN_SPEC = dict(
     ({}, False),
     ({"hpo_coords": [[{"name": "base"}, {"loss.sim": "geo"}]]}, True),
     ({"n_trials_screen": 2}, True),
-    ({"datasets": ("cub", "lepid")}, True),
+    ({"datasets": ("cub", "leps")}, True),
     ({"ablation_arms": [[{"loss.loss1.targ": "sp", "name": "sp"}]]}, True),
     ({"n_trials_refine": 1}, True),
 ], ids=["unchanged", "coord_added", "seed_added", "dataset_added", "arm_removed", "refine_switched_on"])

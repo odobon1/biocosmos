@@ -28,12 +28,12 @@ def make_train_config_dummy(**overrides):
         "coord": "base",
         "seed": 7,
         "dataset": "cub",
-        "split": {"split": "D10", "train_pt": "train"},
+        "split": {"split": "main7", "train_pt": "train"},
         "n_epochs": 1,
         "n_chkpts": 10,
         "batch_size": 8,
         "chain_floor": None,
-        "dv_batching": False,
+        "img_norm": "base",
         "htarg": {"kernel": "laplace", "exp": {"beta": 1.0}, "shuffle": False},
         "reporting": {
             "logging": False,
@@ -327,6 +327,33 @@ def test_train_config_rejects_nonpositive_htarg_beta(monkeypatch: pytest.MonkeyP
         TrainConfig(**make_train_config_dummy(htarg={"kernel": "laplace", "exp": {"beta": 0.0}, "shuffle": False}))
 
 
+def test_train_config_rejects_unknown_img_norm(monkeypatch: pytest.MonkeyPatch) -> None:
+    patch_hw(monkeypatch)
+
+    with pytest.raises(ValueError, match="Unknown img_norm: 'default'"):
+        TrainConfig(**make_train_config_dummy(img_norm="default"))
+
+
+def test_train_config_img_norm_dataset_reads_the_trained_on_partitions_stats(monkeypatch: pytest.MonkeyPatch) -> None:
+    patch_hw(monkeypatch)
+    norm_stats = {pt: {"mean": (0.1 * i,) * 3, "std": (0.2 * i,) * 3} for i, pt in enumerate(("train", "trainval", "whole"), 1)}
+
+    class FakeSplit:
+        def __init__(self):
+            self.norm_stats = norm_stats
+
+        def get_data(self, partition):
+            return [None] * 64
+
+    monkeypatch.setattr("utils.config.load_split", lambda dataset, split: FakeSplit())
+
+    for train_pt in ("train", "trainval"):
+        cfg = TrainConfig(**make_train_config_dummy(img_norm="dataset", split={"split": "main7", "train_pt": train_pt}))
+        assert cfg.norm_stats == norm_stats[train_pt]
+    # base: the base model's own stats are used, nothing is read from the split
+    assert not hasattr(TrainConfig(**make_train_config_dummy()), "norm_stats")
+
+
 def test_train_config_populates_runtime_fields(monkeypatch: pytest.MonkeyPatch) -> None:
     patch_hw(monkeypatch)
 
@@ -597,12 +624,12 @@ def test_model_specific_defaults_fill_any_dot_path(monkeypatch: pytest.MonkeyPat
 def test_dataset_specific_defaults_resolve_null_n_epochs_and_n_chkpts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "utils.config.load_dataset_specific_config_dict",
-        lambda: {"cub": {"n_epochs": 100, "n_chkpts": 50}, "lepid": {"n_epochs": 20, "n_chkpts": 10}},
+        lambda: {"cub": {"n_epochs": 100, "n_chkpts": 50}, "leps": {"n_epochs": 20, "n_chkpts": 10}},
     )
 
     out = apply_dataset_specific_defaults(make_train_config_dummy(n_epochs=None, n_chkpts=None, dataset="cub"))
     assert (out["n_epochs"], out["n_chkpts"]) == (100, 50)
-    out = apply_dataset_specific_defaults(make_train_config_dummy(n_epochs=None, n_chkpts=None, dataset="lepid"))
+    out = apply_dataset_specific_defaults(make_train_config_dummy(n_epochs=None, n_chkpts=None, dataset="leps"))
     assert (out["n_epochs"], out["n_chkpts"]) == (20, 10)
 
 
@@ -641,30 +668,30 @@ def test_dataset_specific_defaults_use_passed_snapshot(monkeypatch: pytest.Monke
     assert (out["n_epochs"], out["n_chkpts"]) == (100, 50)
 
 
-# cub D10 train split has 4_935 samples (the dummy's dataset/split)
+# cub main7 train split has 5_549 samples (the dummy's dataset/split)
 def test_train_config_chain_floor_null_disables_chaining(monkeypatch: pytest.MonkeyPatch) -> None:
     patch_hw(monkeypatch)
 
     cfg = TrainConfig(**make_train_config_dummy())
 
     assert cfg.chain_perms is None
-    assert cfg.samps_per_pass == 4_928  # 616 batches of 8 (drop_last trims the 7-sample remainder)
-    assert cfg.samps_per_epoch == 4_928  # no chaining: an epoch is one batch-truncated pass
-    assert cfg.sample_volume == 4_928  # n_epochs 1 x samps_per_epoch
+    assert cfg.samps_per_pass == 5_544  # 693 batches of 8 (drop_last trims the 5-sample remainder)
+    assert cfg.samps_per_epoch == 5_544  # no chaining: an epoch is one batch-truncated pass
+    assert cfg.sample_volume == 5_544  # n_epochs 1 x samps_per_epoch
     assert cfg.epochs_per_pass == 1
     assert cfg.n_passes == 1
 
 
 def test_train_config_truncated_volume_prevents_extra_pass(monkeypatch: pytest.MonkeyPatch) -> None:
-    # batch_size 32 doesn't divide the 4_935-sample train set: drop_last trims each pass to 4_928,
+    # batch_size 32 doesn't divide the 5_549-sample train set: drop_last trims each pass to 5_536,
     # and dropped samples don't count toward sample_volume, so 5 epochs = exactly 5 passes
     patch_hw(monkeypatch)
 
     cfg = TrainConfig(**make_train_config_dummy(n_epochs=5, batch_size=32))
 
-    assert cfg.samps_per_pass == 4_928  # 154 batches of 32
-    assert cfg.samps_per_epoch == 4_928
-    assert cfg.sample_volume == 24_640  # 5 x 4_928
+    assert cfg.samps_per_pass == 5_536  # 173 batches of 32
+    assert cfg.samps_per_epoch == 5_536
+    assert cfg.sample_volume == 27_680  # 5 x 5_536
     assert cfg.n_passes == 5  # no bleed into a 6th pass
 
 
@@ -681,26 +708,26 @@ def test_train_config_chain_floor_chains_permutations(monkeypatch: pytest.Monkey
 
     cfg = TrainConfig(**make_train_config_dummy(chain_floor=100_000, n_epochs=202, n_chkpts=2))  # n_chkpts a divisor of n_epochs
 
-    assert cfg.chain_perms == 21  # E_chain_nom = ceil(100_000 / 4_935)
-    assert cfg.samps_per_pass == 103_632  # X_chain = 21 x 4_935 batch-aligned (the 3-sample tail carries into the next pass)
-    assert cfg.epochs_per_pass == 21  # E_chain: the 3-sample carry (< 4_935) doesn't shift a permutation out of the window
-    assert cfg.samps_per_epoch == 4_935  # chained: epochs stay nominal train-set permutations
-    assert cfg.sample_volume == 996_870  # 202 x 4_935
-    assert cfg.n_passes == 10  # ceil(996_870 / 103_632)
+    assert cfg.chain_perms == 19  # E_chain_nom = ceil(100_000 / 5_549)
+    assert cfg.samps_per_pass == 105_424  # X_chain = 19 x 5_549 batch-aligned (the 7-sample tail carries into the next pass)
+    assert cfg.epochs_per_pass == 19  # E_chain: the 7-sample carry (< 5_549) doesn't shift a permutation out of the window
+    assert cfg.samps_per_epoch == 5_549  # chained: epochs stay nominal train-set permutations
+    assert cfg.sample_volume == 1_120_898  # 202 x 5_549
+    assert cfg.n_passes == 11  # ceil(1_120_898 / 105_424)
 
 
 def test_train_config_chaining_credits_epochs_touched_by_truncated_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     # batch_size > train set size: batch alignment cuts more than a full permutation off the
-    # nominal window (103_635 -> 98_304 consumed; the 5_331-sample tail > 4_935 leads the next
+    # nominal window (105_431 -> 98_304 consumed; the 7_127-sample tail > 5_549 leads the next
     # pass), so the pass credits only the permutations' worth it actually consumes:
-    # ceil(98_304 / 4_935) = 20 < chain_perms 21
+    # ceil(98_304 / 5_549) = 18 < chain_perms 19
     patch_hw(monkeypatch)
 
     cfg = TrainConfig(**make_train_config_dummy(chain_floor=100_000, batch_size=8_192))
 
-    assert cfg.chain_perms == 21
+    assert cfg.chain_perms == 19
     assert cfg.samps_per_pass == 98_304  # 12 batches of 8_192
-    assert cfg.epochs_per_pass == 20
+    assert cfg.epochs_per_pass == 18
 
 
 def test_train_config_rejects_batch_size_above_epoch(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -710,7 +737,7 @@ def test_train_config_rejects_batch_size_above_epoch(monkeypatch: pytest.MonkeyP
         TrainConfig(**make_train_config_dummy(batch_size=8_192))
 
     with pytest.raises(ValueError, match="exceeds epoch size"):
-        TrainConfig(**make_train_config_dummy(chain_floor=5_000, batch_size=16_384))  # 2 perms = 9_870
+        TrainConfig(**make_train_config_dummy(chain_floor=6_000, batch_size=16_384))  # 2 perms = 11_098
 
 
 def test_train_config_rejects_nonpositive_chain_floor(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -11,11 +11,10 @@ base_eval_cache/
 data/cub/*
 !data/cub/1_tree-consensus-Hacket-AllSpecies-modified_cub-names_v1.phy
 
-preprocessing/nymph/intermediaries/*
-!preprocessing/nymph/intermediaries/.gitkeep
-
-preprocessing/lepid/intermediaries/*
-!preprocessing/lepid/intermediaries/.gitkeep
+preprocessing/cub/intermediaries/*
+!preprocessing/cub/intermediaries/.gitkeep
+preprocessing/leps/intermediaries/*
+!preprocessing/leps/intermediaries/.gitkeep
 
 .vscode/*
 .conda-env
@@ -24,14 +23,9 @@ temp_phylo.ipynb
 temp_tax_dist.ipynb
 temp.ipynb
 
-tools/bryo_transfer.ipynb
 tools/readable_tree.txt
 tools/src.txt
 tools/image_aug/*
 !tools/image_aug/.gitkeep
 
 __pycache__/
-preprocessing/nymph/__pycache__/
-tests/__pycache__/
-tests/integration/__pycache__/
-tests/unit/__pycache__/

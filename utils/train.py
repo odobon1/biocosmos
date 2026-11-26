@@ -717,10 +717,12 @@ class ArtifactManager:
         eval output. Numerics-level knobs (hw mixed_prec, t-SNE perplexity) are
         deliberately not keyed. Family-inert components are normalized to None so equivalent configs
         share one entry: non_causal is CLIP-only, vis_proj_head is SigLIP-only, and seed only enters
-        through the random init of a linear/mlp vis_proj_head."""
+        through the random init of a linear/mlp vis_proj_head. Dataset-wise image normalization stats
+        are the trained-on partition's, so under img_norm: dataset that partition keys the entry too."""
         from models import CLIP_MODELS, SIGLIP_MODELS  # local: models pulls open_clip/transformers, too heavy for module import
         arch = cfg_train.model["arch"]
         model_type = arch["model_type"]
+        img_norm = f"dataset-{cfg_train.split['train_pt']}" if cfg_train.img_norm == "dataset" else "base"
         non_causal = arch["clip"]["non_causal"] if model_type in CLIP_MODELS else None
         vis_proj_head = arch["siglip"]["vis_proj_head"] if model_type in SIGLIP_MODELS else None
         seed = cfg_train.seed if vis_proj_head is not None else None
@@ -728,6 +730,7 @@ class ArtifactManager:
             model_type,
             cfg_train.dataset,
             cfg_train.split["split"],
+            img_norm,
             non_causal,
             cfg_train.text_template["eval"],
             vis_proj_head,

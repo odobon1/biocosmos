@@ -140,6 +140,3 @@ def shuffle_list(input: List[Any], seed: int) -> List[int]:
     input_shuf = input.copy()
     rng.shuffle(input_shuf)
     return input_shuf
-
-def get_subdirectory_names(dir_path):
-    return [p.name for p in Path(dir_path).iterdir() if p.is_dir()]

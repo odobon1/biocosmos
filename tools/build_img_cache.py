@@ -18,15 +18,21 @@ For each dataset in DATASETS this writes, under <project_root>/../../img_cache/<
   - meta.json   provenance (source root, counts, bytes, stripe, format); written LAST as a completion marker
 
 The pack is keyed by rfpath -- the path relative to paths["imgs"][dataset], the SAME key utils/data.py already
-uses (index_data[idx]["rfpath"]) -- and holds the FULL image corpus under that root, so it is split-agnostic
-(one pack serves every split/arm/coord/seed). Random access by rfpath is preserved, so the existing map-style
-global shuffle (EpochEncodingDistributedSampler + torch.randperm) keeps working unchanged once reads are
-pointed at the pack. Source images are never modified. The FIRST build of a dataset is slow -- it reads every
-small source file once (the per-sample cost we are amortizing away) -- and is metadata/IO-bound.
+uses (index_data[idx]["rfpath"]) -- and holds the images of the dataset's split: the `whole` partition of the
+split config/preprocessing/split_gen.yaml names, which every other partition and the `dev` split draw from.
+One pack so serves every partition/arm/coord/seed, and an image no split uses is not packed. REBUILD AFTER
+REGENERATING A SPLIT: a sample the pack lacks is a training-time KeyError. Random access by rfpath is preserved,
+so the existing map-style global shuffle (EpochEncodingDistributedSampler + torch.randperm) keeps working
+unchanged once reads are pointed at the pack. Source images are never modified. A build is slow -- it reads
+every small source file once (the per-sample cost we are amortizing away) -- and is metadata/IO-bound.
 
-Do NOT rebuild a pack while jobs are training from it: a job that already staged the old pack keeps working
-(deleted inodes persist under its open handle), but one that restages mid-run can pair the new pack.bin with an
-already-loaded old index -- misaligned offsets, loud decode errors. Rebuild between campaigns.
+EVERY RUN STARTS FROM SCRATCH: an existing img cache dir is deleted whole -- every dataset's pack, those of
+datasets not in DATASETS included -- before anything is packed, so a run leaves exactly the packs of DATASETS.
+
+Do NOT run this while jobs are training from the packs: a job that already staged the old pack keeps working
+(deleted inodes persist under its open handle), but one that starts or restages mid-build finds no pack (or can
+pair the new pack.bin with an already-loaded old index -- misaligned offsets, loud decode errors). Rebuild
+between campaigns.
 
 Reading a sample later (this is what utils/data.py does when hw.use_img_cache is enabled, after staging the
 pack to node-local scratch -- see stage_img_cache in utils/data.py; os.pread rather than an mmap so pack
@@ -58,14 +64,12 @@ relying on the striping, CHECK:
          and set STRIPE_COUNT to that FS's OST count if it differs.
   2. Cache location: IMG_CACHE_DIR defaults to <project_root>/../../img_cache. Confirm that lands somewhere
      sane (on PACE you may prefer shared project storage, e.g. under /storage/ice-shared/cs8903onl).
-  3. DATASETS: set to the datasets defined in that cluster's paths["imgs"] (the PACE branch has bryo/cub/lepid,
-     no nymph).
+  3. DATASETS: set to the datasets defined in that cluster's paths["imgs"].
 """
 
 import io
 import json
 import mmap
-import os
 import pickle
 import shutil
 import subprocess
@@ -75,13 +79,13 @@ from pathlib import Path
 
 from PIL import Image
 
+from utils.config import get_config_splits
 from utils.paths import paths
+from utils.utils import load_split
 
 
 # ----- config ---------------------------------------------------------------------------------------------
-DATASETS = ["bryo", "cub", "lepid", "nymph"]  # datasets to pack; any of: bryo, cub, lepid, nymph
-OVERWRITE = False  # False -> skip a dataset already fully packed (meta.json present)
-IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}  # file extensions treated as packable images
+DATASETS = ["cub", "leps"]  # datasets to pack; any of: cub, leps
 STRIPE_COUNT = 8  # Lustre OST stripe count for the cache dir (ignored on non-Lustre FS, e.g. PACE)
 STRIPE_SIZE = "1M"  # Lustre stripe size (ignored on non-Lustre FS)
 PROGRESS_EVERY = 5000  # files between progress prints
@@ -104,27 +108,7 @@ def ensure_striped_dir(d: Path) -> None:
         print(f"  [stripe] WARNING lfs setstripe failed (exit {res.returncode}) on {d} -- continuing unstriped")
 
 
-def list_images(img_root: Path):
-    """Walk img_root; return (sorted list of rfpath strings, {skipped_ext: count}). Deterministic order.
-
-    Packs the FULL corpus under img_root (a superset of any single split), so one pack serves every split. Each
-    rfpath key is str(path relative to img_root), "/"-separated -- matching how utils/data.py builds index_data
-    rfpaths (verified for bryo/cub/lepid/nymph). os.walk uses followlinks=False (default) on purpose; a symlinked
-    class dir would be omitted -> a training-time KeyError, which is the desired fail-loud.
-    """
-    rfpaths, skipped = [], {}
-    for dirpath, dirnames, filenames in os.walk(img_root):
-        dirnames.sort()
-        for fn in sorted(filenames):
-            ext = os.path.splitext(fn)[1].lower()
-            if ext in IMG_EXTS:
-                rfpaths.append(str(Path(dirpath, fn).relative_to(img_root)))
-            else:
-                skipped[ext] = skipped.get(ext, 0) + 1
-    return rfpaths, skipped
-
-
-def pack_dataset(dataset: str) -> None:
+def pack_dataset(dataset: str, split_name: str, rfpaths: list) -> None:
     if dataset not in paths["imgs"]:
         raise KeyError(f"dataset '{dataset}' not in paths['imgs'] (have: {sorted(paths['imgs'])})")
     img_root = Path(paths["imgs"][dataset])
@@ -134,24 +118,12 @@ def pack_dataset(dataset: str) -> None:
     out_dir = IMG_CACHE_DIR / dataset
     pack_path, index_path, meta_path = out_dir / "pack.bin", out_dir / "index.pkl", out_dir / "meta.json"
 
-    if meta_path.exists() and not OVERWRITE:
-        print(f"[{dataset}] already packed (meta.json present) -- skipping (set OVERWRITE=True to rebuild)")
-        return
-
-    print(f"[{dataset}] scanning {img_root} ...")
-    rfpaths, skipped = list_images(img_root)
-    if not rfpaths:
-        raise RuntimeError(f"no images {sorted(IMG_EXTS)} found under {img_root}")
-    if skipped:
-        print(f"[{dataset}] WARNING skipped non-image extensions (add to IMG_EXTS if any of these are images): {skipped}")
-    print(f"[{dataset}] packing {len(rfpaths):,} images -> {out_dir}")
+    print(f"[{dataset}] packing the {len(rfpaths):,} images of split '{split_name}' -> {out_dir}")
 
     ensure_striped_dir(out_dir)
-    meta_path.unlink(missing_ok=True)                  # drop any stale completion marker before (re)building
     index, offset = {}, 0
     t0 = time.time()
-    pack_tmp = pack_path.with_name("pack.bin.tmp")
-    with open(pack_tmp, "wb", buffering=8 * 1024 * 1024) as out:
+    with open(pack_path, "wb", buffering=8 * 1024 * 1024) as out:
         for i, rf in enumerate(rfpaths, 1):
             data = (img_root / rf).read_bytes()
             if not data:
@@ -163,20 +135,16 @@ def pack_dataset(dataset: str) -> None:
                 dt = time.time() - t0 or 1e-9
                 print(f"[{dataset}]   {i:,}/{len(rfpaths):,}  {offset / 1e9:.2f} GB  "
                       f"{i / dt:.0f} files/s  {offset / 1e6 / dt:.0f} MB/s")
-    os.replace(pack_tmp, pack_path)                    # pack is only "seen" complete once atomically renamed
 
-    index_tmp = index_path.with_name("index.pkl.tmp")
-    with open(index_tmp, "wb") as f:
+    with open(index_path, "wb") as f:
         pickle.dump(index, f, protocol=pickle.HIGHEST_PROTOCOL)
-    os.replace(index_tmp, index_path)                  # commit index atomically too, before the meta marker
 
     meta = {
         "dataset": dataset,
         "source_img_root": str(img_root),
+        "split": split_name,
         "n_images": len(rfpaths),
         "total_bytes": offset,
-        "img_exts": sorted(IMG_EXTS),
-        "skipped_ext_counts": skipped,
         "pack_format": "concatenated raw encoded image bytes, sorted-rfpath order",
         "index_format": "pickle dict {rfpath: [offset, length]}",
         "stripe": {"count": STRIPE_COUNT, "size": STRIPE_SIZE},
@@ -212,9 +180,18 @@ def main() -> None:
     # project root (python -m tools.build_img_cache) so every dataset's img_root resolves.
     assert Path.cwd().resolve() == PROJECT_ROOT, f"run from the project root: {PROJECT_ROOT}"
     print(f"img cache dir: {IMG_CACHE_DIR}")
+    # the images to pack, read before the existing cache is deleted: a split that is not there fails here
+    split_name = get_config_splits().split
+    rfpaths = {
+        dataset: sorted({datum["rfpath"] for datum in load_split(dataset, split_name).get_data("whole")})
+        for dataset in DATASETS
+    }
+    if IMG_CACHE_DIR.exists():
+        print(f"deleting the existing img cache: {sorted(p.name for p in IMG_CACHE_DIR.iterdir())}")
+        shutil.rmtree(IMG_CACHE_DIR)
     ensure_striped_dir(IMG_CACHE_DIR)                 # stripe the root so per-dataset subdirs/files inherit it
     for dataset in DATASETS:
-        pack_dataset(dataset)
+        pack_dataset(dataset, split_name, rfpaths[dataset])
     print("all done.")
 
 

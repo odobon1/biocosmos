@@ -141,7 +141,8 @@ class TrainConfig:
     chain_floor: int | None
     n_chkpts: int
     batch_size: int
-    dv_batching: bool
+    img_norm: str  # {base, dataset}; whose image normalization stats the model runs under: the base model's own, or
+    # the dataset's over the partition trained on -> self.norm_stats
     text_template: dict
 
     # the sibling config files, each whole under its cfg key (config/trial/aliases.yaml's config.file alias, else its stem)
@@ -173,14 +174,21 @@ class TrainConfig:
 
     def __post_init__(self):
 
-        if self.dataset not in ("bryo", "cub", "lepid", "nymph"):
-            raise ValueError(f"Unknown dataset: '{self.dataset}', must be one of {{bryo, cub, lepid, nymph}}")
+        if self.dataset not in ("cub", "leps"):
+            raise ValueError(f"Unknown dataset: '{self.dataset}', must be one of {{cub, leps}}")
 
         if self.split["train_pt"] not in ("train", "trainval"):
             raise ValueError(f"Unknown split.train_pt: '{self.split['train_pt']}', must be one of {{train, trainval}}")
 
         split = load_split(self.dataset, self.split["split"])
         size_train = len(split.get_data(self.split["train_pt"]))
+
+        if self.img_norm not in ("base", "dataset"):
+            raise ValueError(f"Unknown img_norm: '{self.img_norm}', must be one of {{base, dataset}}")
+        # dataset-wise image normalization: the trained-on partition's per-channel RGB {mean, std}, as split
+        # generation computed them (models.VLMWrapper normalizes with these in place of the base model's own)
+        if self.img_norm == "dataset":
+            self.norm_stats = split.norm_stats[self.split["train_pt"]]
 
         # bool guard: True/False are ints; a null n_epochs / n_chkpts reaches here only when it skipped
         # dataset-specific resolution (get_config_train / apply_dataset_specific_defaults)
@@ -716,12 +724,10 @@ def get_config_hardware():
     return HardwareConfig(**load_hardware_config_dict())
 
 
-# per-dataset manifold-viz scatter marker size (nymph/lepid have many points -> smaller markers)
+# per-dataset manifold-viz scatter marker size (leps has many points -> smaller markers)
 DATASET2MARKER_SIZE = {
-    "bryo": 7,
     "cub": 7,
-    "lepid": 1,
-    "nymph": 2,
+    "leps": 1,
 }
 
 
@@ -905,16 +911,9 @@ class GenSplitConfig:
     nst_names: list
     nst_seps: list
 
-    pos_filter: str | None
-
     dev: dict
 
     def __post_init__(self):
-
-        if self.pos_filter not in (None, "dorsal"):
-            raise ValueError(
-                f"Unknown pos_filter: '{self.pos_filter}', must be one of {{None, dorsal}}"
-            )
 
         if self.size_dev <= 0:
             raise ValueError(f"size_dev must be greater than 0, got {self.size_dev}")

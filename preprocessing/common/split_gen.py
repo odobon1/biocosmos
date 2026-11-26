@@ -1,13 +1,18 @@
 import bisect
 import copy
+import io
 import os
 import random
 import shutil
+import sys
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
 import numpy as np
+from PIL import Image
 from sklearn.model_selection import train_test_split
+from tqdm import tqdm
 from typing import Dict, List, Tuple, Set, Optional, Any
 from pathlib import Path
 import pandas as pd
@@ -27,7 +32,6 @@ class GenSplitDataManager:
     dpath_split = None
     dpath_figs = None
     dpath_split_dev = None
-    dpath_figs_dev = None
 
     @staticmethod
     def setup(dataset):
@@ -40,18 +44,11 @@ class GenSplitDataManager:
         GenSplitDataManager.dpath_split = paths["metadata"][dataset] / f"splits/{cfg.split}"
         GenSplitDataManager.dpath_figs = GenSplitDataManager.dpath_split / "figures"
         GenSplitDataManager.dpath_split_dev = paths["metadata"][dataset] / "splits/dev"
-        GenSplitDataManager.dpath_figs_dev = GenSplitDataManager.dpath_split_dev / "figures"
 
     @staticmethod
     def get_cids():
         return sorted(GenSplitDataManager.class_data.keys())
 
-
-def truncate_subspecies(s: str) -> str:
-    components = s.split("_", 2)
-    if len(components) < 3:
-        return s
-    return components[0] + "_" + components[1]
 
 def build_penult_2_cids(cids, cid_2_penult):
     penult_2_cids = defaultdict(list)
@@ -350,17 +347,15 @@ def build_skey2meta(
     img_ptrs, 
 ) -> Dict[Tuple[str, int], Optional[Dict[str, Optional[str]]]]:
     skeys_all = {skey for pt in ("train", "val_id", "val_ood", "test_id", "test_ood") for skey in skeys_pts[pt]}
-    if GenSplitDataManager.dataset in ("lepid", "nymph"):
+    if GenSplitDataManager.dataset == "leps":
         df = pd.read_csv(paths["csv"][GenSplitDataManager.dataset]["imgs"])
-        lookup = df.set_index("mask_name")[["class_dv", "sex"]]
+        lookup = df.set_index("mask_name")["sex"]
         result = {}
         for skey in skeys_all:
             cid, samp_idx = skey
             fname = img_ptrs[cid][samp_idx].split("/")[-1]
-            pos = lookup["class_dv"].get(fname)
-            sex = lookup["sex"].get(fname)
+            sex = lookup.get(fname)
             result[(cid, samp_idx)] = {
-                "pos": None if pd.isna(pos) else pos,
                 "sex": None if pd.isna(sex) else sex,
             }
     else:
@@ -400,6 +395,64 @@ def build_data_indexes(
         },
     }
 
+NORM_STATS_CHUNK_SIZE = 64  # images per worker task of compute_norm_stats()
+NORM_STATS_READ_THREADS = 4  # per worker, threads reading a chunk's files ahead of the decode
+_U8_MOMENTS = np.stack([np.arange(256.0), np.arange(256.0) ** 2])  # np[2, 256]; each uint8 pixel value's 1st and 2nd power
+
+# worker for compute_norm_stats()
+def _img_moment_sums(fpaths: List[Path]) -> np.ndarray:
+    """
+    Per-image channel means and mean squares (0-255 scale) of a chunk of images, summed over the chunk;
+    np[2, 3] = [means, mean squares] x RGB. Both are read off the image's 256-bin channel histograms, which is
+    exact and an order of magnitude cheaper than taking float moments over the pixel array. The chunk's files
+    are read by threads ahead of the decode, so the worker's CPU is not left idle waiting on the filesystem.
+    """
+    sums = np.zeros((2, 3))
+    with ThreadPoolExecutor(NORM_STATS_READ_THREADS) as tp:
+        for data in tp.map(Path.read_bytes, fpaths):
+            with Image.open(io.BytesIO(data)) as img:
+                hist = np.array(img.convert("RGB").histogram(), dtype=np.float64).reshape(3, 256)
+            sums += _U8_MOMENTS @ hist.T / hist[0].sum()  # / pixel count: every image weighs the same
+    return sums
+
+def compute_norm_stats(data_indexes: Dict[str, Any]) -> Dict[str, Dict[str, Tuple[float, ...]]]:
+    """
+    Per-channel RGB mean and std of the train, trainval and whole partitions on the [0, 1] pixel scale, as
+    {partition: {"mean": (R, G, B), "std": (R, G, B)}}.
+
+    One pass over the images: the partitions are nested (train < trainval < whole), so each image is decoded
+    once into running moment sums, and a partition's stats are read off those sums as soon as the last of its
+    images is in -- after train, after the val partitions, after the test partitions. Every image weighs the
+    same whatever its resolution (the model sees them all resized to one), and pixels are taken as the
+    dataloader takes them (convert("RGB")).
+
+    Images are decoded on every CPU of the allocation, in fixed-size chunks whose sums are added in submission
+    order, so the result does not depend on the CPU count.
+    """
+    imgs_root = paths["imgs"][GenSplitDataManager.dataset]
+    index_groups = (  # the images each partition adds to the one before it
+        ("train", data_indexes["train"]),
+        ("trainval", data_indexes["val"]["id"] + data_indexes["val"]["ood"]),
+        ("whole", data_indexes["test"]["id"] + data_indexes["test"]["ood"]),
+    )
+    sums = np.zeros((2, 3))  # running sums of the per-image channel means / mean squares
+    n_imgs = 0
+    norm_stats = {}
+    with ProcessPoolExecutor(max_workers=len(os.sched_getaffinity(0))) as ex, tqdm(
+        total=sum(len(index) for _, index in index_groups), desc="Computing norm stats", file=sys.stdout,
+    ) as pbar:
+        for pt, index in index_groups:
+            fpaths = [imgs_root / datum["rfpath"] for datum in index]
+            chunks = [fpaths[i:i + NORM_STATS_CHUNK_SIZE] for i in range(0, len(fpaths), NORM_STATS_CHUNK_SIZE)]
+            for chunk, sums_chunk in zip(chunks, ex.map(_img_moment_sums, chunks)):
+                sums += sums_chunk
+                pbar.update(len(chunk))
+            n_imgs += len(fpaths)
+            mean = sums[0] / n_imgs / 255.0
+            std = np.sqrt(sums[1] / n_imgs / 255.0**2 - mean**2)
+            norm_stats[pt] = {"mean": tuple(mean.tolist()), "std": tuple(std.tolist())}
+    return norm_stats
+
 def build_dev_skeys_partitions(skeys_pts):
     size_dev = GenSplitDataManager.cfg.size_dev
     return {
@@ -407,13 +460,9 @@ def build_dev_skeys_partitions(skeys_pts):
         for pt, skeys_partition in skeys_pts.items()
     }
 
-def save_split(data_indexes, enc2cid, nshot, class_counts, dpath_split) -> None:
-    split = Split(data_indexes, enc2cid, nshot, class_counts)
+def save_split(data_indexes, enc2cid, nshot, class_counts, norm_stats, dpath_split) -> None:
+    split = Split(data_indexes, enc2cid, nshot, class_counts, norm_stats)
     os.makedirs(dpath_split, exist_ok=True)
-    dpath_figs = dpath_split / "figures"
-    if os.path.exists(dpath_figs):
-        shutil.rmtree(dpath_figs)
-    os.makedirs(dpath_figs)
     save_pickle(split, dpath_split / "split.pkl")
 
 def plot_split_distribution(
@@ -680,7 +729,7 @@ def generate_n_shot_table(
 
         n_classes_val = len(cids_val_id)
         num_samps_val = sum(cid_2_n_val_id[cid] for cid in cids_val_id)
-        row_values_val.append(f"{num_samps_val:,} ({n_classes_val})")
+        row_values_val.append(f"{num_samps_val:,} ({n_classes_val:,})")
 
         n_classes_test = len(cids_test_id)
         num_samps_test = sum(cid_2_n_test_id[cid] for cid in cids_test_id)
@@ -845,6 +894,11 @@ def generate_splits(
     class_counts_dev = build_class_counts_by_partition(data_indexes_dev, len(cids))
     print("Class counts complete!")
 
+    # NORMALIZATION STATS (the dev split, a per-partition subset, carries the full split's)
+
+    norm_stats = compute_norm_stats(data_indexes)
+    print("Norm stats complete!")
+
     # SAVE SPLITS
 
     print("Saving splits...")
@@ -853,6 +907,7 @@ def generate_splits(
         enc2cid,
         nshot,
         class_counts,
+        norm_stats,
         GenSplitDataManager.dpath_split,
     )
     save_split(
@@ -860,9 +915,16 @@ def generate_splits(
         enc2cid,
         nshot,
         class_counts_dev,
+        norm_stats,
         GenSplitDataManager.dpath_split_dev,
     )
     print("Splits saved!")
+
+    # FIGURES DIRECTORY (the full split's; the dev split has no figures)
+
+    if os.path.exists(GenSplitDataManager.dpath_figs):
+        shutil.rmtree(GenSplitDataManager.dpath_figs)
+    os.makedirs(GenSplitDataManager.dpath_figs)
 
     # OOD STRATIFIED SAMPLING DISTRIBUTION PLOTTING
 

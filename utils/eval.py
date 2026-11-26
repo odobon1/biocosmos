@@ -147,7 +147,6 @@ class PartitionEvaluationPipeline:
             shuffle=False,
             drop_last=False,
             img_pp=img_pp,
-            use_dv_sampler=False,
             exact_distributed=True,
             persistent_workers=config.hw.persistent_workers["eval"],
         )

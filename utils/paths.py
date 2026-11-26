@@ -18,13 +18,13 @@ paths = {
     "artifacts": dpath_root / "artifacts",
     "data": {
         "cub": dpath_root / "data/cub",
+        "leps": dpath_root / "data/leps",
     },
     "raw_tree": {
-        "bryo": dpath_root / "data/bryo/SI_Fig1(BIG).newick",
         "cub": dpath_root / "data/cub/1_tree-consensus-Hacket-AllSpecies-modified_cub-names_v1.phy",
         "cub_jetz": dpath_root / "data/cub/AllBirdsHackett1.tre",
-        "lepid": dpath_root / "data/lepid/tree_renamed_full.tre",
-        "nymph": dpath_root / "data/nymph/tree_nymphalidae_chazot2021_all.tree",
+        "leps": dpath_root / "data/leps/tree_renamed_full.tre",
+        "leps_nymph": dpath_root / "data/leps/tree_nymphalidae_chazot2021_all.tree",
     },
     # Prebuilt image packs (tools/build_img_cache.py): one indexable blob per dataset, two levels above the
     # project root so a single cache serves every checkout.
@@ -35,44 +35,34 @@ paths = {
 if cluster == "ice-slurm":  # PACE-ICE
 
     dpath_haag = Path("/storage/ice-shared/cs8903onl")
-    dpath_lepid = dpath_haag / "butterflies"
+    dpath_leps = dpath_haag / "butterflies"
 
-    datasets = ["bryo", "cub", "lepid"]
+    datasets = ["cub", "leps"]
     paths["hf_cache"] = dpath_haag / "huggingface_cache"
     paths["imgs"] = {
-        "bryo": dpath_haag / "bryo",
         "cub": dpath_root / "data/cub/CUB_200_2011/images",
-        "lepid": dpath_lepid / "images",
+        "leps": dpath_leps / "images",
     }
     paths["csv"] = {
-        "lepid": {
-            "imgs": dpath_lepid / "metadata/data_meta-clean_rot_512-butterflies_whole_specimen-v2025_05_07.csv",
-            "tax": dpath_lepid / "metadata/data_tree_meta.csv",
+        "leps": {
+            "imgs": dpath_leps / "metadata/data_meta-clean_rot_512-butterflies_whole_specimen-v2025_05_07.csv",
         },
     }
 elif cluster == "hipergator":  # HiPerGator
 
     dpath_group = Path("/lustre/blue2/arthur.porto")
     dpath_data = dpath_group / "data"
-    dpath_nymph = dpath_data / "datasets/nymphalidae_whole_specimen-v250613"
-    dpath_lepid = dpath_data / "datasets/butterflies_whole_specimen-clean_rot_512-v2025_05_07"
+    dpath_leps = dpath_data / "datasets/butterflies_whole_specimen-clean_rot_512-v2025_05_07"
 
-    datasets = ["bryo", "cub", "lepid", "nymph"]
+    datasets = ["cub", "leps"]
     paths["hf_cache"] = dpath_data / "cache/huggingface/hub"
     paths["imgs"] = {
-        "bryo": dpath_group / "odobon3.gatech/bryo",
         "cub": dpath_root / "data/cub/CUB_200_2011/images",
-        "lepid": dpath_lepid / "images",
-        "nymph": dpath_nymph / "images",
+        "leps": dpath_leps / "images",
     }
     paths["csv"] = {
-        "lepid": {
-            "imgs": dpath_lepid / "metadata/data_meta-clean_rot_512-butterflies_whole_specimen-v2025_05_07.csv",
-            "tax": dpath_lepid / "metadata/data_tree_meta.csv",
-        },
-        "nymph": {
-            "imgs": dpath_nymph / "metadata/data_meta-nymphalidae_whole_specimen-v250613.csv",
-            "tax": dpath_nymph / "metadata/data_meta-nymphalidae_whole_specimen-v250613.csv",
+        "leps": {
+            "imgs": dpath_leps / "metadata/data_meta-clean_rot_512-butterflies_whole_specimen-v2025_05_07.csv",
         },
     }
 
@@ -80,8 +70,6 @@ paths["preproc"] = {dataset: dpath_root / "preprocessing" / dataset for dataset 
 paths["metadata"] = {dataset: dpath_root / "metadata" / dataset for dataset in datasets}
 
 DATASET_ALIAS2NAME = {
-    "bryo": "Bryozoa",
     "cub": "CUB",
-    "lepid": "Lepidoptera",
-    "nymph": "Nymphalidae",
+    "leps": "Lepidoptera",
 }

@@ -10,7 +10,7 @@ from pathlib import Path
 from utils.paths import paths
 
 
-DATASETS = ("bryo", "cub", "lepid", "nymph")
+DATASETS = ("cub", "leps")
 
 
 def remove_path(path: Path) -> None:
@@ -48,9 +48,22 @@ def clear_dataset_splits(dpath_dataset: Path) -> None:
             continue
         remove_path(child)
 
+def clear_dataset_intermediaries(dpath_preproc: Path) -> None:
+    dpath_intermediaries = dpath_preproc / "intermediaries"
+    fpath_gitkeep = dpath_intermediaries / ".gitkeep"
+
+    if not fpath_gitkeep.is_file():
+        raise FileNotFoundError(f"Refusing to clear {dpath_intermediaries}: missing {fpath_gitkeep}")
+
+    for child in dpath_intermediaries.iterdir():
+        if child == fpath_gitkeep:
+            continue
+        remove_path(child)
+
 def clear_all_preprocessing() -> None:
     for ds_name in DATASETS:
         clear_dataset_metadata(paths["metadata"][ds_name])
+        clear_dataset_intermediaries(paths["preproc"][ds_name])
 
 def clear_all_splits() -> None:
     for ds_name in DATASETS:

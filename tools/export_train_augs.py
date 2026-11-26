@@ -21,7 +21,7 @@ from utils.paths import paths
 
 NUM_IMAGES = 10
 NUM_AUGS = 8
-DATASET = "bryo"
+DATASET = "cub"
 OUTPUT_DIR = Path("tools/image_aug")
 
 

@@ -25,7 +25,7 @@ def test_plan_combos_follow_the_matrix_in_campaign_order(tmp_path, monkeypatch) 
     monkeypatch.setattr(test_script, "paths", {"artifacts": tmp_path})
     metadata = {
         "seeds": [42, 43],
-        "matrix": {"cub": {"a1": ["c1"], "a2": ["c2"]}, "bryo": {"a1": ["c1", "c3"], "a2": ["c2"]}},
+        "matrix": {"cub": {"a1": ["c1"], "a2": ["c2"]}, "leps": {"a1": ["c1", "c3"], "a2": ["c2"]}},
     }
     _write_trainval(tmp_path / "camp" / "_phase" / "trainval", metadata)
 
@@ -34,7 +34,7 @@ def test_plan_combos_follow_the_matrix_in_campaign_order(tmp_path, monkeypatch) 
     assert cfg_snapshot == {"train": {}}
     assert metadata_out["seeds"] == [42, 43]
     assert combos == [("cub", "a1", "c1"), ("cub", "a2", "c2"),
-                      ("bryo", "a1", "c1"), ("bryo", "a1", "c3"), ("bryo", "a2", "c2")]
+                      ("leps", "a1", "c1"), ("leps", "a1", "c3"), ("leps", "a2", "c2")]
 
 
 def test_pending_skips_fully_scored_trials(tmp_path) -> None:

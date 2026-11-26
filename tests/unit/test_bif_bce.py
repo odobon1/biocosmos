@@ -133,7 +133,11 @@ def test_bif_matches_bce_2x_value_1x_grads(focal_gamma, center, lambda_):
     assert res["bif_bce"]["loss"] == pytest.approx(2.0 * res["bce"]["loss"], rel=1e-5)
     assert res["bif_bce"]["loss_raw"] == pytest.approx(2.0 * res["bce"]["loss_raw"], rel=1e-5)
     for gk in ("img_g", "txt_g", "scale_g", "bias_g"):
-        torch.testing.assert_close(res["bif_bce"][gk], res["bce"][gk], rtol=1e-5, atol=1e-7)
+        # atol in units of the gradient's largest entry: the two paths sum the same float32 terms in different
+        # orders (the t2i branch is consumed transposed), so an element differs by ulps of its TERMS -- on a
+        # near-cancelling one far more than rtol of its own value, and float32's ulp at this scale (~1) is 1.2e-7
+        grad_ref = res["bce"][gk]
+        torch.testing.assert_close(res["bif_bce"][gk], grad_ref, rtol=1e-5, atol=1e-6 * grad_ref.abs().max().item())
 
 
 def test_bif_branches_route_one_tower_each():

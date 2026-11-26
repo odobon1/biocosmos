@@ -8,9 +8,9 @@ its majority-rule sister clade across the 1000 posterior trees, at the median
 attachment age, leaving every backbone placement and branch length untouched.
 
 The cid->Jetz mapping (GBIF) and the pruned posterior sample are cached in
-preprocessing/cub/intermediaries/jetz_cache.pkl.gz (git-tracked, ~3.5 MB) and
-rebuilt automatically when the class set changes, so re-runs skip both GBIF and
-the 464 MB posterior parse.
+preprocessing/cub/intermediaries/jetz_cache.pkl.gz (~3.5 MB, ignored by git) and
+rebuilt automatically when the file is missing or the class set changes, so re-runs
+skip both GBIF and the 464 MB posterior parse.
 """
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
@@ -25,7 +25,7 @@ from Bio import Phylo
 from Bio.Phylo.BaseTree import Tree, Clade
 import requests
 
-from preprocessing.common.gbif import gbif_name_candidates
+from preprocessing.common.gbif import gbif_match, gbif_name_candidates
 from preprocessing.common.phylo import prune_tree, augment_tree_with_polytomies
 from utils.utils import load_pickle, save_pickle
 from utils.paths import paths
@@ -73,7 +73,7 @@ def map_cids_to_jetz(cids: List[str], jetz_names: Set[str], n_workers: int = 16)
             return cid, CID_TO_JETZ_CORRECTIONS[cid]
         if not hasattr(local, "session"):
             local.session = requests.Session()
-        for candidate in gbif_name_candidates(cid, session=local.session):
+        for candidate in gbif_name_candidates(cid, gbif_match(cid, session=local.session), session=local.session):
             if candidate in jetz_by_lower:
                 return cid, jetz_by_lower[candidate]
         return cid, None
@@ -299,10 +299,10 @@ def main():
         pruned_jetz = [PrunedTree(Phylo.read(StringIO(nwk), "newick").root) for nwk in pruned_newicks]
         graft_missing_from_jetz(tree, pruned_jetz, [cid for cid in cids_missing if cid in cid_to_jetz])
 
-    tree_poly = augment_tree_with_polytomies(tree, class_data)
+    tree_poly = augment_tree_with_polytomies(tree, class_data, class_data)
     tree_poly_pruned = prune_tree(tree_poly, class_data)
 
-    save_pickle(tree, paths["metadata"]["cub"] / "tree_prepoly.pkl")
+    save_pickle(tree, paths["preproc"]["cub"] / "intermediaries/tree_prepoly.pkl")
     save_pickle(tree_poly_pruned, paths["metadata"]["cub"] / "tree.pkl")
     print("CUB tree complete")
 

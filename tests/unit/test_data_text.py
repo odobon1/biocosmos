@@ -6,9 +6,9 @@ from utils.data import gen_text
 def test_gen_text_fills_known_tokens() -> None:
     random.seed(3)
     template = [
+        ["$SEX$"],
         ["$COM$"],
         [" butterfly"],
-        ["$POS$"],
     ]
 
     text = gen_text(
@@ -17,11 +17,11 @@ def test_gen_text_fills_known_tokens() -> None:
             "common_name": "monarch",
         },
         template,
-        dataset="lepid",
-        meta={"pos": "dorsal", "sex": "female"},
+        dataset="leps",
+        meta={"sex": "female"},
     )
 
-    assert text == "monarch butterfly, dorsal view"
+    assert text == "female monarch butterfly"
 
 
 def test_gen_text_falls_back_when_common_name_missing() -> None:
@@ -34,7 +34,7 @@ def test_gen_text_falls_back_when_common_name_missing() -> None:
             "common_name": None,
         },
         template,
-        dataset="lepid",
+        dataset="leps",
     )
 
     assert text in {
@@ -64,34 +64,30 @@ def test_gen_text_uses_dataset_specific_taxonomy() -> None:
 def test_gen_text_taxonomy_does_not_repeat_genus_for_species() -> None:
     template = [["$TAX$"]]
 
-    nymph_text = gen_text(
+    leps_text = gen_text(
         {
-            "subfamily": "nymphalinae",
+            "family": "nymphalidae",
             "genus": "tegosa",
             "species": "tegosa_guatemalena",
             "common_name": None,
         },
         template,
-        dataset="nymph",
+        dataset="leps",
     )
 
-    assert nymph_text == (
-        "animalia arthropoda insecta lepidoptera nymphalidae "
-        "nymphalinae tegosa guatemalena"
-    )
+    assert leps_text == "animalia arthropoda insecta lepidoptera nymphalidae tegosa guatemalena"
 
 
-def test_gen_text_bryo_works_without_species_key() -> None:
-    template = [["$SCI$"]]
+def test_gen_text_common_name_underscores_become_spaces() -> None:
+    template = [["$COM$"]]
 
     text = gen_text(
         {
-            "family": "smittinidae",
-            "genus": "smittoidea",
-            "common_name": None,
+            "species": "pelecanus_erythrorhynchos",
+            "common_name": "white_pelican",
         },
         template,
-        dataset="bryo",
+        dataset="cub",
     )
 
-    assert text == "smittoidea"
+    assert text == "white pelican"

@@ -57,7 +57,7 @@ def patch_metadata(monkeypatch):
 
 
 def prevalence(cfg_loss, targ, targ2="sp"):
-    return loss_mod.pos_prevalence(cfg_loss, {"targ": targ}, {"targ": targ2}, "cub", "D10", "train", BATCH_SIZE)
+    return loss_mod.pos_prevalence(cfg_loss, {"targ": targ}, {"targ": targ2}, "cub", "main7", "train", BATCH_SIZE)
 
 
 def present_counts():

@@ -153,7 +153,6 @@ class TrainPipeline:
             shuffle=True,
             drop_last=True,
             img_pp=self.modelw.img_pp_train,
-            use_dv_sampler=self.cfg.dv_batching,
             persistent_workers=self.cfg.hw.persistent_workers["train"],
         )
 
@@ -671,9 +670,6 @@ class TrainPipeline:
                 sampler = getattr(self.dataloader, "sampler", None)
                 if isinstance(sampler, DistributedSampler):
                     sampler.set_epoch(self.idx_epoch)
-                batch_sampler = getattr(self.dataloader, "batch_sampler", None)
-                if hasattr(batch_sampler, "set_epoch"):
-                    batch_sampler.set_epoch(self.idx_epoch)
 
                 self.modelw.model.train()
 

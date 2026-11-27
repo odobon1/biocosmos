@@ -1,5 +1,5 @@
 artifacts/*
-!artifacts/.gitkeep
+!artifacts/FILE_STRUCTURE.md
 
 _job_chain/
 

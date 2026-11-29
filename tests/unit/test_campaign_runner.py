@@ -6,6 +6,7 @@ import multiprocessing
 import os
 import pytest
 import subprocess
+import sys
 import time
 import yaml
 
@@ -1248,6 +1249,7 @@ def _plan_recorder(dpath_phase, n) -> None:
             metadata["seeds"] = [42, 43 + i]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX-only: flock, fork")
 def test_shared_metadata_loses_no_update_to_concurrent_writers(tmp_path) -> None:
     # every writer of the shared metadata at once, each in its own process: the runner counting crashes (two of
     # them, different causes), a trial process stamping its checkpoints (duration, last-seen, peak memory), a

@@ -20,6 +20,9 @@ from pathlib import Path
 
 import pytest
 
+if sys.platform == "win32":
+    pytest.skip("POSIX-only: SIGUSR1", allow_module_level=True)
+
 from utils import stop
 
 

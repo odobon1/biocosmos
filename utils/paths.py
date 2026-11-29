@@ -65,6 +65,9 @@ elif cluster == "hipergator":  # HiPerGator
             "imgs": dpath_leps / "metadata/data_meta-clean_rot_512-butterflies_whole_specimen-v2025_05_07.csv",
         },
     }
+else:  # no cluster (local dev, e.g. Windows): no shared storage, so hf_cache / imgs / csv are left out
+
+    datasets = ["cub", "leps"]
 
 paths["preproc"] = {dataset: dpath_root / "preprocessing" / dataset for dataset in datasets}
 paths["metadata"] = {dataset: dpath_root / "metadata" / dataset for dataset in datasets}

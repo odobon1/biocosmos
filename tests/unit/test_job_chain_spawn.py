@@ -8,8 +8,12 @@ check; the last tests run real worker processes under a fake cluster.
 import re
 import threading
 import time
+import sys
 
 import pytest
+
+if sys.platform == "win32":
+    pytest.skip("POSIX-only: flock, process groups", allow_module_level=True)
 
 from tests.unit.job_chain_fakes import FakeSlurm, Sandbox, events, ident, magic, make_cfg, make_pool, run_cluster, set_state
 from utils.job_chain import queue

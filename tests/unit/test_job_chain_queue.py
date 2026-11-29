@@ -16,6 +16,9 @@ import time
 import pytest
 import yaml
 
+if sys.platform == "win32":
+    pytest.skip("POSIX-only: flock, fork, signals", allow_module_level=True)
+
 import campaign_runner as cr
 import utils.hardware
 from tests.unit.job_chain_fakes import FakeSlurm, age_heartbeat, ident, magic, make_pool, set_state

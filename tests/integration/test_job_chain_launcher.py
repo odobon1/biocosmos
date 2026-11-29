@@ -13,8 +13,12 @@ driver; here the worker's campaign is still stubbed (tests/unit/job_chain_fakes.
 
 import json
 import signal
+import sys
 
 import pytest
+
+if sys.platform == "win32":
+    pytest.skip("POSIX-only: flock, process groups, SIGUSR1", allow_module_level=True)
 
 from tests.unit.job_chain_fakes import FakeSlurm, Sandbox, events
 from utils import chkpt

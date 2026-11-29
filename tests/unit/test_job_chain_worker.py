@@ -18,6 +18,9 @@ from types import SimpleNamespace
 import psutil
 import pytest
 
+if sys.platform == "win32":
+    pytest.skip("POSIX-only: flock, process groups, signals, /proc", allow_module_level=True)
+
 import campaign_runner as cr
 from tests.unit.job_chain_fakes import FakeSlurm, Sandbox, events, ident, magic, make_cfg, make_pool, run_cluster
 from utils import chkpt

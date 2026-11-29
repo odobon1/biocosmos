@@ -1,33 +1,37 @@
 name: biocosmos
 channels:
-  - pytorch
-  - nvidia
   - conda-forge
   - defaults
 dependencies:
   - python=3.10
-  - accelerate
+  - pip
   - bidict
   - biopython
   - ipykernel
+  - libblas=*=*openblas
   - mpmath=1.3.0
   - numpy
   - openpyxl
   - pandas
-  - pillow
-  - pygbif
   - pytest
-  - pytorch=2.5.1
-  - pytorch-cuda=12.1
   - scikit-learn
-  - seaborn
-  - tensorboard
-  - torchvision=0.20.1
   - tqdm
   - umap-learn
   - requests
-  - pip
   - pip:
-    - transformers
-    - datasets
-    - open_clip_torch
+      - --extra-index-url https://download.pytorch.org/whl/cu128
+      - torch==2.7.1+cu128
+      - torchvision==0.22.1+cu128
+      - torchaudio==2.7.1+cu128
+      - accelerate
+      - transformers
+      - datasets
+      - "timm>=1.0.0"
+      - "open-clip-torch>=2.24.0"
+      - ftfy
+      - regex
+      - huggingface_hub
+      - pillow
+      - pygbif
+      - seaborn
+      - tensorboard

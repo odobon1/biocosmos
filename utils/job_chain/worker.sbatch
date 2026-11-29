@@ -10,7 +10,7 @@
 # trial's startup find them on PATH). --pool tells the runner which pool to join instead of starting a new one.
 pwd; hostname; date
 source ~/.bashrc
-conda activate biocosmos_b200
+conda activate biocosmos
 export PATH="/opt/slurm/current/bin:$PATH"
 cd "$1" || exit 1
 # exec: the runner becomes the batch shell, the process Slurm's walltime warning (--signal=B:USR1@...) is sent to

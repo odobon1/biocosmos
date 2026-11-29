@@ -2,8 +2,8 @@
 # edits never reach an existing campaign; every trial of it, original or added later, reads this snapshot.
 
 batch_diagnostics:  # Per-batch train diagnostics, toggled per component; (false) Skip that component's
-# compute -- its log fields and learning-curve panels are omitted (loss/LR/logit-scalar curves and evals
-# unaffected)
+# compute -- its log fields and learning-curve panels are omitted, and a batch log left with no fields is
+# not created (loss/LR/logit-scalar curves and evals unaffected)
   grad_norm_model: true  # {true, false}; Whole-model grad norm (model= in grad_norm.log + its curve panel)
   delta_norm_model: true  # {true, false}; ||delta theta|| update norm via pre-step param snapshot
   # (step= in grad_norm.log + its curve panel)
@@ -15,12 +15,15 @@ batch_diagnostics:  # Per-batch train diagnostics, toggled per component; (false
   # curve panels, the mean hard-pair similarity margin strips, a unitless loss blend's lambda_eff figure and,
   # for InfoNCE losses, the scale panels' target bound lines, the logit-scale gradient decomposition, KL
   # decomposition and similarity-gradient entropy strips + kl.log)
+  text_toks: true  # {true, false}; Batch text-token stats (text_toks.log: the fewest / most tokens of a
+  # text over the tokenizer's context length and, under a tokenizer with an UNK token (SigLIP's, not
+  # CLIP's), its UNK-token counts; no curve panel, so with `logging: false` it is not computed either)
 learning_curves:
   hpsm:  # hard-pair similarity margin
     kappas: [0, 1, 10, 100, 1_000, 10_000, 100_000]
     multimodal: false  # {true, false}
   hist_bins: 40  # Bins of the S Hist. / P Hist. / Q Hist. heatmap strips, spanning [-1, 1] for S and [0, 1] for P / Q
-logging: true
+logging: true  # {true, false}; (false) No logs/ dir files are written (console output unaffected)
 plot_every: trial  # {chkpt, trial}; (chkpt) Render learning-curve plots at every checkpoint (incl. base);
 # (trial) Only at the final checkpoint
 eval:  # Eval groups in play, toggled per group; native is always in and so is not listed. (false)

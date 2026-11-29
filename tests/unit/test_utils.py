@@ -3,6 +3,7 @@ import json
 import multiprocessing
 import os
 import platform
+import sys
 
 import numpy as np
 import pytest
@@ -219,6 +220,7 @@ def _bump(fpath, key, n) -> None:
             metadata[key] += 1
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX-only: flock, fork")
 def test_update_json_serializes_concurrent_writers(tmp_path) -> None:
     # the whole read-modify-write is one critical section: several processes updating one file at once -- two
     # of them the same counter, the others their own keys -- lose nothing. Without the lock, a writer's save

@@ -195,6 +195,25 @@ def stat_logits(logits, cfg_loss):
     model's pair probability under the sigmoid-BCE path."""
     return logits[0] if cfg_loss["crit"] in ("bce", "bif_bce") else None
 
+def text_tok_counts(tokenizer, toks: torch.Tensor) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+    """Per-text token counts of a tokenized batch (toks: pt[L, T], padded out to the context length T):
+    n_toks, the tokens each text occupies -- special tokens (SOT / EOT / EOS) counted, padding not, so a
+    text truncated to the context length reads T -- and n_unk, its UNK tokens. Both pt[L]; n_unk is None
+    under a tokenizer with no UNK token (CLIP's)."""
+    if isinstance(tokenizer, open_clip.SimpleTokenizer):
+        # CLIP's BPE: EOT is the vocab's highest id and closes every text, so it sits at the argmax (its
+        # pad id 0 is also a real token's, so the pads can't be counted by id). The vocab is byte-level:
+        # there is no UNK token to count
+        n_toks = toks.argmax(dim=1) + 1
+        n_unk = None
+    else:  # open_clip.HFTokenizer (SigLIP / SigLIP 2)
+        hf = tokenizer.tokenizer
+        # SigLIP pads with its EOS id (SigLIP 2 has a pad id of its own), so there the non-pad count
+        # misses each text's one real EOS
+        n_toks = (toks != hf.pad_token_id).sum(dim=1) + int(hf.pad_token_id == hf.eos_token_id)
+        n_unk = (toks == hf.unk_token_id).sum(dim=1)
+    return n_toks, n_unk
+
 class VLMWrapper(abc.ABC):
     """
     Base class for all vision-language model wrappers. Dispatches to an appropriate subclass based on model_type and
@@ -288,7 +307,9 @@ class VLMWrapper(abc.ABC):
             self.norm_std = config.norm_stats["std"]
 
         tokenizer = open_clip.get_tokenizer(model_name)
+        self.tokenizer = tokenizer
         self.txt_pp = lambda txts: tokenizer(txts).to(self.device)
+        self.text_toks = None  # the last train batch's (batch_step / batch_step_chunked), for text_toks.log
 
         if config.hw.act_chkpt:
             self.model.set_grad_checkpointing(True)
@@ -653,6 +674,27 @@ class VLMWrapper(abc.ABC):
             stats["lambda_eff"] = self.crit.lambda_eff.item()
         return stats
 
+    def _text_toks(self, toks_sb: torch.Tensor) -> Dict[str, int]:
+        """The train batch's text-token stats (text_toks.log's line; reporting.batch_diagnostics.text_toks),
+        over the full global batch: this rank's sub-batch counts reduced across ranks, so every rank holds
+        the same dict. The UNK keys (n_unk_samps, batch_size, min_unk_toks, max_unk_toks) are a tokenizer
+        with an UNK token's alone -- under CLIP's they are neither computed nor carried."""
+        n_toks, n_unk = text_tok_counts(self.tokenizer, toks_sb)
+        extrema = torch.stack([-n_toks.min(), n_toks.max()])  # mins negated: one MAX reduce
+        if n_unk is not None:
+            extrema = torch.cat([extrema, torch.stack([-n_unk.min(), n_unk.max()])])
+            counts = torch.stack([(n_unk > 0).sum(), torch.tensor(n_unk.numel(), device=n_unk.device)])
+        if self.world_size > 1:
+            dist.all_reduce(extrema, op=dist.ReduceOp.MAX)
+            if n_unk is not None:
+                dist.all_reduce(counts)
+        extrema = extrema.tolist()
+        text_toks = dict(min_toks=-extrema[0], max_toks=extrema[1], max_len=self.tokenizer.context_length)
+        if n_unk is not None:
+            n_unk_samps, batch_size = counts.tolist()
+            text_toks.update(n_unk_samps=n_unk_samps, batch_size=batch_size, min_unk_toks=-extrema[2], max_unk_toks=extrema[3])
+        return text_toks
+
     def _global_batch_loss(
         self,
         embs_img_sb: torch.Tensor,
@@ -792,6 +834,9 @@ class VLMWrapper(abc.ABC):
         - sims ----------- Branch tuple mirroring `logits`, grads retained for the sim-grad-sum strip
         """
         toks_sb = self.txt_pp(txts_sb)
+        # text_toks.log is all these feed (no curve panel), so with reporting.logging off they are not computed
+        if self.cfg.reporting["batch_diagnostics"]["text_toks"] and self.cfg.reporting["logging"]:
+            self.text_toks = self._text_toks(toks_sb)
         output = self.model(imgs_sb, toks_sb)
 
         embs_img_sb = F.normalize(output[0], dim=1)
@@ -851,6 +896,8 @@ class VLMWrapper(abc.ABC):
         with self.model.no_sync():
             with torch.autocast(device_type=device.type, dtype=torch.bfloat16) if mixed_prec else nullcontext():
                 toks_sb = self.txt_pp(txts_sb)
+                if diag["text_toks"] and self.cfg.reporting["logging"]:  # log-only: see batch_step
+                    self.text_toks = self._text_toks(toks_sb)
                 output = self.model(imgs_sb, toks_sb)
                 embs_img_sb = F.normalize(output[0], dim=1)
                 embs_txt_sb = F.normalize(output[1], dim=1)

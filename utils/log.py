@@ -16,6 +16,7 @@ class PrintLog:
     log_batch_scale_bias = None
     log_batch_similarity = None
     log_batch_kl = None
+    log_batch_text_toks = None
     log_epoch = None
     log_eval = None
     log_init = None
@@ -24,15 +25,23 @@ class PrintLog:
 
     @staticmethod
     @rank0
-    def create_logs(dpath_logs, eval_logs):
+    def create_logs(dpath_logs, eval_logs, diag, infonce):
+        """Open the trial's logs. A batch log is created only where something writes to it: diag
+        (reporting.batch_diagnostics) decides grad_norm / sim_targ / kl / text_toks, and kl.log is an InfoNCE
+        loss's (infonce) alone; a log left out stays None."""
         PrintLog.logging = True
         dpath_batch_logs = dpath_logs / "batch"
         dpath_batch_logs.mkdir(parents=True, exist_ok=True)
         PrintLog.log_batch_general = open(dpath_batch_logs / "general.log", "a", buffering=1)
-        PrintLog.log_batch_grad_norm = open(dpath_batch_logs / "grad_norm.log", "a", buffering=1)
+        if diag["emb_logit_grads"] or diag["grad_norm_model"] or diag["delta_norm_model"]:
+            PrintLog.log_batch_grad_norm = open(dpath_batch_logs / "grad_norm.log", "a", buffering=1)
         PrintLog.log_batch_scale_bias = open(dpath_batch_logs / "scale_bias.log", "a", buffering=1)
-        PrintLog.log_batch_similarity = open(dpath_batch_logs / "sim_targ.log", "a", buffering=1)
-        PrintLog.log_batch_kl = open(dpath_batch_logs / "kl.log", "a", buffering=1)
+        if diag["sim_targ_stats"]:
+            PrintLog.log_batch_similarity = open(dpath_batch_logs / "sim_targ.log", "a", buffering=1)
+            if infonce:
+                PrintLog.log_batch_kl = open(dpath_batch_logs / "kl.log", "a", buffering=1)
+        if diag["text_toks"]:
+            PrintLog.log_batch_text_toks = open(dpath_batch_logs / "text_toks.log", "a", buffering=1)
         PrintLog.log_epoch = open(dpath_logs / "epoch.log", "a", buffering=1)
         PrintLog.log_init = open(dpath_logs / "init.log", "a", buffering=1)
         PrintLog.log_text_train = open(dpath_logs / "text_train.log", "a", buffering=1)
@@ -133,11 +142,10 @@ class PrintLog:
     def batch_logs_epoch_header(epoch_first, epoch_last, n_epochs):
         if PrintLog.logging:
             header_epoch = PrintLog._make_epoch_header(epoch_first, epoch_last, n_epochs) + "\n"
-            PrintLog.log_batch_general.write(header_epoch)
-            PrintLog.log_batch_grad_norm.write(header_epoch)
-            PrintLog.log_batch_scale_bias.write(header_epoch)
-            PrintLog.log_batch_similarity.write(header_epoch)
-            PrintLog.log_batch_kl.write(header_epoch)
+            for handle in (PrintLog.log_batch_general, PrintLog.log_batch_grad_norm, PrintLog.log_batch_scale_bias,
+                           PrintLog.log_batch_similarity, PrintLog.log_batch_kl, PrintLog.log_batch_text_toks):
+                if handle is not None:  # None: nothing logs to it (create_logs)
+                    handle.write(header_epoch)
 
     @staticmethod
     @rank0
@@ -194,7 +202,7 @@ class PrintLog:
     @staticmethod
     @rank0
     def batch(idx_batch, lr, loss_batch, embs_img_b, embs_txt_b, logits, logit_scalars, grad_norm_model,
-              delta_norm_model, batch_stats, diag):
+              delta_norm_model, batch_stats, text_toks, diag):
 
         def tensor_grad_l2_norm(x: torch.Tensor | None) -> float:
             if x is None:
@@ -215,7 +223,8 @@ class PrintLog:
 
         # each enabled reporting.batch_diagnostics component contributes its own grad_norm.log fields; with
         # every component off the line has none and is skipped outright (as is the sim_targ line when
-        # sim_targ_stats is off -- batch_stats arrives None)
+        # sim_targ_stats is off -- batch_stats arrives None). A log nothing writes to was never created
+        # (create_logs)
         fields_grad_norm = []
         if diag["emb_logit_grads"]:
             fields_grad_norm.append(f"img={tensor_grad_l2_norm(embs_img_b):.4e}")
@@ -255,6 +264,22 @@ class PrintLog:
                 f"{line_logits_param}"
                 f"\n"
             )
+            # the batch's text-token stats (reporting.batch_diagnostics.text_toks; off: no line): the
+            # fewest / most tokens of a text over the tokenizer's context length (special tokens counted,
+            # padding not) and, where the tokenizer has an UNK token at all (SigLIP's; CLIP's has none, so its
+            # line omits them), the texts carrying one over the batch size and the fewest / most UNK tokens
+            # of a text
+            if diag["text_toks"]:
+                tt = text_toks
+                PrintLog.log_batch_text_toks.write(
+                    f"{batch_str:<10} "
+                    f"min_toks={tt['min_toks']}/{tt['max_len']} "
+                    f"max_toks={tt['max_toks']}/{tt['max_len']}"
+                    + (f" n_unk_samps={tt['n_unk_samps']}/{tt['batch_size']} "
+                       f"min_unk_toks={tt['min_unk_toks']} "
+                       f"max_unk_toks={tt['max_unk_toks']}" if "n_unk_samps" in tt else "")
+                    + "\n"
+                )
             if batch_stats is not None:
                 stat_groups = ["sim", "targ"]
                 PrintLog.log_batch_similarity.write(
@@ -577,6 +602,7 @@ class PrintLog:
             PrintLog.log_batch_scale_bias,
             PrintLog.log_batch_similarity,
             PrintLog.log_batch_kl,
+            PrintLog.log_batch_text_toks,
             PrintLog.log_epoch,
             PrintLog.log_eval,
             PrintLog.log_init,

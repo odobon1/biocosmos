@@ -730,7 +730,8 @@ class TrainPipeline:
                     # grads survive it (zero_grad only runs at the top of the next iteration)
                     delta_norm_model = self._step_optimizer()
                     PrintLog.batch(idx_batch, lr, loss, embs_img_b, embs_txt_b, logits, logit_scalars_log,
-                                   grad_norm_model, delta_norm_model, batch_stats, self._batch_diag)
+                                   grad_norm_model, delta_norm_model, batch_stats, self.modelw.text_toks,
+                                   self._batch_diag)
 
                     if self.n_samps_seen >= self.lr_warmup:
                         self.lr_sched.step()
@@ -886,7 +887,8 @@ def run_training(cfg):
     dist.barrier()  # ensure rank0 finishes creating dirs before other ranks proceed
     ArtifactManager.save_metadata_coord(cfg)
     if cfg.reporting["logging"]:
-        PrintLog.create_logs(ArtifactManager.dpath_trial / "logs", cfg.split["train_pt"] != "trainval")
+        PrintLog.create_logs(ArtifactManager.dpath_trial / "logs", cfg.split["train_pt"] != "trainval",
+                             cfg.reporting["batch_diagnostics"], cfg.loss["crit"] == "xnce")
     PrintLog.init_train(cfg)
 
     modelw = VLMWrapper.build(cfg, verbose=(dist.get_rank() == 0))

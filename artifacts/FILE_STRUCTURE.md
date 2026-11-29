@@ -265,10 +265,11 @@ Rendering and maintenance:
                                                                               <summary style="cursor:pointer;line-height:1.6;"><code>batch/</code></summary>
                                                                               <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                 <li style="line-height:1.6;">🟩 <code style="color:#218739;">general.log</code></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">grad_norm.log</code></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">kl.log</code></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">grad_norm.log</code> <strong>(any of reporting.batch_diagnostics.{emb_logit_grads, grad_norm_model, delta_norm_model}: true)</strong></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">kl.log</code> <strong>(reporting.batch_diagnostics.sim_targ_stats: true; loss.crit: xnce)</strong></li>
                                                                                 <li style="line-height:1.6;">🟩 <code style="color:#218739;">scale_bias.log</code></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ.log</code></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ.log</code> <strong>(reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">text_toks.log</code> <strong>(reporting.batch_diagnostics.text_toks: true)</strong></li>
                                                                               </ul>
                                                                             </details>
                                                                           </li>

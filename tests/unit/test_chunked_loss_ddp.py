@@ -156,7 +156,8 @@ def build_harness(model_ddp, crit, world_size, device):
         loss=crit.cfg,
         loss_chunk_size=None,
         hw=SimpleNamespace(mixed_prec=False),
-        reporting={"batch_diagnostics": {"emb_logit_grads": True, "sim_grad_sums": True, "sim_targ_stats": True},
+        reporting={"batch_diagnostics": {"emb_logit_grads": True, "sim_grad_sums": True, "sim_targ_stats": True,
+                                     "text_toks": False},
                  "learning_curves": {"hpsm": {"kappas": [0.0, 3.0, 10_000.0]}, "hist_bins": 20}},
         device=device,
     )

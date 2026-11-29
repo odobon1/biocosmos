@@ -663,7 +663,7 @@ def _matrix(phase: str) -> dict:
     return json.loads((cr._dpath_phase("camp", phase) / "phase_metadata.json").read_text())["matrix"]
 
 def _queue(*names: str) -> None:
-    (cr.paths["config"] / "campaign_queue.yaml").write_text(yaml.safe_dump({"campaigns": [f"camp.{name}" for name in names]}))
+    (cr.paths["config"] / "campaign_queue.yaml").write_text(yaml.safe_dump({"campaigns": list(names)}))
 
 
 def test_a_coord_added_to_the_yaml_is_planned_in_by_the_running_pool(camp) -> None:
@@ -711,7 +711,7 @@ def test_an_edit_that_is_no_good_is_set_aside_and_the_last_good_read_stays_in_fo
         monkeypatch.setattr(cr, "get_config_train", refuse)
         camp("camp", hpo_coords=_SIM_MORE)
     assert plan.advance(pool, queue.view(pool)) is True  # set aside, on record
-    assert "camp.camp: config invalid -- keeping the last good read until it is fixed" in capsys.readouterr().out
+    assert "campaign 'camp': config invalid -- keeping the last good read until it is fixed" in capsys.readouterr().out
     assert plan.advance(pool, queue.view(pool)) is False and capsys.readouterr().out == ""
     assert queue.view(pool).claimable() == planned and len(_matrix("screen")["cub"]["sp"]) == 2
 
@@ -852,7 +852,7 @@ def test_the_queue_is_read_as_it_is_now_and_an_entry_that_cannot_be_started_is_l
     _queue("a", "bad", "a", "b")
     capsys.readouterr()
     assert plan.advance(pool, queue.view(pool)) is True
-    assert "campaign queue entry 'camp.bad' can't be started" in capsys.readouterr().out
+    assert "campaign queue entry 'bad' can't be started" in capsys.readouterr().out
     assert plan.advance(pool, queue.view(pool)) is False and capsys.readouterr().out == ""
     assert queue.view(pool).outlook() == "complete" and not (tmp_path / "artifacts" / "b").exists()
 

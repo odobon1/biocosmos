@@ -44,14 +44,14 @@ def _start() -> Pool:
     if int(os.environ.get("SLURM_RESTART_COUNT") or 0) > 0:
         raise SystemExit("this job has been requeued: a chain is started by hand, once -- started again here, it would "
                          "be a second pool beside whatever the first left running.")
-    specs = cr._load_queue()
-    for spec in specs:
-        cr._validate_queue_entry(spec)
-    if not specs:
+    names = cr._load_queue()
+    for name in names:
+        cr._load_campaign_config(name)
+    if not names:
         raise SystemExit("no campaigns: list them in config/campaign_queue.yaml")
-    pool = plan.prepare(datetime.now().strftime("pool-%Y%m%d-%H%M%S"), specs[0].partition(".")[2],
+    pool = plan.prepare(datetime.now().strftime("pool-%Y%m%d-%H%M%S"), names[0],
                         load_pool_config().continuation_budget, os.environ["SLURM_JOB_ID"])
-    print(f"job_chain: pool '{pool.pool_id}', started with '{specs[0]}': {pool.dpath}", flush=True)
+    print(f"job_chain: pool '{pool.pool_id}', started with '{names[0]}': {pool.dpath}", flush=True)
     return pool
 
 def _join(pool_id: str) -> Pool:

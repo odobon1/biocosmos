@@ -255,7 +255,7 @@ def test_a_value_added_to_a_coord_list_under_a_running_chain_is_run_by_it(sandbo
     assert [rec["trial"].removeprefix("camp/screen/cub/") for rec in sandbox.attempts()] == \
         ["sp/loss.sim-cos/1", "sp/loss.sim-geo/1", "sp/loss.sim-euc/1", "hp/loss.sim-cos/1", "hp/loss.sim-geo/1", "hp/loss.sim-euc/1"]
     view = queue.view(pool)
-    assert len(view.trials) == 6 and view.outlook() == "complete" and "camp.camp: edit taken up" in sandbox.output(job)
+    assert len(view.trials) == 6 and view.outlook() == "complete" and "campaign 'camp': edit taken up" in sandbox.output(job)
 
 def test_a_campaign_added_to_the_queue_under_a_running_chain_is_run_after_those_before_it(sandbox, slurm) -> None:
     # config/campaign_queue.yaml is read as it is when the chain gets to it, as campaign_runner re-reads it after

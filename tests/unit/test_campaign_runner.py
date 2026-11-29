@@ -602,7 +602,7 @@ def test_a_relaunch_leaves_its_own_inflight_render_to_finish(tmp_path, monkeypat
 def test_main_drains_the_carried_render_only_at_queue_end(tmp_path, monkeypatch) -> None:
     dpath_config = _wire_queue(tmp_path, monkeypatch)
     _add_camp_config(dpath_config, "a", "b")
-    _write_queue(dpath_config, ["camp.a", "camp.b"])
+    _write_queue(dpath_config, ["a", "b"])
 
     fake = _FakeRender()
     carried = []
@@ -626,7 +626,7 @@ def test_main_hands_the_render_into_its_own_campaigns_relaunch_undrained(tmp_pat
     # application settles it instead (_reconcile_render: killed only if the new plan prunes its trial).
     dpath_config = _wire_queue(tmp_path, monkeypatch)
     _add_camp_config(dpath_config, "a")
-    _write_queue(dpath_config, ["camp.a"])
+    _write_queue(dpath_config, ["a"])
 
     fake = _FakeRender()
     calls = []
@@ -1067,7 +1067,7 @@ def test_run_campaign_stops_retrying_when_logging_a_crash_hits_a_full_disk(tmp_p
 def test_main_exits_with_the_storage_code_on_a_full_disk_of_its_own(tmp_path, monkeypatch, capsys) -> None:
     dpath_config = _wire_queue(tmp_path, monkeypatch)
     _add_camp_config(dpath_config, "a")
-    _write_queue(dpath_config, ["camp.a"])
+    _write_queue(dpath_config, ["a"])
     monkeypatch.setattr(cr, "run_campaign", _enospc)
 
     with pytest.raises(SystemExit) as exc:
@@ -1212,7 +1212,7 @@ def test_main_refuses_a_stop_file_whose_directory_does_not_exist(tmp_path, monke
     # found out before anything is launched, not when a signalled stop can't be passed on to the trial
     dpath_config = _wire_queue(tmp_path, monkeypatch)
     _add_camp_config(dpath_config, "a")
-    _write_queue(dpath_config, ["camp.a"])
+    _write_queue(dpath_config, ["a"])
     launched = []
     monkeypatch.setattr(cr, "run_campaign", lambda *args: launched.append(args))
     monkeypatch.setenv(stop.ENV_STOP_FILE, str(tmp_path / "no_such_dir" / "stop"))
@@ -2405,12 +2405,12 @@ def _stub_runs(monkeypatch, on_run=None, plan_changed=lambda run: False) -> list
 def test_main_runs_queue_in_order_and_picks_up_added_entries(tmp_path, monkeypatch) -> None:
     dpath_config = _wire_queue(tmp_path, monkeypatch)
     _add_camp_config(dpath_config, "a", "b", "c")
-    _write_queue(dpath_config, ["camp.a", "camp.b"])
+    _write_queue(dpath_config, ["a", "b"])
 
-    # camp.c is appended while camp.a runs -- the re-read after each campaign picks it up
+    # c is appended while a runs -- the re-read after each campaign picks it up
     def _append_during_a(campaign: str) -> None:
         if campaign == "a":
-            _write_queue(dpath_config, ["camp.a", "camp.b", "camp.c"])
+            _write_queue(dpath_config, ["a", "b", "c"])
 
     ran = _stub_runs(monkeypatch, on_run=_append_during_a)
     cr.main()
@@ -2420,13 +2420,13 @@ def test_main_runs_queue_in_order_and_picks_up_added_entries(tmp_path, monkeypat
 def test_main_picks_up_entries_inserted_at_any_position(tmp_path, monkeypatch) -> None:
     dpath_config = _wire_queue(tmp_path, monkeypatch)
     _add_camp_config(dpath_config, "a", "b", "c", "d")
-    _write_queue(dpath_config, ["camp.a", "camp.b"])
+    _write_queue(dpath_config, ["a", "b"])
 
-    # while camp.a runs, camp.c is inserted at the front and camp.d in the middle: already-run
+    # while a runs, c is inserted at the front and d in the middle: already-run
     # entries are consumed by occurrence, so the insertions run next, in file order
     def _insert_during_a(campaign: str) -> None:
         if campaign == "a":
-            _write_queue(dpath_config, ["camp.c", "camp.a", "camp.d", "camp.b"])
+            _write_queue(dpath_config, ["c", "a", "d", "b"])
 
     ran = _stub_runs(monkeypatch, on_run=_insert_during_a)
     cr.main()
@@ -2436,7 +2436,7 @@ def test_main_picks_up_entries_inserted_at_any_position(tmp_path, monkeypatch) -
 def test_main_duplicate_entry_queues_a_second_run(tmp_path, monkeypatch) -> None:
     dpath_config = _wire_queue(tmp_path, monkeypatch)
     _add_camp_config(dpath_config, "a")
-    _write_queue(dpath_config, ["camp.a", "camp.a"])
+    _write_queue(dpath_config, ["a", "a"])
 
     ran = _stub_runs(monkeypatch)
     cr.main()
@@ -2449,7 +2449,7 @@ def test_main_interrupted_campaign_stops_the_queue(tmp_path, monkeypatch, interr
     # KeyboardInterrupt from an unguarded window (e.g. between trials)
     dpath_config = _wire_queue(tmp_path, monkeypatch)
     _add_camp_config(dpath_config, "a", "b")
-    _write_queue(dpath_config, ["camp.a", "camp.b"])
+    _write_queue(dpath_config, ["a", "b"])
 
     ran = []
 
@@ -2476,7 +2476,7 @@ def test_main_empty_queue_exits_immediately(tmp_path, monkeypatch) -> None:
 def test_main_relaunches_a_run_campaign_whose_plan_changed_before_the_next_entry(tmp_path, monkeypatch) -> None:
     dpath_config = _wire_queue(tmp_path, monkeypatch)
     _add_camp_config(dpath_config, "a", "b", "c")
-    _write_queue(dpath_config, ["camp.a", "camp.b", "camp.c"])
+    _write_queue(dpath_config, ["a", "b", "c"])
     (tmp_path / "artifacts" / "a").mkdir(parents=True)
 
     # a's yaml changes its plan while b runs: a is relaunched once b is over, before c is launched
@@ -2522,7 +2522,7 @@ def test_plan_changed_compares_the_yaml_to_the_recorded_plans(tmp_path, monkeypa
     monkeypatch.setattr(cr, "pick_best_coords", lambda: {("sp", "cub"): "base", ("hp", "cub"): "base"})
 
     _set_camp(monkeypatch, **{**_PLAN_SPEC, **edit})
-    assert cr._plan_changed(cr._Run("camp.camp", "cmp_plan", "camp")) is expected
+    assert cr._plan_changed(cr._Run("cmp_plan", "camp")) is expected
 
 
 def test_plan_changed_on_a_removed_seed(tmp_path, monkeypatch) -> None:
@@ -2532,7 +2532,7 @@ def test_plan_changed_on_a_removed_seed(tmp_path, monkeypatch) -> None:
     cr.run_campaign("cmp_plan_rm_seed", "camp", None)
 
     _set_camp(monkeypatch, **{**_PLAN_SPEC, "n_trials_screen": 1})
-    assert cr._plan_changed(cr._Run("camp.camp", "cmp_plan_rm_seed", "camp")) is True
+    assert cr._plan_changed(cr._Run("cmp_plan_rm_seed", "camp")) is True
 
 
 def test_plan_changed_tolerates_an_invalid_yaml(tmp_path, monkeypatch, capsys) -> None:
@@ -2544,8 +2544,8 @@ def test_plan_changed_tolerates_an_invalid_yaml(tmp_path, monkeypatch, capsys) -
     # campaign not relaunched
     _set_camp(monkeypatch, **{**_PLAN_SPEC, "ablation_arms": [[*_PLAN_SPEC["ablation_arms"][0], {"loss.loss1.targ": "phylo", "name": "hp"}]]})
     capsys.readouterr()
-    assert cr._plan_changed(cr._Run("camp.camp", "cmp_plan_bad", "camp")) is False
-    assert "campaign_queue: 'camp.camp' config invalid -- not relaunched until it is fixed" in capsys.readouterr().out
+    assert cr._plan_changed(cr._Run("cmp_plan_bad", "camp")) is False
+    assert "campaign_queue: 'camp' config invalid -- not relaunched until it is fixed" in capsys.readouterr().out
 
 
 def test_plan_changed_stops_at_an_incomplete_earlier_phase(tmp_path, monkeypatch) -> None:
@@ -2566,7 +2566,7 @@ def test_plan_changed_stops_at_an_incomplete_earlier_phase(tmp_path, monkeypatch
     monkeypatch.setattr(cr, "_run_trial_subprocess", _fail_hp)
     _set_camp(monkeypatch, **_PLAN_SPEC)
     cr.run_campaign("cmp_plan_fail", "camp", None)
-    run = cr._Run("camp.camp", "cmp_plan_fail", "camp")
+    run = cr._Run("cmp_plan_fail", "camp")
     assert cr._plan_changed(run) is False
 
     monkeypatch.setattr(cr, "pick_best_coords", lambda: pytest.fail("no pick from an incomplete screening phase"))
@@ -2581,7 +2581,7 @@ def test_main_runs_the_trials_added_to_a_finished_campaign_after_the_running_one
     """End to end: a runs, then b; while b runs, a's yaml gains a coord. Once b is over, a is relaunched for the added
     trial -- its recorded matrix grows -- and the queue drains."""
     dpath_config = _wire_queue(tmp_path, monkeypatch)
-    _write_queue(dpath_config, ["camp.a", "camp.b"])
+    _write_queue(dpath_config, ["a", "b"])
     scheduled = _setup_completing_campaign(tmp_path, monkeypatch)  # artifacts under tmp_path itself
     monkeypatch.setattr(cr, "paths", {**cr.paths, "config": dpath_config})
 
@@ -2614,10 +2614,10 @@ def test_main_rejects_arguments(tmp_path, monkeypatch) -> None:
 
 def test_main_invalid_next_entry_fails_before_running_anything(tmp_path, monkeypatch) -> None:
     dpath_config = _wire_queue(tmp_path, monkeypatch)
-    _write_queue(dpath_config, ["bogus.a"])
+    _write_queue(dpath_config, ["missing"])
 
     ran = _stub_runs(monkeypatch)
-    with pytest.raises(SystemExit, match="camp.<name>"):
+    with pytest.raises(SystemExit, match="Campaign config not found"):
         cr.main()
     assert ran == []
 
@@ -2627,13 +2627,13 @@ def test_main_invalid_pending_entry_warns_then_fails_when_reached(tmp_path, monk
     # left unfixed, it hard-fails when it becomes the entry about to run
     dpath_config = _wire_queue(tmp_path, monkeypatch)
     _add_camp_config(dpath_config, "a")
-    _write_queue(dpath_config, ["camp.a", "camp.missing"])
+    _write_queue(dpath_config, ["a", "missing"])
 
     ran = _stub_runs(monkeypatch)
     with pytest.raises(SystemExit, match="missing"):
         cr.main()
     assert ran == ["a"]
-    assert "pending entry 'camp.missing' is invalid" in capsys.readouterr().out
+    assert "pending entry 'missing' is invalid" in capsys.readouterr().out
 
 
 def test_load_campaign_config_rejects_screen_exceeding_refine(tmp_path, monkeypatch, capsys) -> None:
@@ -2646,12 +2646,12 @@ def test_load_campaign_config_rejects_screen_exceeding_refine(tmp_path, monkeypa
         cr._load_campaign_config("bad")
     assert cr._load_campaign_config("a").n_trials_refine is None
 
-    _write_queue(dpath_config, ["camp.a", "camp.bad"])
+    _write_queue(dpath_config, ["a", "bad"])
     ran = _stub_runs(monkeypatch)
     with pytest.raises(ValueError, match="n_trials_screen"):
         cr.main()
     assert ran == ["a"]
-    assert "pending entry 'camp.bad' is invalid" in capsys.readouterr().out
+    assert "pending entry 'bad' is invalid" in capsys.readouterr().out
 
 
 def _setup_phased_campaign(tmp_path, monkeypatch, picks: dict) -> list:
@@ -3161,7 +3161,7 @@ def test_run_campaign_live_edit_invalid_yaml_keeps_last_plan(tmp_path, monkeypat
     assert scheduled == [("sp", "base", "cub", 42), ("sp", "base", "cub", 43), ("sp", "base", "cub", 44),
                          ("hp", "base", "cub", 42), ("hp", "base", "cub", 43), ("hp", "base", "cub", 44)]
     out = capsys.readouterr().out
-    assert "camp.camp: config invalid -- keeping the last good read until it is fixed: mapping values" in out
+    assert "campaign 'camp': config invalid -- keeping the last good read until it is fixed: mapping values" in out
     assert "Duplicate ablation_arms name: hp" in out
     meta = json.loads((tmp_path / "cmp_live_bad" / "_phase" / "screen" / "phase_metadata.json").read_text())
     assert meta["seeds"] == [42, 43, 44] and meta["matrix"] == {"cub": {"sp": ["base"], "hp": ["base"]}}

@@ -404,7 +404,7 @@ class Sandbox:
     def queue(self, *names: str) -> None:
         """Write config/campaign_queue.yaml: what a chain started here runs."""
         import yaml
-        (self.dpath / "config" / "campaign_queue.yaml").write_text(yaml.safe_dump({"campaigns": [f"camp.{name}" for name in names]}))
+        (self.dpath / "config" / "campaign_queue.yaml").write_text(yaml.safe_dump({"campaigns": list(names)}))
 
     def campaign(self, name: str, **spec) -> None:
         import yaml

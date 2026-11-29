@@ -124,7 +124,7 @@ def _kickoff(name: str, text: str, started: set, clear: bool) -> dict:
     the campaign's queue.json entry."""
     campaign = cr._resolve_campaign(name)
     if campaign in started:
-        raise SystemExit(f"config/campaign_queue.yaml: 'camp.{name}' is campaign '{campaign}', which this chain runs already")
+        raise SystemExit(f"config/campaign_queue.yaml: '{name}' is campaign '{campaign}', which this chain runs already")
     cfg = CampaignConfig(**yaml.safe_load(text))
     cr._expand_matrix(cfg.ablation_arms, cfg.hpo_coords, baseline_overrides=cfg.baseline_overrides)
     first_launch = not (cr._dpath_phase(campaign, "screen") / "phase_metadata.json").exists()
@@ -201,7 +201,7 @@ def _take_up(q: dict) -> bool:
             _check(name, campaign, text)
         except _INVALID as e:
             entry["rejected"] = text
-            print(f"job_chain: camp.{name}: config invalid -- keeping the last good read until it is fixed: {e}", flush=True)
+            print(f"job_chain: campaign '{name}': config invalid -- keeping the last good read until it is fixed: {e}", flush=True)
             return True
         named, published = _phases(_defn(text, campaign)[0]), entry["phases"]
         entry.update(text=text, rejected=None, phases={phase: published.get(phase) for phase in cr._PHASES
@@ -209,7 +209,7 @@ def _take_up(q: dict) -> bool:
         for record in entry["phases"].values():
             if record is not None:
                 record["stale"] = "replan"
-        print(f"job_chain: camp.{name}: edit taken up", flush=True)
+        print(f"job_chain: campaign '{name}': edit taken up", flush=True)
         return True
     return False
 
@@ -325,15 +325,14 @@ def _next_entry(q: dict) -> tuple[str, str] | None:
     read just now (looked at again at the next pass), and when the entry is the one already found unstartable as
     it reads (q['rejected'])."""
     try:
-        specs = cr._load_queue()
+        names = cr._load_queue()
     except (OSError, yaml.YAMLError, TypeError, KeyError):
         return None
     started = {entry["name"] for entry in q["campaigns"]}
-    for spec in map(str, specs):
-        name = spec.partition(".")[2]
+    for name in map(str, names):
         if name not in started:
             text = _read_text(name)
-            return None if text is None or [spec, text] == q["rejected"] else (spec, text)
+            return None if text is None or [name, text] == q["rejected"] else (name, text)
     return None
 
 def _start_next(pool: Pool, q: dict) -> bool:
@@ -347,17 +346,17 @@ def _start_next(pool: Pool, q: dict) -> bool:
     view = queue.view(pool)
     if view.claimable() or (nxt := _next_entry(q)) is None:
         return False
-    spec, text = nxt
+    name, text = nxt
     try:
-        cr._validate_queue_entry(spec)
-        entry = _kickoff(spec.partition(".")[2], text, {e["campaign"] for e in q["campaigns"]}, clear=not view.owned())
+        cr._load_campaign_config(name)
+        entry = _kickoff(name, text, {e["campaign"] for e in q["campaigns"]}, clear=not view.owned())
     except _INVALID as e:
-        q["rejected"] = [spec, text]
-        print(f"job_chain: campaign queue entry '{spec}' can't be started -- left until it reads differently: {e}", flush=True)
+        q["rejected"] = [name, text]
+        print(f"job_chain: campaign queue entry '{name}' can't be started -- left until it reads differently: {e}", flush=True)
         return True
     q["campaigns"].append(entry)
     q["rejected"] = None
-    print(f"job_chain: started '{spec}'", flush=True)
+    print(f"job_chain: started '{name}'", flush=True)
     return True
 
 

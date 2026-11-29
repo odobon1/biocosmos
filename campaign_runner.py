@@ -3,7 +3,7 @@ python -m campaign_runner
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -m campaign_runner
 
 Campaign execution is driven by the queue in config/campaign_queue.yaml: its `campaigns` list names the
-runs, in order -- camp.<name> runs the campaign defined by config/campaigns/<name>.yaml. The queue
+runs, in order -- <name> runs the campaign defined by config/campaigns/<name>.yaml. The queue
 file is re-read after every campaign, so entries may be added (at any position) while one runs;
 the runner exits once every listed entry has been run. A campaign's own yaml is re-read before every
 trial (_Camp), so its matrix can be edited -- arms, coords, datasets added or removed, seeds added -- while
@@ -1071,7 +1071,7 @@ class _Camp:
         except (SystemExit, yaml.YAMLError, TypeError, ValueError) as e:
             if self.last is None:
                 raise
-            print(f"camp.{self.name}: config invalid -- keeping the last good read until it is fixed: {e}", flush=True)
+            print(f"campaign '{self.name}': config invalid -- keeping the last good read until it is fixed: {e}", flush=True)
             return self.last
         self.last = (cfg, arms, coords)
         return self.last
@@ -1446,9 +1446,8 @@ def _resolve_campaign(name: str) -> str:
     return f"{name}-{cfg.suffix}" if cfg.suffix is not None else name
 
 class _Run(NamedTuple):
-    """One queue entry's campaign, as launched: `spec` the entry (camp.<name>), `campaign` the artifacts dir it
-    resolved to (_resolve_campaign), `name` that of its yaml, config/campaigns/<name>.yaml."""
-    spec: str
+    """One queue entry's campaign, as launched: `campaign` the artifacts dir it resolved to (_resolve_campaign),
+    `name` the entry -- that of its yaml, config/campaigns/<name>.yaml."""
     campaign: str
     name: str
 
@@ -1462,7 +1461,7 @@ def _plan_changed(run: _Run) -> bool:
     try:
         cfg, arms, coords = _Camp(run.campaign, run.name, _load_or_create_campaign_config(run.campaign)).read()
     except (SystemExit, yaml.YAMLError, TypeError, ValueError) as e:
-        print(f"campaign_queue: '{run.spec}' config invalid -- not relaunched until it is fixed: {e}", flush=True)
+        print(f"campaign_queue: '{run.name}' config invalid -- not relaunched until it is fixed: {e}", flush=True)
         return False
     for phase in _PHASES:
         plans = _plan_phases(run.campaign, phase, cfg, arms, coords)
@@ -1481,32 +1480,26 @@ def _load_queue() -> list[str]:
     with open(paths["config"] / "campaign_queue.yaml") as f:
         return yaml.safe_load(f)["campaigns"] or []
 
-def _validate_queue_entry(spec: str) -> None:
-    """Shallow fail-fast check of one queue entry: the camp. prefix and a loadable, valid config yaml (CampaignConfig)."""
-    kind, _, name = spec.partition(".")
-    if kind != "camp":
-        raise SystemExit(f"Invalid campaign_queue.yaml entry '{spec}': entries take the form camp.<name>.")
-    _load_campaign_config(name)
-
 def _next_queue_entry(executed: list[str]) -> str | None:
     """Re-read campaign_queue.yaml and return the first entry not yet run this session, or None when
     the queue is drained. Each executed entry consumes one matching occurrence from the list, so
     entries may be added at any position while a campaign runs (and a duplicated name queues a
-    second run). Every pending entry is validated on each call: the one about to run hard-fails,
+    second run). Every pending entry is shallow-validated on each call (a loadable, valid config yaml,
+    CampaignConfig): the one about to run hard-fails,
     later ones only warn -- the file is re-read anyway, so a bad late addition can be fixed in
     place before it is reached."""
     pending = _load_queue()
-    for spec in executed:
-        if spec in pending:
-            pending.remove(spec)  # first occurrence
-    for spec in pending[1:]:
+    for name in executed:
+        if name in pending:
+            pending.remove(name)  # first occurrence
+    for name in pending[1:]:
         try:
-            _validate_queue_entry(spec)
+            _load_campaign_config(name)
         except (SystemExit, yaml.YAMLError, TypeError, ValueError) as e:
-            print(f"campaign_queue: pending entry '{spec}' is invalid -- fix before it is reached: {e}", flush=True)
+            print(f"campaign_queue: pending entry '{name}' is invalid -- fix before it is reached: {e}", flush=True)
     if not pending:
         return None
-    _validate_queue_entry(pending[0])
+    _load_campaign_config(pending[0])
     return pending[0]
 
 @stop.exit_protocol()  # a full disk under the runner's own writes leaves as the storage marker + exit code too
@@ -1525,15 +1518,14 @@ def main() -> None:
         # before the queue's next entry is launched
         run = next((r for r in runs if _plan_changed(r)), None)
         if run is None:
-            spec = _next_queue_entry([r.spec for r in runs])
-            if spec is None:
+            name = _next_queue_entry([r.name for r in runs])
+            if name is None:
                 break
-            print(f"campaign_queue: launching '{spec}'", flush=True)
-            _, _, name = spec.partition(".")
-            run = _Run(spec, _resolve_campaign(name), name)
+            print(f"campaign_queue: launching '{name}'", flush=True)
+            run = _Run(_resolve_campaign(name), name)
             runs.append(run)
         else:
-            print(f"campaign_queue: relaunching '{run.spec}' -- its plan changed since it ran", flush=True)
+            print(f"campaign_queue: relaunching '{run.name}' -- its plan changed since it ran", flush=True)
         try:
             # the carried render rides in untouched when it is another campaign's (no plan here reaches its
             # tree); a relaunch of its OWN campaign (plan changed, or a duplicated queue entry) settles it at
@@ -1544,7 +1536,7 @@ def main() -> None:
         if not completed:
             if render_proc is not None and render_proc.poll() is None:
                 render_proc.terminate()
-            print(f"campaign_queue: '{run.spec}' interrupted -- exiting queue", flush=True)
+            print(f"campaign_queue: '{run.name}' interrupted -- exiting queue", flush=True)
             return
     # nothing is left for the GPUs; drain the last campaign's render -- exiting would kill it mid-write. An
     # idle-GPU cancellation landing during this wait costs only this render (the next launch redoes it:

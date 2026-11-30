@@ -2,21 +2,22 @@
 python -m campaign_runner
 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -m campaign_runner
 
-Campaign execution is driven by the queue in config/campaign_queue.yaml: its `campaigns` list names the
-runs, in order -- <name> runs the campaign defined by config/campaigns/<name>.yaml. The queue
-file is re-read after every campaign, so entries may be added (at any position) while one runs;
-the runner exits once every listed entry has been run. A campaign's own yaml is re-read before every
-trial (_Camp), so its matrix can be edited -- arms, coords, datasets added or removed, seeds added -- while
-it runs, as well as between launches (run_campaign), and after it has run: at every campaign's end, the
-campaigns already run are checked for an edit that changed their plan (_plan_changed) and relaunched before
-the queue moves on (main).
+Execution is driven by the queue in config/campaign_queue.yaml: its `campaigns` list names the campaigns to run,
+in order. A campaign is a group of studies: CAMP runs every study defined under its config dir --
+config/campaigns/CAMP/STUDY.yaml, one study per file, in name order -- each under
+artifacts/CAMP/_study/STUDY/, less those switched off (`active: false` in the study's yaml). The queue runs one
+trial at a time, and everything is re-read before each (_Queue.next_run): the queue file, the queued campaigns' config
+dirs and every study's yaml. The next trial always goes to the earliest study in that order with one left to run,
+so campaigns may be queued (at any position), study yamls added to a campaign's dir, studies switched on or off and
+a study's matrix edited -- arms, coords, datasets added or removed, seeds added -- while the queue runs, whichever
+study is under way, as well as between launches; a study that has run to its end is watched for an edit that
+changes its plan (_plan_changed) and relaunched. The runner exits once no entry has a trial left to run (main).
 """
 
 from pathlib import Path
 from copy import deepcopy
 from datetime import datetime, timedelta
 from typing import NamedTuple
-from zoneinfo import ZoneInfo
 import ctypes
 import itertools
 import json
@@ -36,8 +37,8 @@ from utils.config import (
     CFG_PARAM_ALIASES, 
     CFG_PARAM_VALUE_ALIASES, 
     CFG_UNIVERSAL_VALUE_ALIASES,
-    CampaignConfig,
-    apply_overrides, 
+    StudyConfig,
+    apply_overrides,
     apply_dev_overrides,
     inject_snapshots,
     eval_groups,
@@ -67,7 +68,7 @@ from utils.report import (
     pick_best_coords,
 )
 from utils.train import ArtifactManager, dpath_eval_seq, dpath_viz_cache
-from utils.utils import atomic_write, dir_lock, save_pickle, save_json, load_json, update_json, utc_now
+from utils.utils import atomic_write, dir_lock, load_pickle, save_pickle, save_json, load_json, update_json, central_now, TZ_CENTRAL
 from utils import chkpt, stop
 from utils.paths import paths
 from utils.log import PrintLog
@@ -121,7 +122,7 @@ def _log_trial_error(dpath_trial: Path, idx_trial: int, n_trials: int, dataset: 
             f.write(traceback.format_exc())
 
 def _log_crash(dpath_trial: Path, exc: Exception) -> None:
-    """Write a per-crash error log under <trial>/errors/, one file per crash (recovered *or* fatal),
+    """Write a per-crash error log under TRIAL_IDX/errors/, one file per crash (recovered *or* fatal),
     creating the dir on demand so it exists only once a crash has actually happened. Files are named
     error-<n_samps_seen>-<k>.log: <n_samps_seen> is the trial's last-checkpointed sample count read from
     trial_metadata.json (the crashed subprocess is gone, so progress comes off disk; 0 before the first
@@ -173,7 +174,7 @@ def _halt(code: int, reason: str, render_proc: subprocess.Popen | None) -> None:
     print(f"campaign_queue: {reason} -- exiting queue (exit code {code})", flush=True)
     sys.exit(code)
 
-def _render_phase_tables(campaign: str, phase: str, groups: dict) -> None:
+def _render_phase_tables(camp_name: str, study_name: str, phase: str, groups: dict) -> None:
     """Re-render every cross-coord level's tables/plots/workbooks (arm_summary, dataset_summary, phase_summary) of
     the phase from whatever is on disk, over its recorded matrix. A trial renders its own arm's and dataset's
     pngs at its end but the phase workbooks only once its seed has completed across the whole matrix (train.py),
@@ -184,7 +185,7 @@ def _render_phase_tables(campaign: str, phase: str, groups: dict) -> None:
     if phase == "trainval":  # runs no evals -> nothing to select or aggregate
         return
     cfg_stats = get_config_stats()
-    ArtifactManager.dpath_phase = _dpath_phase(campaign, phase)
+    ArtifactManager.dpath_phase = _dpath_phase(camp_name, study_name, phase)
     matrix = load_json(ArtifactManager.dpath_phase / "phase_metadata.json")["matrix"]
     for dataset, arms in matrix.items():
         for arm in arms:
@@ -194,11 +195,11 @@ def _render_phase_tables(campaign: str, phase: str, groups: dict) -> None:
 
 def _bump_crash_counts(dpath_trial: Path, dpath_phase: Path, kind: str) -> None:
     """Increment n_crashes[kind] ('ram' | 'vram' | 'other', see _classify_crash) at the trial,
-    coord, and campaign levels. The three counters are bumped independently rather than re-summed
-    from the trials, so the coord and campaign totals stay accurate even when a trial's own counts are reset
+    coord, and study levels. The three counters are bumped independently rather than re-summed
+    from the trials, so the coord and study totals stay accurate even when a trial's own counts are reset
     (a trial that never checkpointed is restarted from scratch; a trial dir is deleted by hand to rerun the
     trial). Each file seeds the zeroed dict at
-    creation (campaign at kickoff, coord/trial by the subprocess), so a bump is a plain
+    creation (study at kickoff, coord/trial by the subprocess), so a bump is a plain
     read-increment-save -- one critical section per file, under the lock its other writers take (update_json);
     the coord/trial files are guarded because a crash can precede the
     subprocess writing them, whereas phase_metadata.json always exists by the time any trial runs."""
@@ -212,29 +213,35 @@ def _bump_crash_counts(dpath_trial: Path, dpath_phase: Path, kind: str) -> None:
             with update_json(fpath) as metadata:
                 metadata["n_crashes"][kind] += 1
 
-def _dpath_campaign(campaign: str) -> Path:
-    """The campaign's root dir, artifacts/<campaign>/ -- holds campaign_metadata.json and, under _phase/, the phase dirs
-    (screen/, refine/, trainval/, test/)."""
-    return paths["artifacts"] / campaign
+def _dpath_campaign(camp_name: str) -> Path:
+    """The campaign's root dir, artifacts/CAMP/ -- holds camp_metadata.json, cfg_baseline.json and, under _study/,
+    its studies' dirs."""
+    return paths["artifacts"] / camp_name
 
-def _dpath_phase(campaign: str, phase: str) -> Path:
-    """A phase's dir, artifacts/<campaign>/_phase/<phase>/ ('screen' | 'refine' | 'trainval' | 'test'): the root of every artifact the runner and
-    that phase's trials write (_dataset/, phase_summary/, phase_metadata.json, cfg_baseline.json, manifest.log,
+def _dpath_study(camp_name: str, study_name: str) -> Path:
+    """The study's root dir, artifacts/CAMP/_study/STUDY/ -- holds study_metadata.json and, under _phase/, the
+    phase dirs (screen/, refine/, trainval/, test/)."""
+    return _dpath_campaign(camp_name) / "_study" / study_name
+
+def _dpath_phase(camp_name: str, study_name: str, phase: str) -> Path:
+    """A phase's dir, artifacts/CAMP/_study/STUDY/_phase/PHASE/ ('screen' | 'refine' | 'trainval' | 'test'): the root of every artifact the runner and
+    that phase's trials write (_dataset/, phase_summary/, phase_metadata.json, phase_manifest.log,
     time.pkl, nccl_traces/)."""
-    return _dpath_campaign(campaign) / "_phase" / phase
+    return _dpath_study(camp_name, study_name) / "_phase" / phase
 
 def _dpath_coord(dpath_phase: Path, dataset: str, arm: str, coord: str) -> Path:
     """The coord dir holding (arm, coord)'s trials on `dataset` under a phase dir:
-    <phase>/_dataset/<dataset>/_arm/<arm>/_coord/<coord>."""
+    PHASE/_dataset/DATASET/_arm/ARM/_coord/COORD."""
     return dpath_phase / "_dataset" / dataset / "_arm" / arm / "_coord" / coord
 
 def _dpath_trial(dpath_phase: Path, dataset: str, arm: str, coord: str, seed: int) -> Path:
-    """A trial's dir under a phase dir: its coord dir's _trial/<n>, n the seed's 1-based index in the seed sweep
+    """A trial's dir under a phase dir: its coord dir's _trial/TRIAL_IDX, n the seed's 1-based index in the seed sweep
     (SEED0 -> 1, SEED0 + 1 -> 2, ...)."""
     return _dpath_coord(dpath_phase, dataset, arm, coord) / "_trial" / str(seed - SEED0 + 1)
 
 def _get_commit_hash() -> str:
-    """HEAD commit hash of the repo this runner lives in, for campaign provenance."""
+    """HEAD commit hash of the repo this runner lives in: the commit a campaign is recorded at, and held to
+    (_study_metadata)."""
     return subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=Path(__file__).parent,
@@ -243,13 +250,25 @@ def _get_commit_hash() -> str:
         check=True,
     ).stdout.strip()
 
-def _is_dirty(name: str) -> bool:
-    """Whether the code the campaign runs is not exactly the recorded commit's: the repo's tracked files differ from
-    HEAD (staged or unstaged edits; untracked files don't count, as with `git describe --dirty`), or the campaign's
-    own yaml, config/campaigns/<name>.yaml, is untracked (a campaign the commit doesn't have)."""
+def _check_commit(camp_name: str) -> str:
+    """The repo's HEAD commit, once a campaign already started has been held to it: a campaign is not resumed under
+    other code than the commit its camp_metadata.json records (SystemExit) -- whichever of its studies is being
+    relaunched, launched for the first time or has been added since."""
+    commit = _get_commit_hash()
+    fpath = _dpath_campaign(camp_name) / "camp_metadata.json"
+    if fpath.exists() and (started_at := load_json(fpath)["commit"]) != commit:
+        raise SystemExit(f"campaign '{camp_name}' was started at commit {started_at}, and the repo is now at {commit}: a "
+                         f"campaign is not resumed under a different commit. Check {started_at[:10]} out to resume it, or "
+                         f"run its studies under a new campaign name.")
+    return commit
+
+def _is_dirty(camp_name: str, study_name: str) -> bool:
+    """Whether the code the study runs is not exactly its campaign's recorded commit's: the repo's tracked files differ from
+    HEAD (staged or unstaged edits; untracked files don't count, as with `git describe --dirty`), or the study's
+    own yaml, config/campaigns/CAMP/STUDY.yaml, is untracked (a study the commit doesn't have)."""
     def git(*args):
         return subprocess.run(["git", *args], cwd=Path(__file__).parent, capture_output=True, text=True, check=True).stdout.strip()
-    return bool(git("status", "--porcelain", "--untracked-files=no")) or not git("ls-files", "--", f"config/campaigns/{name}.yaml")
+    return bool(git("status", "--porcelain", "--untracked-files=no")) or not git("ls-files", "--", f"config/campaigns/{camp_name}/{study_name}.yaml")
 
 def _freeze_aliases(aliases: dict) -> dict:
     """The alias tables in json-safe form for cfg_baseline.json: config.param_value's per-key tables and
@@ -275,10 +294,11 @@ def _thaw_aliases(aliases: dict) -> dict:
         "universal_value": dict(cfg["universal_value"]),
     }}
 
-def _load_or_create_campaign_config(campaign: str) -> dict:
-    """Load the campaign's frozen config snapshot, creating it on first launch.
+def _load_or_create_campaign_config(camp_name: str) -> dict:
+    """Load the campaign's frozen config snapshot, creating it on the campaign's first launch.
 
-    On first launch nine config sources are bundled into a single `artifacts/<campaign>/_phase/screen/cfg_baseline.json` (the refine phase carries a copy, _copy_refine_picks)
+    A campaign's config is frozen once, when the first of its studies is launched: nine config sources are bundled
+    into a single `artifacts/CAMP/cfg_baseline.json`, shared by every study of the campaign and every phase of each,
     under the keys `train`, `hardware`, `manifold_viz`, `model_specific`, `dataset_specific`, `augmentation`,
     `reporting`, `dev`, `htargs`. The `train` snapshot is derived from `config/trial/train/train.yaml` (with `config/trial/train/dev.yaml`'s
     overrides folded in when `dev` is on); the other eight are `config/trial/hardware.yaml`, `config/{trial,render}/manifold_viz.yaml`,
@@ -293,12 +313,13 @@ def _load_or_create_campaign_config(campaign: str) -> dict:
     `model_specific` snapshot, so a per-arm/coord `model.arch.model_type` override still picks up the matching
     family's defaults; a null `n_epochs` / `n_chkpts` is likewise left unresolved and filled per trial from the
     `dataset_specific` snapshot as per the trial's dataset. The `augmentation` snapshot is read only by a trial
-    whose `aug` is `custom`. Every later relaunch (resume or matrix extension) reloads that
+    whose `aug` is `custom`. Every later launch -- a relaunch (resume or matrix extension), another study of the
+    campaign, a study added to it since -- reloads that
     snapshot rather than re-reading the YAML, so edits to any config file after a campaign's first launch
-    never alter that campaign -- all of its trials, original or added later, train against the same
+    never alter that campaign -- all of its studies' trials, original or added later, train against the same
     frozen config. The alias tables ride as [value, alias] pairs on disk and are rebuilt on load
     (_freeze_aliases / _thaw_aliases), so their non-string keys survive the json round trip."""
-    fpath = _dpath_phase(campaign, "screen") / "cfg_baseline.json"
+    fpath = _dpath_campaign(camp_name) / "cfg_baseline.json"
     if fpath.exists():
         cfg_snapshot = load_json(fpath)
         cfg_snapshot["aliases"] = _thaw_aliases(cfg_snapshot["aliases"])
@@ -323,7 +344,7 @@ def _load_or_create_campaign_config(campaign: str) -> dict:
     return cfg_snapshot
 
 def _alias_tables(aliases: dict | None):
-    """The three name-alias tables: a campaign's FROZEN aliases when one is supplied (so its arm / coord
+    """The three name-alias tables: a campaign's FROZEN aliases when they are supplied (so its studies' arm / coord
     names can never shift mid-campaign), else the live ones loaded at import."""
     if aliases is None:
         return CFG_PARAM_ALIASES, CFG_PARAM_VALUE_ALIASES, CFG_UNIVERSAL_VALUE_ALIASES
@@ -375,7 +396,7 @@ def _expand_combo_lists(item: dict, aliases: dict | None = None) -> list[dict]:
     return expanded
 
 def _expand_combo_groups(combo_groups: list[list[dict]], param: str, aliases: dict | None = None) -> list[tuple[str, dict]]:
-    """Expand one camp-yaml override list (`param`: 'ablation_arms' -> the arms, 'hpo_coords' -> the
+    """Expand one study-yaml override list (`param`: 'ablation_arms' -> the arms, 'hpo_coords' -> the
     coords) from its combo groups into the full list of (name, overrides) members.
 
     The list is a list of combo groups; each combo group is a list of partial members (a dict of
@@ -442,7 +463,7 @@ def _expand_combo_groups(combo_groups: list[list[dict]], param: str, aliases: di
 
 def _expand_matrix(ablation_arms: list[list[dict]], hpo_coords: list[list[dict]], aliases: dict | None = None,
                    baseline_overrides: dict | None = None) -> tuple[list[tuple[str, dict]], list[tuple[str, dict]]]:
-    """(arms, coords): the campaign's arms expanded from `ablation_arms` and its coords from `hpo_coords`
+    """(arms, coords): the study's arms expanded from `ablation_arms` and its coords from `hpo_coords`
     (each per _expand_combo_groups). Every arm is crossed with every coord and both are laid over
     `baseline_overrides`, the three override sets merging into one trial config, so they form ONE override
     space: a key may appear in exactly one of them (a key in two would have two values fighting to define
@@ -465,9 +486,9 @@ def _expand_matrix(ablation_arms: list[list[dict]], hpo_coords: list[list[dict]]
 
 def _write_overrides(dpath_coord: Path, arm_payload: dict, coord_payload: dict, baseline_payload: dict) -> None:
     """The coord dir's overrides.json: the declared overrides kept apart under 'arm' / 'coord' / 'baseline'
-    (the stats overrides bands read the arm and coord sides separately; the campaign-wide baseline side is
+    (the stats overrides bands read the arm and coord sides separately; the study-wide baseline side is
     uniform across every row, so it names nothing -- it is recorded so test.py and tools.regen_learning_curves
-    can rebuild a trial's effective config from this file alone), each side's keys in declaration order -- the camp
+    can rebuild a trial's effective config from this file alone), each side's keys in declaration order -- the study
     yaml's, combo groups first to last (_expand_combo_groups' payload order): the arm's hpo2d tables take their axes off
     the coord side's two keys (report._render_hpo2d_tables)."""
     dpath_coord.mkdir(parents=True, exist_ok=True)
@@ -485,20 +506,21 @@ def _matrix_items(matrix: dict) -> dict[str, list]:
         "coords": list(dict.fromkeys(coord for arms in matrix.values() for coords in arms.values() for coord in coords)),
     }
 
-def _prune_removed(campaign: str, phase: str, prev_seeds: list, seeds: list, prev: dict, matrix: dict, groups: dict) -> bool:
+def _prune_removed(camp_name: str, study_name: str, phase: str, prev_seeds: list, seeds: list, prev: dict, matrix: dict,
+                   groups: dict) -> bool:
     """Delete the artifacts of every dataset / arm / coord / seed the phase's recorded plan (`prev_seeds`, `prev`: the
-    plan last applied) has that the current plan (`seeds`, `matrix`) drops -- an item removed from the camp yaml, a
+    plan last applied) has that the current plan (`seeds`, `matrix`) drops -- an item removed from the study yaml, a
     seed count lowered, or a refine pick replaced by a new screening best:
-    its dir under _dataset/ (the dataset), _dataset/<dataset>/_arm/ (the arm) or .../_coord/ (the coord), trials
-    and stats included, or, for a seed, its trial dir (.../_trial/<n>) under every coord the plan keeps, so the
+    its dir under _dataset/ (the dataset), _dataset/DATASET/_arm/ (the arm) or .../_coord/ (the coord), trials
+    and stats included, or, for a seed, its trial dir (.../_trial/TRIAL_IDX) under every coord the plan keeps, so the
     tree mirrors the plan (a dir that never came to exist -- the item's trials never launched -- needs nothing). What
-    the trainval phase drops goes from the campaign's test tree as well (artifacts/<campaign>/_phase/test/, test.py's
+    the trainval phase drops goes from the study's test tree as well (artifacts/CAMP/_study/STUDY/_phase/test/, test.py's
     scores of the trainval models, laid out the same way). A coord a trial went from has its checkpoint selection and
     coord_summary redone over the trials it has left (update_chkpt_selection / update_metric_stats, as at a trial
     completion: both aggregate over the coord's completed trials, and a shrink brings no completion of its own to
     redo them at) -- not in the trainval phase, which runs no evals. Returns whether anything was dropped."""
-    dpath_phase = _dpath_phase(campaign, phase)
-    roots = [dpath_phase] + ([_dpath_phase(campaign, "test")] if phase == "trainval" else [])
+    dpath_phase = _dpath_phase(camp_name, study_name, phase)
+    roots = [dpath_phase] + ([_dpath_phase(camp_name, study_name, "test")] if phase == "trainval" else [])
     removed = []  # (label, dir relative to a phase root)
     kept = []  # the coords `prev` has that `matrix` keeps, (dataset, arm, coord)
     for dataset, arms in prev.items():
@@ -518,7 +540,7 @@ def _prune_removed(campaign: str, phase: str, prev_seeds: list, seeds: list, pre
         for root in roots:
             if (root / rel).exists():
                 shutil.rmtree(root / rel)
-        print(f"Campaign: '{campaign}' {phase}: removed {label}", flush=True)
+        print(f"Study: '{camp_name}/{study_name}' {phase}: removed {label}", flush=True)
     seeds_removed = [seed for seed in prev_seeds if seed not in seeds]
     shrunk = set()  # the kept coords a trial actually went from
     for seed in seeds_removed:
@@ -528,7 +550,7 @@ def _prune_removed(campaign: str, phase: str, prev_seeds: list, seeds: list, pre
                 if dpath_trial.exists():
                     shutil.rmtree(dpath_trial)
                     shrunk.add(combo)
-        print(f"Campaign: '{campaign}' {phase}: removed seed {seed}", flush=True)
+        print(f"Study: '{camp_name}/{study_name}' {phase}: removed seed {seed}", flush=True)
     if shrunk and phase != "trainval":
         cfg_stats = get_config_stats()
         ArtifactManager.dpath_phase = dpath_phase
@@ -611,15 +633,16 @@ def _stash_nccl_dumps(dpath_phase: Path) -> None:
             # run several at a time, and each stashes every dump the phase dir holds)
             pass
 
-def _build_trial_cfg_dict(cfg_snapshot: dict, campaign: str, phase: str, arm: str, coord: str, overrides: dict,
-                          seed: int, dataset: str, idx_seed: int,
+def _build_trial_cfg_dict(cfg_snapshot: dict, camp_name: str, study_name: str, phase: str, arm: str, coord: str,
+                          overrides: dict, seed: int, dataset: str, idx_seed: int,
                           idx_trial: int | None = None, n_trials_total: int | None = None, chkpt_stop: int | None = None) -> dict:
     """Effective per-trial config dict: frozen campaign snapshot + trial identity (incl. the phase whose tree the
     trial writes to) + the trainval phase's `chkpt_stop` (phase-level settings laid over the snapshot: the trainval
     partition, and the checkpoint training stops at; not overrides, so not recorded as such) + the merged arm +
     coord overrides."""
     cfg_dict = deepcopy(cfg_snapshot["train"])
-    cfg_dict["campaign"] = campaign
+    cfg_dict["campaign"] = camp_name
+    cfg_dict["study"] = study_name
     cfg_dict["phase"] = phase
     cfg_dict["arm"] = arm
     cfg_dict["coord"] = coord
@@ -654,7 +677,7 @@ def _run_trial_subprocess(cfg_dict: dict, spare_render_pid: int | None = None) -
     # the trial's own dir does) and are stashed into nccl_traces/ post-trial — the dir exists only if some
     # trial actually dumped. The per-trial prefix keeps trials from clobbering each other. Analyze with
     # `torchfrtrace`.
-    dpath_phase = _dpath_phase(cfg_dict["campaign"], cfg_dict["phase"])
+    dpath_phase = _dpath_phase(cfg_dict["campaign"], cfg_dict["study"], cfg_dict["phase"])
     env = os.environ.copy()
     env.setdefault("TORCH_NCCL_TRACE_BUFFER_SIZE", "2000")  # collectives retained per rank
     env.setdefault("TORCH_NCCL_DUMP_ON_TIMEOUT", "1")
@@ -664,7 +687,7 @@ def _run_trial_subprocess(cfg_dict: dict, spare_render_pid: int | None = None) -
     )
 
     # start_new_session isolates torchrun from the terminal's Ctrl-C so the
-    # campaign drives teardown itself (via _reap_subtree) rather than racing
+    # study drives teardown itself (via _reap_subtree) rather than racing
     # torchrun's own signal handling.
     proc = subprocess.Popen(
         cmd,
@@ -705,7 +728,7 @@ def _run_trial_subprocess(cfg_dict: dict, spare_render_pid: int | None = None) -
         # Tear down the entire descendant subtree on any exit from the wait.
         # Covers normal crash recovery (orphaned DataLoader workers left by a
         # SIGKILLed rank, which would otherwise keep leaking into the cgroup
-        # memory budget of later trials) and Ctrl-C / SIGTERM of the campaign
+        # memory budget of later trials) and Ctrl-C / SIGTERM of the study
         # (the detached trial would otherwise keep running). A process-group
         # kill is insufficient: elastic puts each rank in its own session.
         _reap_subtree(spare_root=spare_render_pid)
@@ -736,7 +759,7 @@ def _mark_trial_complete(dpath_trial: Path) -> None:
     # reads as an unfinished one with nothing to resume from. Whether the trial has a post-trial render to get goes on
     # record with it (render_owed): the render clears that at its own end (tools.regen_manifold_viz.render_trial), so
     # one that was cut off -- the run interrupted, stopped or killed with it in flight -- is redone by the next
-    # launch (_run_phase; a job chain: utils.job_chain.plan) instead of by hand
+    # launch (_phase_steps; a job chain: utils.job_chain.plan) instead of by hand
     render_owed = _trial_has_manif_cache(dpath_trial)
     with update_json(dpath_trial / "trial_metadata.json") as metadata_trial:
         metadata_trial["complete"] = True
@@ -749,7 +772,7 @@ def _render_owed(dpath_trial: Path) -> bool:
 def _remove_chkpts(dpath_trial: Path) -> None:
     """Delete a completed trial's recovery checkpoints (chkpts/: it only holds in_progress/ -- no weights are saved
     there). Called once the trial is recorded complete, and again whenever a completed trial is found still
-    carrying them (_run_phase), so a deletion that fails -- or a run that dies before it -- costs disk until the
+    carrying them (_phase_steps), so a deletion that fails -- or a run that dies before it -- costs disk until the
     next launch, never the trial: the failure is reported and the trial stays complete."""
     try:
         shutil.rmtree(dpath_trial / "chkpts")
@@ -759,13 +782,14 @@ def _remove_chkpts(dpath_trial: Path) -> None:
         print(f"WARNING: could not delete {dpath_trial / 'chkpts'} ({e!r}) -- the trial is complete regardless; "
               f"a relaunch retries the deletion.", flush=True)
 
-def _render_trial_rel(campaign: str, phase: str, trial: tuple) -> str:
+def _render_trial_rel(camp_name: str, study_name: str, phase: str, trial: tuple) -> str:
     """A trial's artifacts path relative to artifacts/, from its (dataset, arm, coord, seed) -- the form
     tools.regen_manifold_viz takes."""
     dataset, arm, coord, seed = trial
-    return f"{campaign}/_phase/{phase}/_dataset/{dataset}/_arm/{arm}/_coord/{coord}/_trial/{seed - SEED0 + 1}"
+    return (f"{camp_name}/_study/{study_name}/_phase/{phase}/_dataset/{dataset}/_arm/{arm}/_coord/{coord}/_trial/"
+            f"{seed - SEED0 + 1}")
 
-def _spawn_render(campaign: str, phase: str, trial: tuple) -> subprocess.Popen:
+def _spawn_render(camp_name: str, study_name: str, phase: str, trial: tuple) -> subprocess.Popen:
     """Spawn the post-trial manifold-viz render as a detached, CPU-only process so it overlaps the next
     trial's training. It renders purely from the trial's cached projections.npz (no GPU/DDP), using the
     campaign's frozen config snapshot. CUDA_VISIBLE_DEVICES is cleared so it never contends for the GPUs,
@@ -774,17 +798,18 @@ def _spawn_render(campaign: str, phase: str, trial: tuple) -> subprocess.Popen:
     budget is enforced twice over: RENDER_MAX_WORKERS caps the plot-job process fan-out, and the
     numba/BLAS thread caps hold the UMAP stage (NN-descent + layout run numba-parallel, the pooled PCA
     runs on BLAS), which runs single-process BEFORE that fan-out and would otherwise burst to every core.
-    The returned proc carries `campaign` / `phase` / `trial` (the (dataset, arm, coord, seed) it renders)
+    The returned proc carries `camp_name` / `study_name` / `phase` / `trial` (the (dataset, arm, coord, seed) it renders)
     as attributes, which _reconcile_render reads to tell whether a plan about to be applied touches the
     render's tree."""
-    cmd = [sys.executable, "-m", "tools.regen_manifold_viz", _render_trial_rel(campaign, phase, trial), "snapshot"]
+    cmd = [sys.executable, "-m", "tools.regen_manifold_viz", _render_trial_rel(camp_name, study_name, phase, trial),
+           "snapshot"]
     env = dict(os.environ, CUDA_VISIBLE_DEVICES="")
     cap = str(max(1, len(os.sched_getaffinity(0)) // 4))
     for var in ("RENDER_MAX_WORKERS", "NUMBA_NUM_THREADS", "OMP_NUM_THREADS",
                 "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
         env.setdefault(var, cap)
     proc = subprocess.Popen(cmd, env=env, start_new_session=True)
-    proc.campaign, proc.phase, proc.trial = campaign, phase, trial
+    proc.camp_name, proc.study_name, proc.phase, proc.trial = camp_name, study_name, phase, trial
     return proc
 
 def _kill_render(render_proc: subprocess.Popen) -> None:
@@ -798,12 +823,12 @@ def _kill_render(render_proc: subprocess.Popen) -> None:
         pass
     render_proc.wait()
 
-def _reconcile_render(render_proc: subprocess.Popen | None, campaign: str, phase: str,
+def _reconcile_render(render_proc: subprocess.Popen | None, camp_name: str, study_name: str, phase: str,
                       plans_new: list) -> subprocess.Popen | None:
-    """Settle the in-flight render against the plans _run_phase is about to apply, never parking the GPUs
+    """Settle the in-flight render against the plans _phase_steps is about to apply, never parking the GPUs
     for the render's duration (~1.5 h on leps, past the cluster's 1-hour 0%-utilization cancellation).
-    Another campaign's render rides through untouched: no plan here reaches its tree. A render of this
-    campaign whose trial the reconciled plan of its own phase drops is killed before the prune deletes the
+    Another study's render rides through untouched: no plan here reaches its tree. A render of this
+    study whose trial the reconciled plan of its own phase drops is killed before the prune deletes the
     dir it is writing (_prune_removed) -- its output goes with the dir anyway, and left alive its mkdirs
     would resurrect a metadata-less stub of the dir that trips every _trial_dpaths sweep after. A screen
     render whose coord the refine plan picked, with the pick-copy still ahead, gets a bounded wait
@@ -813,9 +838,10 @@ def _reconcile_render(render_proc: subprocess.Popen | None, campaign: str, phase
     skips over it, the screen trial's own at the next launch (printed). Every other render runs on: the plans
     touch nothing it reads or writes (its trial dir and its arm's best_coord/ mirror, all in a kept trial's
     tree). Returns the render still in flight, or None when it ended here."""
-    if render_proc is None or render_proc.campaign != campaign or render_proc.poll() is not None:
+    if (render_proc is None or (render_proc.camp_name, render_proc.study_name) != (camp_name, study_name)
+            or render_proc.poll() is not None):
         return render_proc
-    trial_rel = _render_trial_rel(campaign, render_proc.phase, render_proc.trial)
+    trial_rel = _render_trial_rel(camp_name, study_name, render_proc.phase, render_proc.trial)
     phases_planned = _PHASES[:len(plans_new)]
     if render_proc.phase in phases_planned:
         plan = plans_new[phases_planned.index(render_proc.phase)]
@@ -826,7 +852,7 @@ def _reconcile_render(render_proc: subprocess.Popen | None, campaign: str, phase
     if phase == "refine" and render_proc.phase == "screen":
         dataset, arm, coord, _ = render_proc.trial
         rel = Path("_dataset") / dataset / "_arm" / arm / "_coord" / coord
-        if coord in plans_new[-1].matrix[dataset][arm] and not (_dpath_phase(campaign, "refine") / rel).exists():
+        if coord in plans_new[-1].matrix[dataset][arm] and not (_dpath_phase(camp_name, study_name, "refine") / rel).exists():
             try:
                 # half the cluster's 1-hour 0%-GPU window: a short render (CUB: minutes) finishes and the
                 # pick-copy carries its stills; a long one is killed with margin to spare
@@ -862,44 +888,58 @@ def _del_base_eval_cache() -> None:
         shutil.rmtree(dpath)
         print("deleted base_eval_cache/ (del_base_eval_cache)", flush=True)
 
-def _campaign_metadata(campaign: str, runner: str) -> None:
-    """Create artifacts/<campaign>/campaign_metadata.json on the campaign's first launch, stamping its
+def _study_metadata(camp_name: str, study_name: str, runner: str) -> None:
+    """Put a study's launch on record -- its campaign's, then its own.
+    artifacts/CAMP/camp_metadata.json is created on the first launch of any study of the campaign, stamping the
+    campaign's datetime_start and the `commit` it runs at (the repo's HEAD). Every later launch of a study of it -- a
+    relaunch, another of its studies, one added since -- has to be at that commit (_check_commit). The commit is the
+    campaign's alone: no study or phase records one.
+    artifacts/CAMP/_study/STUDY/study_metadata.json is created on the study's first launch, stamping its
     datetime_start and the `runner` launching it -- the command's module: 'campaign_runner', or 'job_chain_runner'
-    (utils.job_chain.plan). datetime_last_seen is refreshed from there on by every trial's checkpoint write
-    (utils.train.ArtifactManager.update_campaign_time), so on a campaign that is over it reads as the
-    campaign's completion time. A relaunch keeps the recorded start, and has to be by the same runner: a
-    campaign one of the two started is refused by the other (they hold a campaign to different rules -- a job
-    chain's sessions need not have the same number of GPUs)."""
-    dpath_campaign = _dpath_campaign(campaign)
+    (utils.job_chain.plan). A relaunch has to be by the same runner: a study one of the two started is refused by the
+    other (they hold a study to different rules -- a job chain's sessions need not have the same number of GPUs). The
+    runner is the study's, not the campaign's: a campaign's studies need not all be run by the same one.
+    Each file's datetime_last_seen is refreshed from there on by every trial's checkpoint write
+    (utils.train.ArtifactManager.update_campaign_time: the study's by its own trials, the campaign's by those of
+    all its studies), so on a study that is over it reads as the study's completion time, and on a campaign that is
+    over as the campaign's; the recorded starts are kept by every relaunch."""
+    now = central_now()
+    commit = _check_commit(camp_name)
+    dpath_campaign = _dpath_campaign(camp_name)
     dpath_campaign.mkdir(parents=True, exist_ok=True)
-    fpath = dpath_campaign / "campaign_metadata.json"
+    fpath_camp = dpath_campaign / "camp_metadata.json"
     with dir_lock(dpath_campaign):  # the lock its updates hold (update_json): checked and created as one section
+        if not fpath_camp.exists():
+            save_json({"datetime_start": now, "datetime_last_seen": now, "commit": commit}, fpath_camp)
+    dpath_study = _dpath_study(camp_name, study_name)
+    dpath_study.mkdir(parents=True, exist_ok=True)
+    fpath = dpath_study / "study_metadata.json"
+    with dir_lock(dpath_study):  # likewise
         if not fpath.exists():
-            now = utc_now()
             save_json({"datetime_start": now, "datetime_last_seen": now, "runner": runner}, fpath)
         elif (started_with := load_json(fpath)["runner"]) != runner:
-            raise SystemExit(f"campaign '{campaign}' was started with python -m {started_with}: python -m {runner} can't "
-                             f"pick it up.")
+            raise SystemExit(f"study '{camp_name}/{study_name}' was started with python -m {started_with}: "
+                             f"python -m {runner} can't pick it up.")
 
-def _phase_metadata(campaign: str, name: str, phase: str, seeds: list[int], matrix: dict, groups: dict,
+def _phase_metadata(camp_name: str, study_name: str, phase: str, seeds: list[int], matrix: dict, groups: dict,
                     same_gpus: bool = True) -> tuple[dict, Path]:
     """Load (or, on the phase's first launch, create) the phase's phase_metadata.json and record its plan: `seeds` and
-    `matrix` ({dataset: {arm: [coords]}} -- the phase's planned (dataset, arm, coord) combos in campaign order: every
+    `matrix` ({dataset: {arm: [coords]}} -- the phase's planned (dataset, arm, coord) combos in study order: every
     coord under every arm for the screening phase, each arm's picked coord for the refine and trainval phases -- the
     shape the stats code keys its sweep gates and table rows off). A plan that differs from the recorded one (a
-    relaunch, or a live edit of the camp yaml) is reconciled with the tree: its additions are announced, and whatever
+    relaunch, or a live edit of the study yaml) is reconciled with the tree: its additions are announced, and whatever
     the recorded plan has that it drops is deleted (_prune_removed) and the phase's cross-coord tables re-rendered
     without it. The GPU count must match the phase's first launch -- unless `same_gpus` is False (a job chain, whose
     sessions need not have the same number: utils.job_chain.plan). Returns (metadata, its path)."""
     n_gpus = torch.cuda.device_count()
     slurm_alloc = get_slurm_alloc()
-    fpath_meta = _dpath_phase(campaign, phase) / "phase_metadata.json"
+    fpath_meta = _dpath_phase(camp_name, study_name, phase) / "phase_metadata.json"
     pruned = False
     if fpath_meta.exists():
         metadata = load_json(fpath_meta)
         if same_gpus and metadata["n_gpus"] != n_gpus:
             raise RuntimeError(
-                f"GPU count mismatch: campaign '{campaign}' was run with "
+                f"GPU count mismatch: study '{camp_name}/{study_name}' was run with "
                 f"{metadata['n_gpus']} GPUs but current environment has {n_gpus}."
             )
         prev_items, items = _matrix_items(metadata["matrix"]), _matrix_items(matrix)
@@ -907,8 +947,8 @@ def _phase_metadata(campaign: str, name: str, phase: str, seeds: list[int], matr
         for kind in items:
             added = [v for v in items[kind] if v not in prev_items[kind]]
             if added:
-                print(f"Campaign: '{campaign}' {phase}: {kind} added: {added}", flush=True)
-        pruned = _prune_removed(campaign, phase, metadata["seeds"], seeds, metadata["matrix"], matrix, groups)
+                print(f"Study: '{camp_name}/{study_name}' {phase}: {kind} added: {added}", flush=True)
+        pruned = _prune_removed(camp_name, study_name, phase, metadata["seeds"], seeds, metadata["matrix"], matrix, groups)
         # record the planned matrix so the next read can tell what it added or dropped -- into the file as it reads
         # NOW, under its lock (update_json), not over the copy read above: the pruning in between can take a while,
         # and whatever a trial process added to the file meanwhile (its duration, memory, a crash count) must survive
@@ -916,13 +956,12 @@ def _phase_metadata(campaign: str, name: str, phase: str, seeds: list[int], matr
             metadata["seeds"] = seeds
             metadata["matrix"] = matrix
     else:
-        now = utc_now()
+        now = central_now()
         metadata = {
             "datetime_start": now,  # the phase's first launch; kept by every relaunch
             "datetime_last_seen": now,  # refreshed by every trial's checkpoint write (utils.train.ArtifactManager.update_campaign_time)
             "duration": "0-00:00:00",
-            "commit": _get_commit_hash(),  # repo HEAD at first launch; not updated by relaunches
-            "dirty": _is_dirty(name),  # (true) tracked files differed from that commit at first launch, or the camp yaml is untracked: the code run was not exactly the commit's
+            "dirty": _is_dirty(camp_name, study_name),  # (true) at this phase's first launch tracked files differed from the campaign's commit (camp_metadata.json), or the study yaml was untracked: the code run was not exactly the commit's
             "n_gpus": n_gpus,
             "n_cpus": slurm_alloc["n_cpus"],
             "ram": slurm_alloc["ram"],
@@ -933,10 +972,10 @@ def _phase_metadata(campaign: str, name: str, phase: str, seeds: list[int], matr
         }
         save_json(metadata, fpath_meta)
     if pruned:  # the tables' rows changed: render them over the recorded matrix now rather than at the next trial end (the workbooks a sweep later)
-        _render_phase_tables(campaign, phase, groups)
+        _render_phase_tables(camp_name, study_name, phase, groups)
     return metadata, fpath_meta
 
-def _refine_picks(campaign: str, datasets: list[str], arm_names: list[str]) -> dict:
+def _refine_picks(camp_name: str, study_name: str, datasets: list[str], arm_names: list[str]) -> dict:
     """The refine matrix, {dataset: {arm: [coord]}}: the single coord each arm goes into the refine phase with, per
     dataset -- its current screening best, the coord with the highest across-trial mean Native mAP composite All
     score at its selected checkpoint (report.pick_best_coords; every arm has one, the screening phase having
@@ -944,35 +983,26 @@ def _refine_picks(campaign: str, datasets: list[str], arm_names: list[str]) -> d
     trials to the pick (a steadier curve for the trainval checkpoint selection), never re-ranks. A relaunch or live
     edit whose screening results have moved (coords or seeds added or removed) replaces the pick with the new best,
     the old pick's refine artifacts (and, downstream, its trainval models and test scores) deleted (_prune_removed)."""
-    ArtifactManager.dpath_phase = _dpath_phase(campaign, "screen")
+    ArtifactManager.dpath_phase = _dpath_phase(camp_name, study_name, "screen")
     best = pick_best_coords()  # {(arm, dataset): coord}
     return {dataset: {arm: [best[(arm, dataset)]] for arm in arm_names} for dataset in datasets}
 
-def _write_phase_snapshot(dpath_phase: Path, cfg_snapshot: dict) -> None:
-    """Give a later phase its own copy of the campaign's frozen config snapshot (the screening phase's
-    cfg_baseline.json), so every phase tree is self-contained for the regen tools. Write-once."""
-    dpath_phase.mkdir(parents=True, exist_ok=True)
-    fpath = dpath_phase / "cfg_baseline.json"
-    if not fpath.exists():
-        save_json({**cfg_snapshot, "aliases": _freeze_aliases(cfg_snapshot["aliases"])}, fpath)
-
-def _copy_refine_picks(campaign: str, matrix: dict, cfg_snapshot: dict) -> None:
-    """Seed the refine tree from the screening tree: the campaign's frozen config snapshot (_write_phase_snapshot),
-    then for each pick of the refine `matrix` ({dataset: {arm: [coord]}}) its coord dir wholesale -- every screening
+def _copy_refine_picks(camp_name: str, study_name: str, matrix: dict) -> None:
+    """Seed the refine tree from the screening tree: for each pick of the refine `matrix`
+    ({dataset: {arm: [coord]}}) its coord dir wholesale -- every screening
     seed's trial, config/overrides/coord_metadata and coord_summary -- so the refine tree reads as if the coord had run
     there from the start; the refine phase then tops it up to n_trials_refine seeds. Copy-once per coord: an existing
     refine coord dir (a relaunch, or an earlier plan of this run) is left as is, so only a new pick's dir (a first
     pick, or one replacing a superseded pick) comes over."""
-    dpath_refine = _dpath_phase(campaign, "refine")
-    _write_phase_snapshot(dpath_refine, cfg_snapshot)
+    dpath_refine = _dpath_phase(camp_name, study_name, "refine")
     for dataset, arms in matrix.items():
         for arm, coords in arms.items():
             for coord in coords:
                 rel = Path("_dataset") / dataset / "_arm" / arm / "_coord" / coord
                 if not (dpath_refine / rel).exists():
-                    shutil.copytree(_dpath_phase(campaign, "screen") / rel, dpath_refine / rel)
+                    shutil.copytree(_dpath_phase(camp_name, study_name, "screen") / rel, dpath_refine / rel)
 
-def _trainval_stops(campaign: str, matrix: dict) -> dict[tuple[str, str, str], int]:
+def _trainval_stops(camp_name: str, study_name: str, matrix: dict) -> dict[tuple[str, str, str], int]:
     """{(dataset, arm, coord): checkpoint index} over the refine phase's matrix: the checkpoint each pick is trained
     up to in the trainval phase -- its refine-selected one, the argmax of the pick's across-trial mean Native mAP
     composite All curve over its refine trials (report.update_chkpt_selection's sel_chkpt, read from the
@@ -981,19 +1011,19 @@ def _trainval_stops(campaign: str, matrix: dict) -> dict[tuple[str, str, str], i
     not at all in the trainval phase and delivers those base weights (train.py's _deliver_base_model)."""
     return {
         (dataset, arm, coord): load_json(
-            _dpath_coord(_dpath_phase(campaign, "refine"), dataset, arm, coord) / "coord_metadata.json"
+            _dpath_coord(_dpath_phase(camp_name, study_name, "refine"), dataset, arm, coord) / "coord_metadata.json"
         )["sel_chkpt"]["idx"]
         for dataset, arms in matrix.items()
         for arm, coords in arms.items()
         for coord in coords
     }
 
-_PHASES = ("screen", "refine", "trainval")  # campaign order: each phase plans over the earlier ones' results
+_PHASES = ("screen", "refine", "trainval")  # study order: each phase plans over the earlier ones' results
 
 class _Plan(NamedTuple):
-    """One phase's plan under one read of the camp yaml (_plan_phase): `arms` / `coords` the (name, overrides)
+    """One phase's plan under one read of the study yaml (_plan_phase): `arms` / `coords` the (name, overrides)
     members its matrix draws on, `matrix` ({dataset: {arm: [coords]}}) the planned (dataset, arm, coord) combos in
-    campaign order (see _phase_metadata), `seeds` the trial seeds, `chkpt_stops` ({(dataset, arm, coord): checkpoint
+    study order (see _phase_metadata), `seeds` the trial seeds, `chkpt_stops` ({(dataset, arm, coord): checkpoint
     index}) the trainval phase's stopping points (None elsewhere). Compared by value between reads: a plan that
     changed is re-applied (_apply_plan)."""
     arms: list
@@ -1009,8 +1039,8 @@ class _Plan(NamedTuple):
         return [(dataset, arm, coord, seed) for seed in self.seeds for dataset in self.datasets
                 for arm, coords in self.matrix[dataset].items() for coord in coords]
 
-def _plan_phase(campaign: str, phase: str, cfg: CampaignConfig, arms: list, coords: list) -> _Plan:
-    """`phase`'s plan under one read of the camp yaml (`cfg`, with its `arms` / `coords` expanded): the screening
+def _plan_phase(camp_name: str, study_name: str, phase: str, cfg: StudyConfig, arms: list, coords: list) -> _Plan:
+    """`phase`'s plan under one read of the study yaml (`cfg`, with its `arms` / `coords` expanded): the screening
     phase plans every coord under every arm on every dataset over n_trials_screen seeds; the refine phase each arm's
     pick per dataset (_refine_picks -- from the screening results, so the screening phase must be complete) over
     n_trials_refine seeds; the trainval phase the refine matrix again, each pick stopped at its refine-selected checkpoint
@@ -1020,50 +1050,51 @@ def _plan_phase(campaign: str, phase: str, cfg: CampaignConfig, arms: list, coor
     if phase == "screen":
         matrix = {dataset: {arm: [name for name, _ in coords] for arm in arm_names} for dataset in datasets}
         return _Plan(arms, coords, datasets, _iter_seeds(cfg.n_trials_screen), matrix, None)
-    matrix = _refine_picks(campaign, datasets, arm_names)
+    matrix = _refine_picks(camp_name, study_name, datasets, arm_names)
     picked = {coord for arms_ in matrix.values() for coords_ in arms_.values() for coord in coords_}
     coords_refine = [(name, payload) for name, payload in coords if name in picked]
-    chkpt_stops = _trainval_stops(campaign, matrix) if phase == "trainval" else None
+    chkpt_stops = _trainval_stops(camp_name, study_name, matrix) if phase == "trainval" else None
     return _Plan(arms, coords_refine, datasets, _iter_seeds(cfg.n_trials_refine), matrix, chkpt_stops)
 
-def _plan_phases(campaign: str, phase: str, cfg: CampaignConfig, arms: list, coords: list) -> list[_Plan] | None:
+def _plan_phases(camp_name: str, study_name: str, phase: str, cfg: StudyConfig, arms: list,
+                 coords: list) -> list[_Plan] | None:
     """The plans of every phase up to and including `phase` -- [screening], [screening, refine] or [screening, refine,
     trainval], each derived from the earlier ones' results (_plan_phase) -- or None when `phase` can't run under
-    this read of the camp yaml: the read switched it off (n_trials_refine: null / trainval: false), or an earlier
+    this read of the study yaml: the read switched it off (n_trials_refine: null / trainval: false), or an earlier
     phase has a planned trial that isn't complete -- an arm, coord, dataset or seed added while a later phase ran
     needs its screening (and refine) trials before that phase can plan over it."""
     if (phase == "refine" and cfg.n_trials_refine is None) or (phase == "trainval" and not cfg.trainval):
         return None
     plans = []
     for earlier in _PHASES[:_PHASES.index(phase)]:
-        plan = _plan_phase(campaign, earlier, cfg, arms, coords)
-        dpath_earlier = _dpath_phase(campaign, earlier)
+        plan = _plan_phase(camp_name, study_name, earlier, cfg, arms, coords)
+        dpath_earlier = _dpath_phase(camp_name, study_name, earlier)
         if any(not _check_trial_completion(_dpath_trial(dpath_earlier, *trial)) for trial in plan.trials()):
             return None
         plans.append(plan)
-    plans.append(_plan_phase(campaign, phase, cfg, arms, coords))
+    plans.append(_plan_phase(camp_name, study_name, phase, cfg, arms, coords))
     return plans
 
-class _Camp:
-    """The campaign's config/campaigns/<name>.yaml, re-read on demand -- before every trial and at each phase transition
-    (_run_phase, run_campaign) -- so edits to a running campaign take effect. read() returns (cfg, arms, coords): the
-    file's CampaignConfig and the arms / coords it expands to (_expand_matrix). A read that differs from the last is
+class _Study:
+    """The study's config/campaigns/CAMP/STUDY.yaml, re-read on demand -- before every trial and at each phase transition
+    (_phase_steps, _study_steps) -- so edits to a running study take effect. read() returns (cfg, arms, coords): the
+    file's StudyConfig and the arms / coords it expands to (_expand_matrix). A read that differs from the last is
     checked before it is handed out: every arm x coord's effective TrainConfig is constructed for every dataset, so a
     misconfigured combination (a bad override key, a batch_size that doesn't band-shard over world_size x
     loss_chunk_size) fails here rather than at its trial's launch. A read that fails is printed and the last good
     read returned -- a file mid-edit (unparseable, an invalid field, a duplicate name, a bad override) never takes
-    the running campaign down -- except the run's first, which raises. The queue reads a campaign already run the
+    the running study down -- except the run's first, which raises. The queue reads a study already run the
     same way, to tell whether an edit has changed its plan (_plan_changed)."""
 
-    def __init__(self, campaign: str, name: str, cfg_snapshot: dict):
-        self.campaign = campaign
-        self.name = name
+    def __init__(self, camp_name: str, study_name: str, cfg_snapshot: dict):
+        self.camp_name = camp_name
+        self.study_name = study_name
         self.cfg_snapshot = cfg_snapshot
         self.last: tuple | None = None
 
-    def read(self) -> tuple[CampaignConfig, list, list]:
+    def read(self) -> tuple[StudyConfig, list, list]:
         try:
-            cfg = _load_campaign_config(self.name)
+            cfg = _load_study_config(self.camp_name, self.study_name)
             arms, coords = _expand_matrix(cfg.ablation_arms, cfg.hpo_coords, self.cfg_snapshot["aliases"],
                                           cfg.baseline_overrides)
             if (cfg, arms, coords) != self.last:
@@ -1071,40 +1102,40 @@ class _Camp:
         except (SystemExit, yaml.YAMLError, TypeError, ValueError) as e:
             if self.last is None:
                 raise
-            print(f"campaign '{self.name}': config invalid -- keeping the last good read until it is fixed: {e}", flush=True)
+            print(f"study '{self.camp_name}/{self.study_name}': config invalid -- keeping the last good read until it "
+                  f"is fixed: {e}", flush=True)
             return self.last
         self.last = (cfg, arms, coords)
         return self.last
 
-    def _check(self, cfg: CampaignConfig, arms: list, coords: list) -> None:
+    def _check(self, cfg: StudyConfig, arms: list, coords: list) -> None:
         # Seed only needs to be representative -- config validation is seed-independent beyond requiring a non-null
         # seed -- and the phase-level injection (the trainval phase's chkpt_stop) is internal, so the
         # screening-phase config stands for every phase's.
         for dataset in cfg.datasets:
             for arm, arm_payload in arms:
                 for coord, coord_payload in coords:
-                    cfg_dict = _build_trial_cfg_dict(self.cfg_snapshot, self.campaign, "screen", arm, coord,
-                                                     {**cfg.baseline_overrides, **arm_payload, **coord_payload},
+                    cfg_dict = _build_trial_cfg_dict(self.cfg_snapshot, self.camp_name, self.study_name, "screen", arm,
+                                                     coord, {**cfg.baseline_overrides, **arm_payload, **coord_payload},
                                                      SEED0, dataset, 0)
                     try:
                         get_config_train(cfg_dict=cfg_dict)
                     except Exception as e:
                         raise ValueError(f"invalid config for arm '{arm}' / coord '{coord}' on dataset '{dataset}': {e}") from e
 
-def _apply_plan(campaign: str, name: str, phase: str, cfg_snapshot: dict, plan: _Plan, same_gpus: bool = True) -> None:
+def _apply_plan(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict, plan: _Plan,
+                same_gpus: bool = True) -> None:
     """Bring the phase's tree in line with `plan` -- at its first application (phase entry) and again whenever a
-    re-read of the camp yaml changed it: the refine tree's new picks copied over from screening (_copy_refine_picks), the
-    trainval tree's config snapshot (_write_phase_snapshot), phase_metadata.json reconciled (_phase_metadata: the
+    re-read of the study yaml changed it: the refine tree's new picks copied over from screening (_copy_refine_picks),
+    phase_metadata.json reconciled (_phase_metadata: the
     seeds and matrix recorded, what the previous plan had and this one drops pruned), each arm's arm_summary/best_coord/ mirror
     reconciled (update_best_coord), the image-cache staging, and the manifest, rewritten over the planned
-    trials."""
-    dpath_phase = _dpath_phase(campaign, phase)
+    trials -- with its study's and its campaign's summary manifests (_write_manifests)."""
+    dpath_phase = _dpath_phase(camp_name, study_name, phase)
     if phase == "refine":
-        _copy_refine_picks(campaign, plan.matrix, cfg_snapshot)
-    elif phase == "trainval":
-        _write_phase_snapshot(dpath_phase, cfg_snapshot)
-    _, fpath_meta = _phase_metadata(campaign, name, phase, plan.seeds, plan.matrix, eval_groups(cfg_snapshot["reporting"]),
-                                    same_gpus)
+        _copy_refine_picks(camp_name, study_name, plan.matrix)
+    _, fpath_meta = _phase_metadata(camp_name, study_name, phase, plan.seeds, plan.matrix,
+                                    eval_groups(cfg_snapshot["reporting"]), same_gpus)
 
     # a plan that grows an arm (a coord or a seed added) leaves it short of its trials again: its arm_summary/best_coord/ mirror
     # goes here, the moment the edit is applied, rather than surviving until the arm's next completed trial -- the
@@ -1115,10 +1146,10 @@ def _apply_plan(campaign: str, name: str, phase: str, cfg_snapshot: dict, plan: 
             update_best_coord(dataset, arm)
 
     # Node-local image-cache staging, up front: fail fast (before any trial) if a pack is missing, and record
-    # per-dataset staging seconds. null = dataset unused this campaign, or img caching off in every arm and
+    # per-dataset staging seconds. null = dataset unused this study, or img caching off in every arm and
     # coord. Effective per trial = frozen hw baseline overlaid with its arm's / coord's hw.use_img_cache
     # override, so an override-level enable is still checked/staged at startup rather than erroring
-    # mid-campaign.
+    # mid-study.
     cfg_hardware = cfg_snapshot["hardware"]
     runtime_img_cache = {ds: None for ds in sorted(paths["imgs"])}
     use_img_cache = any(
@@ -1137,32 +1168,38 @@ def _apply_plan(campaign: str, name: str, phase: str, cfg_snapshot: dict, plan: 
         metadata["runtime_img_cache"] = runtime_img_cache
 
     trials = plan.trials()
-    print(f"Campaign: '{campaign}' {phase} ({len(trials)} trials)")
+    print(f"Study: '{camp_name}/{study_name}' {phase} ({len(trials)} trials)")
     PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=[])
+    _write_manifests([camp_name])
 
-def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done: set,
-               render_proc: subprocess.Popen | None) -> tuple[str, subprocess.Popen | None]:
-    """Run one phase's trials under artifacts/<campaign>/_phase/<phase>/, re-planning from the camp yaml between trials: each
-    round re-reads it (camp.read), re-derives the phase's plan from it and the earlier phases' results (_plan_phases)
+def _phase_steps(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict, study: _Study, done: set,
+                 render_proc: subprocess.Popen | None):
+    """Run one phase's trials under artifacts/CAMP/_study/STUDY/_phase/PHASE/, re-planning from the study yaml between trials -- as
+    a generator: after every trial it launched it hands control back (yielding the in-flight render, and taking it back
+    as its caller has it by then), so the queue can turn to another study between any two trials (main); _run_phase
+    runs it back to back. Each
+    round re-reads it (study.read), re-derives the phase's plan from it and the earlier phases' results (_plan_phases)
     and, when that differs from the plan applied, applies it (_apply_plan: the tree pruned of what was removed,
     additions recorded and staged, the manifest rewritten -- the earlier phases' trees reconciled the same way), then
     launches the first planned trial that is neither complete nor in `done` -- run-wide, the trials this run has dealt
     with: launched and then completed or failed for good, or found complete -- so a failed trial isn't relaunched
-    until the next launch. Every artifact of the phase -- its phase_metadata.json, time.pkl, manifest.log, the coord
-    dirs, the stats trees -- lives under its dir. Returns 'complete' once every planned trial of the phase is complete,
-    'incomplete' when the run finished but some trial failed for good (the campaign stops at this phase -- see
-    run_campaign), 'replan' when the edited yaml switched the phase off or left an earlier phase with pending trials
-    (run_campaign starts over from the screening phase), 'interrupted' on Ctrl-C / SIGTERM. Two endings don't return
+    until the next launch. Every artifact of the phase -- its phase_metadata.json, time.pkl, phase_manifest.log, the coord
+    dirs, the stats trees -- lives under its dir. Returns (outcome, render_proc): outcome 'complete' once every planned trial of the phase is complete,
+    'incomplete' when the run finished but some trial failed for good (the study stops at this phase -- see
+    _study_steps), 'replan' when the edited yaml switched the phase off or left an earlier phase with pending trials
+    (_study_steps starts over from the screening phase), 'inactive' when the edited yaml switched the study off
+    (`active: false`: no further trial of it is launched, and its tree is left as it is -- switched back on, it is
+    launched again and resumes: main), 'interrupted' on Ctrl-C / SIGTERM. Two endings don't return
     at all but exit the process with their own code (_halt; utils.stop): a requested stop -- between trials, or once
     the running trial has checkpointed and exited for it -- and a trial lost to a confirmed full disk.
     `render_proc` carries the one in-flight post-trial render across the phase boundary: in, a render handed over
-    from outside this phase (an earlier campaign, or another phase of this one); out, whatever render is still
+    from outside this phase (an earlier study, or another phase of this one); out, whatever render is still
     running at exit. Every (re-)plan application first settles it (_reconcile_render: killed when the new plans
     prune its trial, a bounded wait when the refine plan is about to pick-copy its coord, untouched otherwise),
     and the phase deliberately does NOT drain it on the way out: a blocking wait parks the GPUs for the render's
     duration (~1.5 h on leps), past the cluster's 1-hour 0%-utilization cancellation, so the caller overlaps it
-    with the next phase/campaign's trials instead."""
-    dpath_phase = _dpath_phase(campaign, phase)
+    with the next phase/study's trials instead."""
+    dpath_phase = _dpath_phase(camp_name, study_name, phase)
     max_retries = cfg_snapshot["hardware"]["max_retries"]  # consecutive no-progress trial retries before giving up
     del_base_eval_cache = cfg_snapshot["train"]["operational"]["del_base_eval_cache"]  # null / 'campaign' / 'trial'
     # the eval groups every table/plot of the phase is rendered per -- off the FROZEN snapshot, the set
@@ -1174,8 +1211,13 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
     while True:
         if stop.stop_requested():  # opt-in (utils.stop): requested between trials -- none is running, none is launched
             _halt(stop.EXIT_STOPPED, "stop requested", render_proc)
-        cfg, arms, coords = camp.read()
-        plans_new = _plan_phases(campaign, phase, cfg, arms, coords)
+        cfg, arms, coords = study.read()
+        if not cfg.active:
+            print(f"Study: '{camp_name}/{study_name}' {phase}: switched off (active: false) -- no further trial of "
+                  f"it is launched", flush=True)
+            outcome = "inactive"
+            break
+        plans_new = _plan_phases(camp_name, study_name, phase, cfg, arms, coords)
         if plans_new is None:
             outcome = "replan"
             break
@@ -1187,12 +1229,12 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
             # settle the in-flight render against the plans about to be applied: killed when they prune its
             # trial, a bounded wait when the refine plan is about to pick-copy its coord, untouched otherwise --
             # never an unconditional blocking drain (_reconcile_render)
-            render_proc = _reconcile_render(render_proc, campaign, phase, plans_new)
+            render_proc = _reconcile_render(render_proc, camp_name, study_name, phase, plans_new)
             for earlier, plan_earlier in zip(_PHASES, plans_new[:-1]):
-                _phase_metadata(campaign, camp.name, earlier, plan_earlier.seeds, plan_earlier.matrix, groups)
+                _phase_metadata(camp_name, study_name, earlier, plan_earlier.seeds, plan_earlier.matrix, groups)
             plans = plans_new
             plan = plans[-1]
-            _apply_plan(campaign, camp.name, phase, cfg_snapshot, plan)
+            _apply_plan(camp_name, study_name, phase, cfg_snapshot, plan)
             trials = plan.trials()
             arm_payloads, coord_payloads = dict(plan.arms), dict(plan.coords)
             # a pruned trial (its dir gone) is forgotten, so an item removed and re-added mid-run runs again
@@ -1208,14 +1250,15 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
                 done.add((phase, *trial))
                 # its post-trial render was cut off (the run that completed it was interrupted, stopped or killed with
                 # the render in flight): redone here, one render in flight as ever -- unless it is the render in
-                # flight itself (handed into a relaunch of its own campaign: main), still owed only until it ends
+                # flight itself (handed into a relaunch of its own study: main), still owed only until it ends
                 if _render_owed(_dpath_trial(dpath_phase, *trial)) and not (
                         render_proc is not None and render_proc.poll() is None
-                        and (render_proc.campaign, render_proc.phase, render_proc.trial) == (campaign, phase, trial)):
+                        and (render_proc.camp_name, render_proc.study_name, render_proc.phase, render_proc.trial)
+                        == (camp_name, study_name, phase, trial)):
                     print(f"[{idx_trial}/{len(trials)}] RENDER (resumed): {'/'.join(trial[:3])}/{plan.seeds.index(trial[3]) + 1}")
                     if render_proc is not None and render_proc.poll() is None:
                         render_proc.wait()
-                    render_proc = _spawn_render(campaign, phase, trial)
+                    render_proc = _spawn_render(camp_name, study_name, phase, trial)
                 continue
             pending = idx_trial, trial
             break
@@ -1233,10 +1276,10 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
 
         # the coord dir (and with it the arm dir) is created here, at trial launch, not when the plan is
         # applied -- a planned arm/coord whose trials never start leaves no
-        # artifacts/<campaign>/_phase/<phase>/_dataset/<dataset>/_arm/ entry
+        # artifacts/CAMP/_study/STUDY/_phase/PHASE/_dataset/DATASET/_arm/ entry
         _write_overrides(dpath_coord, arm_payloads[arm], coord_payloads[coord], cfg.baseline_overrides)
 
-        cfg_dict = _build_trial_cfg_dict(cfg_snapshot, campaign, phase, arm, coord,
+        cfg_dict = _build_trial_cfg_dict(cfg_snapshot, camp_name, study_name, phase, arm, coord,
                                          {**cfg.baseline_overrides, **arm_payloads[arm], **coord_payloads[coord]},
                                          seed, dataset, plan.seeds.index(seed), idx_trial, n_trials_total, chkpt_stop=chkpt_stop)
 
@@ -1248,6 +1291,7 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
         if del_base_eval_cache == "trial":
             _del_base_eval_cache()
 
+        _clock_in(dpath_phase)
         PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=[(dataset, arm, coord, seed)])
         spare_pid = render_proc.pid if render_proc is not None and render_proc.poll() is None else None
 
@@ -1265,12 +1309,12 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
                 _run_trial_subprocess(cfg_dict, spare_render_pid=spare_pid)
             except KeyboardInterrupt:
                 print(
-                    f"\n[{idx_trial}/{n_trials_total}] INTERRUPTED — terminated trial process group; exiting campaign.",
+                    f"\n[{idx_trial}/{n_trials_total}] INTERRUPTED — terminated trial process group; exiting study.",
                     flush=True,
                 )
                 if render_proc is not None and render_proc.poll() is None:
                     render_proc.terminate()
-                _render_phase_tables(campaign, phase, groups)
+                _render_phase_tables(camp_name, study_name, phase, groups)
                 PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=[])
                 return "interrupted", render_proc
             except Exception as e:
@@ -1332,37 +1376,73 @@ def _run_phase(campaign: str, phase: str, cfg_snapshot: dict, camp: _Camp, done:
                 break
 
         done.add((phase, dataset, arm, coord, seed))
-        if not succeeded:
-            continue
 
         # Render this trial's manifold viz off-process (CPU-only), overlapping the next trial's
         # training, but only when this trial actually produced manifold caches. Trials outside the
         # manifold_viz seed window have nothing to render, so skip the extra Python process entirely.
         # At most one render in flight: wait on the prior one only when a new render is about to
         # start.
-        if _trial_has_manif_cache(dpath_trial):
+        if succeeded and _trial_has_manif_cache(dpath_trial):
             if render_proc is not None and render_proc.poll() is None:
                 render_proc.wait()
-            render_proc = _spawn_render(campaign, phase, (dataset, arm, coord, seed))
+            render_proc = _spawn_render(camp_name, study_name, phase, (dataset, arm, coord, seed))
+
+        # a trial has ended (completed, or failed for good): control goes back to the caller, which may run another
+        # study's trial before this phase's next -- the in-flight render goes out with it and comes back as the
+        # caller has it by then (whichever trial's it is: one render in flight across the whole queue)
+        render_proc = yield render_proc
 
     if plans is None:  # handed back before a plan was ever applied: nothing of the phase was touched
         return outcome, render_proc
 
-    _render_phase_tables(campaign, phase, groups)
+    _render_phase_tables(camp_name, study_name, phase, groups)
     # the last trial's render is NOT drained here -- it rides out with the outcome so the caller overlaps it
-    # with the next phase/campaign's trials (see the docstring; main drains it when the queue ends)
+    # with the next phase/study's trials (see the docstring; main drains it when the queue ends)
 
-    if outcome == "replan":
+    if outcome in ("replan", "inactive"):
         return outcome, render_proc
     n_failed = sum(not _check_trial_completion(_dpath_trial(dpath_phase, *trial)) for trial in trials)
     if n_failed:
-        print(f"Campaign: '{campaign}' {phase} incomplete -- {n_failed} trial(s) failed (see its manifest.log); "
+        print(f"Study: '{camp_name}/{study_name}' {phase} incomplete -- {n_failed} trial(s) failed (see its phase_manifest.log); "
               f"the next phase is not started. Relaunch to resume them.", flush=True)
         return "incomplete", render_proc
     return "complete", render_proc
 
-def run_campaign(campaign: str, name: str, render_proc: subprocess.Popen | None) -> tuple[bool, subprocess.Popen | None]:
-    """Run, under artifacts/<campaign>/, the campaign config/campaigns/<name>.yaml defines: the screening phase -- every arm x
+def _run_to_end(steps):
+    """Run a study's or a phase's steps (_study_steps / _phase_steps: generators that hand control back after every
+    trial) through to their end with nothing else run in between: the in-flight render each step hands out is handed
+    straight back in. Returns what the steps return."""
+    try:
+        render_proc = next(steps)
+        while True:
+            render_proc = steps.send(render_proc)
+    except StopIteration as e:
+        return e.value
+
+def _run_phase(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict, study: _Study, done: set,
+               render_proc: subprocess.Popen | None) -> tuple[str, subprocess.Popen | None]:
+    """One phase's trials run back to back (_phase_steps): (outcome, render_proc)."""
+    return _run_to_end(_phase_steps(camp_name, study_name, phase, cfg_snapshot, study, done, render_proc))
+
+_clock_phase: Path | None = None  # the phase dir of the trial launched last (_clock_in)
+
+def _clock_in(dpath_phase: Path) -> None:
+    """(before a trial's launch) Keep the time spent on other phases out of this one's duration. A phase's duration
+    (phase_metadata.json) is accumulated by its trials' checkpoint stamps, each adding the time since the last
+    (utils.train.ArtifactManager.update_campaign_time over time.pkl) -- right while its trials run back to back. When
+    the trial before this one was another phase's -- the queue turned to another study in between (main) -- the
+    phase's clock is restarted from now, its accumulated time kept."""
+    global _clock_phase
+    if _clock_phase not in (None, dpath_phase):
+        with dir_lock(dpath_phase):  # the lock a trial's read-modify-write of it holds
+            time_data = load_pickle(dpath_phase / "time.pkl")
+            save_pickle({**time_data, "last_updated": time.time()}, dpath_phase / "time.pkl")
+    _clock_phase = dpath_phase
+
+def _study_steps(camp_name: str, study_name: str, render_proc: subprocess.Popen | None):
+    """Run, under artifacts/CAMP/_study/STUDY/, the study config/campaigns/CAMP/STUDY.yaml defines -- as a generator that hands
+    control back after every trial (_phase_steps), so the queue can run the trials of several studies in turn
+    (main); run_study runs it through to its end. The phases: the screening phase -- every arm x
     coord on every dataset for n_trials_screen seeds, under _phase/screen/ -- then, unless n_trials_refine is null, the refine
     phase under _phase/refine/: each arm's refine pick per dataset -- its current screening best, replacing any earlier pick
     (_refine_picks) -- each pick's screening trials copied over (_copy_refine_picks) and topped up to
@@ -1370,104 +1450,128 @@ def run_campaign(campaign: str, name: str, render_proc: subprocess.Popen | None)
     `trainval`, the trainval phase under _phase/trainval/: every pick again over the refine seeds, each run on the trainval
     partition and stopped at the pick's refine-selected checkpoint (_trainval_stops) with its weights saved there
     (train.py); no evals.
-    The yaml is re-read before every trial and at every phase transition (_Camp), so it may be edited while the
-    campaign runs, as between launches: arms, coords and datasets added or removed, seeds added (n_trials_screen /
+    The yaml is re-read before every trial and at every phase transition (_Study), so it may be edited while the
+    study runs, as between launches: arms, coords and datasets added or removed, seeds added (n_trials_screen /
     n_trials_refine raised), the refine and trainval phases switched on or off -- each phase re-plans between its trials
-    (_run_phase). An addition that needs screening (or refine) trials while a later phase runs hands the campaign back
+    (_phase_steps) -- and the study itself switched off (`active: false`), which ends the run at the trial in
+    flight: no further trial is launched, and its tree is left as it is. An addition that needs screening (or refine) trials while a later phase runs hands the study back
     to the screening phase, which runs them (completed trials are skipped) before the later phases resume. A phase
-    whose trials don't all complete (a trial failed for good) ends the campaign there: the next phase is not started
-    until a relaunch has resumed the failed trials. Returns (completed, render_proc): completed False when the run
-    was interrupted (Ctrl-C / SIGTERM) -- the campaign queue stops on it -- True otherwise (the campaign is over,
-    complete or not); render_proc the last trial's still-running render (if any), carried in/out so it overlaps
-    the next campaign's trials instead of idling the GPUs (_run_phase; main drains it when the queue ends)."""
+    whose trials don't all complete (a trial failed for good) ends the study there: the next phase is not started
+    until a relaunch has resumed the failed trials. Returns (outcome, render_proc): the outcome of the phase the
+    study ended in (_phase_steps) -- 'complete', 'incomplete' (a trial failed for good), 'inactive' (switched off)
+    or 'interrupted' (Ctrl-C / SIGTERM: the campaign queue stops on it); render_proc the last trial's still-running
+    render (if any), carried in/out so it overlaps the next trials instead of idling the GPUs (_phase_steps; main
+    drains it when the queue ends)."""
     # Validate the planned matrix before any side effects: every arm / coord name must be unique, and
     # no override key may be claimed by both an arm and a coord.
-    cfg = _load_campaign_config(name)
+    cfg = _load_study_config(camp_name, study_name)
     _expand_matrix(cfg.ablation_arms, cfg.hpo_coords, baseline_overrides=cfg.baseline_overrides)
 
     _enable_child_subreaper()
     # Route SIGTERM (e.g. `kill`, SLURM scancel) through the same path as Ctrl-C
-    # so the trial's subtree is torn down before the campaign exits.
+    # so the trial's subtree is torn down before the study exits.
     signal.signal(signal.SIGTERM, _raise_interrupt)
 
-    # campaign-level fires once, when the campaign is first created -- a relaunch (resume/extension)
-    # is not a new beginning, so the cache the campaign's own trials built survives it
-    first_launch = not (_dpath_phase(campaign, "screen") / "phase_metadata.json").exists()
-    _campaign_metadata(campaign, "campaign_runner")
-    cfg_snapshot = _load_or_create_campaign_config(campaign)
-    if first_launch and cfg_snapshot["train"]["operational"]["del_base_eval_cache"] == "campaign":
+    # campaign-level fires once, when the campaign is first created -- the first launch of any of its studies. A
+    # relaunch (resume/extension), or the launch of another study of the campaign, is not a new beginning, so the
+    # cache the campaign's own trials built survives it
+    new_campaign = not (_dpath_campaign(camp_name) / "camp_metadata.json").exists()
+    _study_metadata(camp_name, study_name, "campaign_runner")
+    cfg_snapshot = _load_or_create_campaign_config(camp_name)
+    if new_campaign and cfg_snapshot["train"]["operational"]["del_base_eval_cache"] == "campaign":
         _del_base_eval_cache()
 
-    camp = _Camp(campaign, name, cfg_snapshot)
-    done: set[tuple] = set()  # the (phase, dataset, arm, coord, seed) trials this run has dealt with (_run_phase)
+    study = _Study(camp_name, study_name, cfg_snapshot)
+    done: set[tuple] = set()  # the (phase, dataset, arm, coord, seed) trials this run has dealt with (_phase_steps)
     while True:  # a later phase hands back ('replan') when a live edit gave an earlier phase trials to run, or switched it off
-        outcome, render_proc = _run_phase(campaign, "screen", cfg_snapshot, camp, done, render_proc)
+        outcome, render_proc = yield from _phase_steps(camp_name, study_name, "screen", cfg_snapshot, study, done, render_proc)
         if outcome != "complete":
-            return outcome != "interrupted", render_proc
-        cfg, _, _ = camp.read()
+            return outcome, render_proc
+        cfg, _, _ = study.read()
         if cfg.n_trials_refine is None:
-            return True, render_proc
+            return "complete", render_proc
         # the render rides into the refine phase, whose plan application settles it (_reconcile_render):
         # killed if the reconciled screen plan prunes its trial, a bounded wait if its coord is a pick about
         # to be copied (_copy_refine_picks), untouched otherwise
-        outcome, render_proc = _run_phase(campaign, "refine", cfg_snapshot, camp, done, render_proc)
+        outcome, render_proc = yield from _phase_steps(camp_name, study_name, "refine", cfg_snapshot, study, done, render_proc)
         if outcome == "replan":
             continue
         if outcome != "complete":
-            return outcome != "interrupted", render_proc
-        cfg, _, _ = camp.read()
+            return outcome, render_proc
+        cfg, _, _ = study.read()
         if not cfg.trainval:
-            return True, render_proc
+            return "complete", render_proc
         # trainval: the refine matrix once more, on the trainval partition -- one run per refine seed, each stopped at the
         # pick's refine-selected checkpoint. The LR schedule keeps its full n_epochs horizon (warmup a fraction of it,
         # cosine over all of it), so checkpoint k sees the LR it saw in train; only the epochs are longer.
         # the render rides into the trainval phase; _reconcile_render settles it at plan application (the
         # trainval entry copies nothing, so only a prune of the render's trial can touch it)
-        outcome, render_proc = _run_phase(campaign, "trainval", cfg_snapshot, camp, done, render_proc)
+        outcome, render_proc = yield from _phase_steps(camp_name, study_name, "trainval", cfg_snapshot, study, done, render_proc)
         if outcome == "replan":
             continue
-        return outcome != "interrupted", render_proc
+        return outcome, render_proc
+
+def run_study(camp_name: str, study_name: str,
+              render_proc: subprocess.Popen | None) -> tuple[bool, subprocess.Popen | None]:
+    """One study run through to its end, its trials back to back (_study_steps). Returns (completed, render_proc):
+    completed False when the run was interrupted (Ctrl-C / SIGTERM), True otherwise (the study is over -- complete,
+    left with a failed trial, or switched off)."""
+    outcome, render_proc = _run_to_end(_study_steps(camp_name, study_name, render_proc))
+    return outcome != "interrupted", render_proc
 
 
-def _load_campaign_config(name: str) -> CampaignConfig:
-    fpath = paths["config"] / "campaigns" / f"{name}.yaml"
+def _fpath_study_yaml(camp_name: str, study_name: str) -> Path:
+    """A study's yaml, config/campaigns/CAMP/STUDY.yaml: the file names the study, its dir the
+    campaign."""
+    return paths["config"] / "campaigns" / camp_name / f"{study_name}.yaml"
+
+def _load_study_config(camp_name: str, study_name: str | None) -> StudyConfig:
+    """A study's yaml as a StudyConfig. Raises SystemExit, naming what there is to choose from, for a
+    campaign with no config dir (the one case `study_name` is None in: _queue_entries) and for a study with
+    no yaml under it."""
+    dpath = paths["config"] / "campaigns" / camp_name
+    if not dpath.is_dir():
+        avail = ", ".join(sorted(p.name for p in dpath.parent.iterdir() if p.is_dir()))
+        raise SystemExit(f"Campaign config dir not found: {dpath}\nAvailable campaigns: {avail}")
+    fpath = _fpath_study_yaml(camp_name, study_name)
     if not fpath.exists():
-        avail = ", ".join(sorted(p.stem for p in (paths["config"] / "campaigns").glob("*.yaml")))
-        raise SystemExit(f"Campaign config not found: {fpath}\nAvailable campaigns: {avail}")
+        avail = ", ".join(sorted(p.stem for p in dpath.glob("*.yaml")))
+        raise SystemExit(f"Study config not found: {fpath}\nAvailable studies of '{camp_name}': {avail}")
     with open(fpath) as f:
-        return CampaignConfig(**yaml.safe_load(f))
+        return StudyConfig(**yaml.safe_load(f))
 
-def _resolve_campaign(name: str) -> str:
-    """The artifacts dir the campaign config/campaigns/<name>.yaml runs under: `<name>-<suffix>` (`<name>` with
-    suffix null). A launch under an existing name always resumes/extends that campaign. Resolved once, at the
-    queue entry's launch (main) -- a later edit of `suffix` doesn't rename a running campaign, and the queue's
-    relaunches of the campaign resume this same dir."""
-    cfg = _load_campaign_config(name)
-    return f"{name}-{cfg.suffix}" if cfg.suffix is not None else name
+def _switched_off(camp_name: str, study_name: str) -> bool:
+    """Whether the study is not to be run, as its yaml reads now: it says `active: false` -- or is gone. Read
+    off the raw yaml, short of validating it: a study switched off is what a line commented out of the queue
+    was, and the rest of its file may read as anything (a draft). A yaml that doesn't parse is not taken for one
+    switched off: it stays an entry, and is validated -- and reported -- as one."""
+    fpath = _fpath_study_yaml(camp_name, study_name)
+    if not fpath.exists():
+        return True
+    try:
+        with open(fpath) as f:
+            raw = yaml.safe_load(f)
+    except yaml.YAMLError:
+        return False
+    return isinstance(raw, dict) and raw.get("active") is False
 
-class _Run(NamedTuple):
-    """One queue entry's campaign, as launched: `campaign` the artifacts dir it resolved to (_resolve_campaign),
-    `name` the entry -- that of its yaml, config/campaigns/<name>.yaml."""
-    campaign: str
-    name: str
-
-def _plan_changed(run: _Run) -> bool:
-    """Whether the campaign's yaml, as it reads now, plans some phase differently from the plan that phase's
-    phase_metadata.json records -- an arm, coord, dataset or seed added or removed since the campaign last ran, or a
-    phase switched on (no record yet) -- over the phases the campaign can reach: a phase switched off, or an earlier
-    phase left incomplete (a trial failed for good), ends the walk (_plan_phases), so a campaign stuck at a failure
-    isn't relaunched for a phase it can't reach. The yaml is read as at a launch (_Camp.read: expanded, validated);
+def _plan_changed(camp_name: str, study_name: str) -> bool:
+    """Whether the study's yaml, as it reads now, plans some phase differently from the plan that phase's
+    phase_metadata.json records -- an arm, coord, dataset or seed added or removed since the study last ran, or a
+    phase switched on (no record yet) -- over the phases the study can reach: a phase switched off, or an earlier
+    phase left incomplete (a trial failed for good), ends the walk (_plan_phases), so a study stuck at a failure
+    isn't relaunched for a phase it can't reach. The yaml is read as at a launch (_Study.read: expanded, validated);
     one that doesn't read -- mid-edit -- is reported and counts as unchanged."""
     try:
-        cfg, arms, coords = _Camp(run.campaign, run.name, _load_or_create_campaign_config(run.campaign)).read()
+        cfg, arms, coords = _Study(camp_name, study_name, _load_or_create_campaign_config(camp_name)).read()
     except (SystemExit, yaml.YAMLError, TypeError, ValueError) as e:
-        print(f"campaign_queue: '{run.name}' config invalid -- not relaunched until it is fixed: {e}", flush=True)
+        print(f"campaign_queue: '{camp_name}/{study_name}' config invalid -- not relaunched until it is fixed: {e}", flush=True)
         return False
     for phase in _PHASES:
-        plans = _plan_phases(run.campaign, phase, cfg, arms, coords)
+        plans = _plan_phases(camp_name, study_name, phase, cfg, arms, coords)
         if plans is None:
             return False
-        fpath_meta = _dpath_phase(run.campaign, phase) / "phase_metadata.json"
+        fpath_meta = _dpath_phase(camp_name, study_name, phase) / "phase_metadata.json"
         if not fpath_meta.exists():
             return True
         metadata = load_json(fpath_meta)
@@ -1480,27 +1584,174 @@ def _load_queue() -> list[str]:
     with open(paths["config"] / "campaign_queue.yaml") as f:
         return yaml.safe_load(f)["campaigns"] or []
 
-def _next_queue_entry(executed: list[str]) -> str | None:
-    """Re-read campaign_queue.yaml and return the first entry not yet run this session, or None when
-    the queue is drained. Each executed entry consumes one matching occurrence from the list, so
-    entries may be added at any position while a campaign runs (and a duplicated name queues a
-    second run). Every pending entry is shallow-validated on each call (a loadable, valid config yaml,
-    CampaignConfig): the one about to run hard-fails,
-    later ones only warn -- the file is re-read anyway, so a bad late addition can be fixed in
-    place before it is reached."""
-    pending = _load_queue()
-    for name in executed:
-        if name in pending:
-            pending.remove(name)  # first occurrence
-    for name in pending[1:]:
+def _queue_entries() -> list[tuple[str, str | None]]:
+    """The (campaign, study) entries the queue calls for, as config/campaign_queue.yaml and the queued
+    campaigns' config dirs read now: the queue's campaigns in order, each one's studies (the yamls under
+    config/campaigns/CAMP/) in name order, less those switched off (_switched_off). A queued campaign with no config
+    dir stands in the list as (CAMP, None): an entry that can't be run, which _load_study_config raises for."""
+    entries = []
+    for camp_name in map(str, _load_queue()):
+        dpath = paths["config"] / "campaigns" / camp_name
+        if not dpath.is_dir():
+            entries.append((camp_name, None))
+            continue
+        entries += [(camp_name, study_name) for study_name in sorted(p.stem for p in dpath.glob("*.yaml"))
+                    if not _switched_off(camp_name, study_name)]
+    return entries
+
+def _entry_name(camp_name: str, study_name: str | None) -> str:
+    """A queue entry as printed: 'CAMP/STUDY' ('CAMP' for a campaign with no config dir: _queue_entries)."""
+    return camp_name if study_name is None else f"{camp_name}/{study_name}"
+
+class _Queue:
+    """The campaign queue as one session of the runner works through it, a trial at a time (main).
+    `runs` is the session's record per entry, keyed (campaign, study, k), k counting the times the queue names the
+    study (a campaign queued twice runs each of its studies twice, the second run once the first is over): absent
+    for an entry not launched yet, the study's steps (_study_steps) while it is under way, and once it has run to its
+    end its yaml as it read when last looked into -- an edit that changes its plan since then relaunches it
+    (_plan_changed). `entries` is the queue as last read; `reported` what has been reported already, as it then read
+    (an entry that doesn't load, a queue file that doesn't read), so nothing is printed again at every trial;
+    `replanned` the ended runs found to have a changed plan, with the yaml they were found so under -- a relaunch
+    that has to wait its turn behind an earlier study is not worked out again before every trial."""
+
+    def __init__(self):
+        self.runs: dict = {}
+        self.entries: list | None = None
+        self.reported: set = set()
+        self.replanned: dict = {}
+
+    def read(self) -> list:
+        """The queue's entries as they read now (_queue_entries: the queue file, the queued campaigns' config dirs
+        and their studies' `active` switches). The file is read before every trial, so one caught mid-edit must not
+        take the session down: a read that fails is reported and the last good one kept -- except the session's
+        first, which raises."""
         try:
-            _load_campaign_config(name)
-        except (SystemExit, yaml.YAMLError, TypeError, ValueError) as e:
-            print(f"campaign_queue: pending entry '{name}' is invalid -- fix before it is reached: {e}", flush=True)
-    if not pending:
+            self.entries = _queue_entries()
+        except (OSError, yaml.YAMLError, TypeError, KeyError) as e:
+            if self.entries is None:
+                raise
+            self._report(("queue", str(e)), f"campaign_queue: config/campaign_queue.yaml doesn't read -- keeping the last good "
+                                            f"read until it is fixed: {e}")
+        return self.entries
+
+    def _report(self, what, message: str) -> None:
+        if what not in self.reported:
+            print(message, flush=True)
+            self.reported.add(what)
+
+    def next_run(self) -> tuple[tuple, str] | None:
+        """The entry to run a trial of next: the first, in queue order -- everything read as it is NOW (read) -- that
+        has work left. So the next trial always goes to the earliest study in the queue with one to run, whichever
+        study the last trial was of: a study switched on, added to a campaign's dir or given more trials ahead of
+        the one under way is turned to at the next trial boundary; and one switched off is not an entry, so it is
+        simply not turned to while it is off -- its steps stay where they are, and go on from there once it is
+        switched back on.
+        Every entry not launched yet is shallow-validated on each call (a loadable, valid config yaml: StudyConfig).
+        At the session's launch the entry about to run has to load, and fails hard otherwise; from then on an entry
+        that doesn't load -- a file caught mid-edit, a queued campaign with no config dir -- is reported (once per
+        reading) and passed over until it reads, so a bad addition never takes a running queue down.
+        Returns (key, how) -- how: 'launch' | 'relaunch' | 'resume' -- or None when no entry has work left."""
+        picked, seen = None, {}
+        for entry in self.read():
+            seen[entry] = seen.get(entry, 0) + 1
+            key = (*entry, seen[entry])
+            run = self.runs.get(key)
+            if run is not None and not isinstance(run, str):  # its steps: under way
+                picked = picked or (key, "resume")
+                continue
+            text = None if entry[1] is None else _fpath_study_yaml(*entry).read_text()
+            if run is None:
+                try:
+                    _load_study_config(*entry)
+                except (SystemExit, yaml.YAMLError, TypeError, ValueError) as e:
+                    if picked is None and not self.runs:
+                        raise
+                    self._report((key, text), f"campaign_queue: entry '{_entry_name(*entry)}' is invalid -- passed over until "
+                                              f"it is fixed: {e}")
+                    continue
+                picked = picked or (key, "launch")
+            elif text != run:  # it has run to its end, and its yaml reads differently from when that was last looked into
+                if self.replanned.get(key) == text or _plan_changed(*entry):
+                    self.replanned[key] = text
+                    picked = picked or (key, "relaunch")
+                else:
+                    self.replanned.pop(key, None)
+                    self.runs[key] = text
+        if picked is not None:
+            self.replanned.pop(picked[0], None)  # its turn has come: once relaunched, its plan is looked into afresh
+        return picked
+
+def _settle_render(render_proc: subprocess.Popen) -> None:
+    """(a render that has ended) Rewrite the manifest of the phase its trial is in, over the phase's recorded plan,
+    so the trial leaves the manifest's Post-Render section even when no trial of that phase is run any more -- the
+    manifest is otherwise rewritten at its phase's own trial starts and ends."""
+    dpath_phase = _dpath_phase(render_proc.camp_name, render_proc.study_name, render_proc.phase)
+    metadata = load_json(dpath_phase / "phase_metadata.json")
+    trials = [(dataset, arm, coord, seed) for seed in metadata["seeds"] for dataset, arms in metadata["matrix"].items()
+              for arm, coords in arms.items() for coord in coords]  # launch order (_Plan.trials)
+    PrintLog.manifest(dpath_phase, trials, metadata["seeds"], in_progress=[])
+
+def _study_progress(camp_name: str, study_name: str) -> tuple[dict, tuple] | None:
+    """A study's trial completion progress under its yaml AS IT READS NOW -- so arms, coords, datasets, seeds and
+    phases added or pruned by an edit show at once, whether or not the edit has reached the study's tree yet:
+    ({phase: (n complete, n planned)} over the phases the yaml names, in phase order, (n complete, n planned) across
+    them). Planned: every arm x coord on every dataset over n_trials_screen seeds in the screening phase; each
+    arm's pick per dataset over n_trials_refine seeds in the refine and the trainval phase. Complete: those of them
+    complete on disk -- in the refine and trainval phases, of the picks their trees record (phase_metadata.json's
+    matrix: none before the phase has been planned). The refine phase's first n_trials_screen seeds are its picks'
+    screening trials, copied over (_copy_refine_picks): its own count holds them, as its tree and its manifest do,
+    while the count across phases holds each of them once, as the screening trial it is. None for a yaml that
+    doesn't load (one caught mid-edit, or a draft switched off)."""
+    try:
+        cfg = _load_study_config(camp_name, study_name)
+        # the arm / coord names are their dirs': a launched campaign's come off its frozen aliases (_alias_tables)
+        fpath_snapshot = _dpath_campaign(camp_name) / "cfg_baseline.json"
+        aliases = _thaw_aliases(load_json(fpath_snapshot)["aliases"]) if fpath_snapshot.exists() else None
+        arms, coords = _expand_matrix(cfg.ablation_arms, cfg.hpo_coords, aliases, cfg.baseline_overrides)
+    except (SystemExit, yaml.YAMLError, TypeError, ValueError):
         return None
-    _load_campaign_config(pending[0])
-    return pending[0]
+    datasets, arm_names = list(cfg.datasets), [name for name, _ in arms]
+
+    def n_complete(phase, picks, seeds):  # picks: {dataset: {arm: [coords]}} -- those of the yaml's datasets and arms
+        dpath_phase = _dpath_phase(camp_name, study_name, phase)
+        return sum(_check_trial_completion(_dpath_trial(dpath_phase, dataset, arm, coord, seed))
+                   for dataset in datasets for arm in arm_names for coord in picks.get(dataset, {}).get(arm, []) for seed in seeds)
+
+    seeds_screen = _iter_seeds(cfg.n_trials_screen)
+    picks = {dataset: {arm: [name for name, _ in coords] for arm in arm_names} for dataset in datasets}
+    progress = {"screen": (n_complete("screen", picks, seeds_screen), len(datasets) * len(arm_names) * len(coords) * len(seeds_screen))}
+    n_total, n_planned_total = progress["screen"]
+    if cfg.n_trials_refine is not None:
+        seeds_refine = _iter_seeds(cfg.n_trials_refine)
+        n_picks = len(datasets) * len(arm_names)
+        for phase in ["refine"] + (["trainval"] if cfg.trainval else []):
+            fpath_meta = _dpath_phase(camp_name, study_name, phase) / "phase_metadata.json"
+            picks = load_json(fpath_meta)["matrix"] if fpath_meta.exists() else {}
+            seeds_copied = seeds_refine[:len(seeds_screen)] if phase == "refine" else []
+            n_copied = n_complete(phase, picks, seeds_copied)
+            n_own = n_complete(phase, picks, seeds_refine[len(seeds_copied):])
+            progress[phase] = (n_copied + n_own, n_picks * len(seeds_refine))
+            n_total += n_own
+            n_planned_total += n_picks * (len(seeds_refine) - len(seeds_copied))
+    return progress, (n_total, n_planned_total)
+
+def _write_manifests(camp_names) -> None:
+    """Rewrite the summary manifests of each of `camp_names` that has been launched (it has an artifacts dir): its
+    camp_manifest.log -- one line per study in its config dir, launched or not, switched on or off -- and the
+    study_manifest.log of each of those studies that has been launched (PrintLog.camp_manifest / study_manifest). All
+    of it under the studies' yamls as they read now (_study_progress), so an edit shows in every manifest at the next
+    call, whichever study it is of: both runners call it at every plan application and after every trial."""
+    for camp_name in dict.fromkeys(camp_names):
+        dpath_campaign, dpath_config = _dpath_campaign(camp_name), paths["config"] / "campaigns" / camp_name
+        if not (dpath_campaign.is_dir() and dpath_config.is_dir()):
+            continue
+        studies = []
+        for study_name in sorted(fpath.stem for fpath in dpath_config.glob("*.yaml")):
+            progress, active = _study_progress(camp_name, study_name), not _switched_off(camp_name, study_name)
+            studies.append((study_name, None if progress is None else progress[1], active))
+            if _dpath_study(camp_name, study_name).is_dir():
+                PrintLog.study_manifest(_dpath_study(camp_name, study_name), None if progress is None else progress[0], active)
+        PrintLog.camp_manifest(dpath_campaign, studies)
 
 @stop.exit_protocol()  # a full disk under the runner's own writes leaves as the storage marker + exit code too
 def main() -> None:
@@ -1511,43 +1762,65 @@ def main() -> None:
             raise SystemExit(f"{stop.ENV_STOP_FILE}={os.environ[stop.ENV_STOP_FILE]}: its directory does not exist.")
         stop.install_stop_handler()
     time_start = time.time()
-    runs: list[_Run] = []
-    render_proc: subprocess.Popen | None = None  # the one in-flight post-trial render, carried campaign to campaign
+    queue = _Queue()
+    n_launched = 0
+    render_proc: subprocess.Popen | None = None  # the one in-flight post-trial render, carried trial to trial across studies and campaigns alike
+    settled = None  # the render whose phase manifest has been rewritten since it ended (_settle_render)
     while True:
-        # a campaign already run whose yaml has since changed its plan is relaunched -- the earliest such first --
-        # before the queue's next entry is launched
-        run = next((r for r in runs if _plan_changed(r)), None)
-        if run is None:
-            name = _next_queue_entry([r.name for r in runs])
-            if name is None:
-                break
+        # one trial per round: the queue is read again before each, and the trial goes to the earliest entry with one
+        # to run (_Queue.next_run)
+        picked = queue.next_run()
+        if picked is None:
+            break
+        key, how = picked
+        name = _entry_name(*key[:2])
+        if how == "launch":
             print(f"campaign_queue: launching '{name}'", flush=True)
-            run = _Run(_resolve_campaign(name), name)
-            runs.append(run)
-        else:
-            print(f"campaign_queue: relaunching '{run.name}' -- its plan changed since it ran", flush=True)
+            n_launched += 1
+        elif how == "relaunch":
+            print(f"campaign_queue: relaunching '{name}' -- its plan changed since it ran", flush=True)
         try:
-            # the carried render rides in untouched when it is another campaign's (no plan here reaches its
-            # tree); a relaunch of its OWN campaign (plan changed, or a duplicated queue entry) settles it at
-            # the phase's plan application (_reconcile_render): killed if the new plan prunes its trial.
-            completed, render_proc = run_campaign(run.campaign, run.name, render_proc)
+            if how == "resume":
+                render_proc = queue.runs[key].send(render_proc)
+            else:
+                # the carried render rides in untouched when it is another study's (no plan here reaches its
+                # tree); a relaunch of its OWN study (plan changed, or a duplicated queue entry) settles it at
+                # the phase's plan application (_reconcile_render): killed if the new plan prunes its trial.
+                queue.runs[key] = _study_steps(*key[:2], render_proc)
+                render_proc = next(queue.runs[key])
+            outcome = None  # a trial of it has ended, and it has more to do: its steps stay where they are
+        except StopIteration as e:
+            outcome, render_proc = e.value
         except KeyboardInterrupt:
-            completed = False
-        if not completed:
+            outcome = "interrupted"
+        if outcome == "interrupted":
             if render_proc is not None and render_proc.poll() is None:
                 render_proc.terminate()
-            print(f"campaign_queue: '{run.name}' interrupted -- exiting queue", flush=True)
+            print(f"campaign_queue: '{name}' interrupted -- exiting queue", flush=True)
             return
-    # nothing is left for the GPUs; drain the last campaign's render -- exiting would kill it mid-write. An
+        if outcome == "inactive":  # switched off as its own read caught it: forgotten -- switched back on, it is launched again
+            del queue.runs[key]
+        elif outcome is not None:  # over, complete or not: from here on it is watched for an edit that changes its plan
+            queue.runs[key] = ""
+        # a trial has ended, or a study has: every queued campaign's manifests are brought up to date, with whatever
+        # its studies' yamls plan by now
+        _write_manifests(camp_name for camp_name, _ in queue.entries)
+        if render_proc is not None and render_proc is not settled and render_proc.poll() is not None:
+            _settle_render(render_proc)
+            settled = render_proc
+    # nothing is left for the GPUs; drain the last study's render -- exiting would kill it mid-write. An
     # idle-GPU cancellation landing during this wait costs only this render (the next launch redoes it:
-    # _mark_trial_complete's render_owed); every campaign is already complete.
+    # _mark_trial_complete's render_owed); every study is already complete.
     if render_proc is not None:
         try:
             render_proc.wait()
         except KeyboardInterrupt:
             render_proc.terminate()
-    print(f"campaign_queue: drained -- {len(runs)} campaign(s) run", flush=True)
-    print(f"campaign_queue: {datetime.now(ZoneInfo('America/Chicago')).strftime('%Y-%m-%d %H:%M:%S %Z')}", flush=True)
+        else:
+            if render_proc is not settled:
+                _settle_render(render_proc)
+    print(f"campaign_queue: drained -- {n_launched} {'study' if n_launched == 1 else 'studies'} run", flush=True)
+    print(f"campaign_queue: {datetime.now(TZ_CENTRAL).strftime('%Y-%m-%d %H:%M:%S %Z')}", flush=True)
     print(f"campaign_queue: total time {timedelta(seconds=int(time.time() - time_start))}\n", flush=True)
 
 

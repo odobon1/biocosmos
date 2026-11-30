@@ -1,7 +1,7 @@
 import pytest
 
 from utils import config
-from utils.config import CampaignConfig, GenSplitConfig, ManifoldVizConfig, StatsConfig, TrainConfig
+from utils.config import StudyConfig, GenSplitConfig, ManifoldVizConfig, StatsConfig, TrainConfig
 from utils.config import apply_overrides
 from utils.config import get_config_train, inert_params, _check_overrides_live
 from utils.config import apply_model_specific_defaults
@@ -23,6 +23,7 @@ def _loss_cfg(lambda_=0.0, **overrides):
 def make_train_config_dummy(**overrides):
     config = {
         "campaign": "campaign",
+        "study": "study",
         "phase": "screen",
         "arm": "exp",
         "coord": "base",
@@ -233,7 +234,7 @@ def test_train_config_rejects_unknown_plot_every(monkeypatch: pytest.MonkeyPatch
 
 def test_train_config_rejects_unknown_eval_group_toggle(monkeypatch: pytest.MonkeyPatch) -> None:
     # native carries no toggle (it is always in play) and a typo'd group would otherwise silently
-    # drop that group from every artifact of the campaign
+    # drop that group from every artifact of the study
     patch_hw(monkeypatch)
 
     cfg_dict = make_train_config_dummy()
@@ -581,7 +582,7 @@ def test_model_specific_defaults_unknown_model_type_raises(monkeypatch: pytest.M
 
 
 def test_model_specific_defaults_use_passed_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
-    # a campaign trial passes the frozen snapshot; the live model_specific.yaml must not be read
+    # a study trial passes the frozen snapshot; the live model_specific.yaml must not be read
     def _boom():
         raise AssertionError("model_specific.yaml must not be read when a snapshot is passed")
     monkeypatch.setattr("utils.config.load_model_specific_config_dict", _boom)
@@ -657,7 +658,7 @@ def test_dataset_specific_defaults_leave_set_keys_untouched(monkeypatch: pytest.
 
 
 def test_dataset_specific_defaults_use_passed_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
-    # a campaign trial passes the frozen snapshot; the live dataset_specific.yaml must not be read
+    # a study trial passes the frozen snapshot; the live dataset_specific.yaml must not be read
     def _boom():
         raise AssertionError("dataset_specific.yaml must not be read when a snapshot is passed")
     monkeypatch.setattr("utils.config.load_dataset_specific_config_dict", _boom)
@@ -909,7 +910,7 @@ def test_inert_params_block_res_makes_blend_type_live(monkeypatch: pytest.Monkey
     # block_res blocks each term's OWN target's residual (utils.loss.infonce_block_resid), and p* is
     # not linear in the target -- a target-dependent loss factor, so it sets the two
     # blend types apart. Left out of targ_dependent_loss, the sp + mp loss blend the feature supports is
-    # unreachable from a campaign: loss.yaml's blend.type is targ, so getting to it needs an override, and
+    # unreachable from a study: loss.yaml's blend.type is targ, so getting to it needs an override, and
     # that override would be refused as inert
     patch_hw(monkeypatch)
     targs = {"loss1": _linear_targ("sp"), "loss2": _linear_targ("mp")}
@@ -1250,8 +1251,9 @@ def test_stats_config_rejects_unknown_supp_scores_keys() -> None:
         StatsConfig(**_make_stats_config_dummy(supp_scores={"primitive": False, "nshot": False}))
 
 
-def _make_campaign_config_dummy(**overrides):
+def _make_study_config_dummy(**overrides):
     config = {
+        "active": True,
         "n_trials_screen": 1,
         "n_trials_refine": 5,
         "trainval": False,
@@ -1259,47 +1261,55 @@ def _make_campaign_config_dummy(**overrides):
         "baseline_overrides": {},
         "ablation_arms": [[{"loss.loss1.targ": "sp", "name": "sp"}]],
         "hpo_coords": [[{"name": "base"}]],
-        "suffix": None,
     }
     config.update(overrides)
     return config
 
 
-def test_campaign_config_rejects_screen_exceeding_refine() -> None:
+@pytest.mark.parametrize("active", [None, 0, 1, "false", "true"])
+def test_study_config_active_takes_a_bool_only(active) -> None:
+    # the runners read the switch off the raw yaml too (`active: false`), so a falsy non-bool can't be let through to
+    # read as off here and as on there
+    with pytest.raises(ValueError, match="active must be true or false"):
+        StudyConfig(**_make_study_config_dummy(active=active))
+    assert StudyConfig(**_make_study_config_dummy(active=False)).active is False
+
+
+def test_study_config_rejects_screen_exceeding_refine() -> None:
     # the refine phase tops each pick up FROM its screening trials TO n_trials_refine, so it can't be fewer
     with pytest.raises(ValueError, match="n_trials_screen"):
-        CampaignConfig(**_make_campaign_config_dummy(n_trials_screen=3, n_trials_refine=2))
+        StudyConfig(**_make_study_config_dummy(n_trials_screen=3, n_trials_refine=2))
 
 
-def test_campaign_config_accepts_equal_or_null_refine() -> None:
-    assert CampaignConfig(**_make_campaign_config_dummy(n_trials_screen=3, n_trials_refine=3)).n_trials_refine == 3
-    assert CampaignConfig(**_make_campaign_config_dummy(n_trials_screen=3, n_trials_refine=None)).n_trials_refine is None
+def test_study_config_accepts_equal_or_null_refine() -> None:
+    assert StudyConfig(**_make_study_config_dummy(n_trials_screen=3, n_trials_refine=3)).n_trials_refine == 3
+    assert StudyConfig(**_make_study_config_dummy(n_trials_screen=3, n_trials_refine=None)).n_trials_refine is None
 
 
-def test_campaign_config_trainval_requires_refine() -> None:
+def test_study_config_trainval_requires_refine() -> None:
     # the trainval phase trains the refine picks up to their refine-selected checkpoints: nothing to train without refine
     with pytest.raises(ValueError, match="trainval"):
-        CampaignConfig(**_make_campaign_config_dummy(trainval=True, n_trials_refine=None))
-    assert CampaignConfig(**_make_campaign_config_dummy(trainval=True, n_trials_refine=5)).trainval is True
+        StudyConfig(**_make_study_config_dummy(trainval=True, n_trials_refine=None))
+    assert StudyConfig(**_make_study_config_dummy(trainval=True, n_trials_refine=5)).trainval is True
 
 
-def test_campaign_config_baseline_overrides_take_scalars_only() -> None:
+def test_study_config_baseline_overrides_take_scalars_only() -> None:
     # baseline_overrides applies to every trial, so it has nothing to vary over: a dict value would be a
     # combo group and a list value a combo list
     for bad in ({"loss": {"crit": "bce"}}, {"batch_size": [512, 1_024]}):
         with pytest.raises(ValueError, match="baseline_overrides takes scalar values"):
-            CampaignConfig(**_make_campaign_config_dummy(baseline_overrides=bad))
+            StudyConfig(**_make_study_config_dummy(baseline_overrides=bad))
     with pytest.raises(ValueError, match="baseline_overrides must be a mapping"):
-        CampaignConfig(**_make_campaign_config_dummy(baseline_overrides=[[{"batch_size": 1_024}]]))
-    assert CampaignConfig(**_make_campaign_config_dummy(
+        StudyConfig(**_make_study_config_dummy(baseline_overrides=[[{"batch_size": 1_024}]]))
+    assert StudyConfig(**_make_study_config_dummy(
         baseline_overrides={"batch_size": 1_024, "aug": "custom"})).baseline_overrides["aug"] == "custom"
 
 
-def test_campaign_config_canonicalizes_override_keys() -> None:
+def test_study_config_canonicalizes_override_keys() -> None:
     # a key written under a config file's stem is rewritten to its config.file alias (hardware.x -> hw.x) in
     # every override set, so the names, overrides.json and the alias / inert tables never see two spellings;
     # keys under the alias, unaliased stems and train.yaml's fields pass through, as does an item's name
-    cfg = CampaignConfig(**_make_campaign_config_dummy(
+    cfg = StudyConfig(**_make_study_config_dummy(
         baseline_overrides={"hardware.mixed_prec": True, "htarg.shuffle": False, "batch_size": 512},
         ablation_arms=[[{"optimizer.wd": 0.1, "model.arch.model_type": "siglip_vitb16", "name": "sig"}, {"opt.wd": 0.2}]],
         hpo_coords=[[{"lr_schedule.init": [1.0e-5, 2.0e-5], "name": None}]],

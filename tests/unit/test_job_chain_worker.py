@@ -22,7 +22,7 @@ if sys.platform == "win32":
     pytest.skip("POSIX-only: flock, process groups, signals, /proc", allow_module_level=True)
 
 import campaign_runner as cr
-from tests.unit.job_chain_fakes import FakeSlurm, Sandbox, events, ident, magic, make_cfg, make_pool, run_cluster
+from tests.unit.job_chain_fakes import CAMP, FakeSlurm, Sandbox, events, ident, magic, make_cfg, make_pool, run_cluster
 from utils import chkpt
 from utils.job_chain import plan, queue
 from utils.job_chain.queue import Trial
@@ -33,7 +33,7 @@ from utils.job_chain.worker import Worker
 from utils.paths import paths
 
 
-SP, HP = Trial("camp", "screen", "cub", "sp", "base", 1), Trial("camp", "screen", "cub", "hp", "base", 1)
+SP, HP = Trial(CAMP, "camp", "screen", "cub", "sp", "base", 1), Trial(CAMP, "camp", "screen", "cub", "hp", "base", 1)
 
 
 @pytest.fixture
@@ -43,16 +43,16 @@ def slurm(tmp_path, monkeypatch) -> FakeSlurm:
 
 @pytest.fixture
 def sandbox(tmp_path, slurm) -> Sandbox:
-    """A sandbox with one campaign, `camp`: two screening trials (arms sp, hp), no refine phase. Its chains add no
+    """A sandbox with one study, `camp`: two screening trials (arms sp, hp), no refine phase. Its chains add no
     sessions (max_jobs 0) unless a test says otherwise."""
     sandbox = Sandbox(tmp_path / "sandbox", slurm, max_jobs=0)
-    sandbox.campaign("camp")
+    sandbox.study("camp")
     return sandbox
 
 
 def _dpath_trial(sandbox: Sandbox, trial: Trial):
-    return (sandbox.dpath / "artifacts" / trial.campaign / "_phase" / trial.phase / "_dataset" / trial.dataset / "_arm" / trial.arm
-            / "_coord" / trial.coord / "_trial" / str(trial.n))
+    return (sandbox.dpath / "artifacts" / trial.campaign / "_study" / trial.study / "_phase" / trial.phase / "_dataset" / trial.dataset
+            / "_arm" / trial.arm / "_coord" / trial.coord / "_trial" / str(trial.n))
 
 def _alive(pid: int) -> bool:
     try:
@@ -63,24 +63,25 @@ def _alive(pid: int) -> bool:
         return f.read().rsplit(")", 1)[1].split()[0] != "Z"
 
 
-def test_a_worker_drains_a_campaign_through_its_phases_and_submits_nothing(sandbox, slurm) -> None:
-    sandbox.campaign("camp", n_trials_screen=1, n_trials_refine=2)
+def test_a_worker_drains_a_study_through_its_phases_and_submits_nothing(sandbox, slurm) -> None:
+    sandbox.study("camp", n_trials_screen=1, n_trials_refine=2)
     pool = sandbox.prepare("p1", "camp")
     job = slurm.add("vs-tunnel")  # started by hand inside an existing allocation
 
     assert sandbox.worker(pool, job).wait() == 0, sandbox.output(job)
 
     # screening, then -- planned by the same worker once screening was complete -- the refine top-up seeds
-    assert [rec["trial"] for rec in sandbox.attempts()] == ["camp/screen/cub/sp/base/1", "camp/screen/cub/hp/base/1",
-                                                           "camp/refine/cub/sp/base/2", "camp/refine/cub/hp/base/2"]
+    assert [rec["trial"] for rec in sandbox.attempts()] == [f"{CAMP}/camp/screen/cub/sp/base/1", f"{CAMP}/camp/screen/cub/hp/base/1",
+                                                           f"{CAMP}/camp/refine/cub/sp/base/2", f"{CAMP}/camp/refine/cub/hp/base/2"]
     view = queue.view(pool)
     assert all(state["status"] == "complete" and state["owner"] is None for _, state in view.trials) and len(view.trials) == 6
-    assert view.phases == [(0, "camp", "screen", "complete"), (0, "camp", "refine", "complete")] and view.outlook() == "complete"
+    assert view.phases == [(0, CAMP, "camp", "screen", "complete"), (0, CAMP, "camp", "refine", "complete")] and view.outlook() == "complete"
     for trial in (SP, HP):
         assert json.loads((_dpath_trial(sandbox, trial) / "trial_metadata.json").read_text())["complete"] is True
         assert not (_dpath_trial(sandbox, trial) / "chkpts").exists()  # deleted once the completion was on record
-    manifest = (sandbox.dpath / "artifacts" / "camp" / "_phase" / "refine" / "manifest.log").read_text(encoding="utf-8")
+    manifest = (sandbox.dpath / "artifacts" / CAMP / "_study" / "camp" / "_phase" / "refine" / "phase_manifest.log").read_text(encoding="utf-8")
     assert manifest.count(" --- 0-01:01:01") == 4  # all four of the phase's trials under Completed...
+    assert "Post-Render:\n\n" in manifest  # ...none of them waiting on a render...
     assert "In Progress:\n\n" in manifest and manifest.rstrip().endswith("Queued:")  # ...none in progress, none queued
     assert slurm.ledger("sbatch") == []  # no room under the session target, no work left behind: nothing submitted
     assert events(pool, job, "no-work")[0]["outlook"] == "complete"  # it left because the pool is done, and said so
@@ -121,7 +122,7 @@ def test_a_stop_request_checkpoints_and_releases_and_the_next_worker_resumes_tha
     assert queue.view(pool).outlook() == "complete"
 
 def test_the_no_progress_retry_allowance_is_not_renewed_by_a_new_session(sandbox, slurm) -> None:
-    # the campaign allows 2 consecutive attempts without progress (hardware.max_retries: the third is fatal). Session A
+    # the study allows 2 consecutive attempts without progress (hardware.max_retries: the third is fatal). Session A
     # uses up two -- one crash, one attempt that dies with the session -- so session B gets ONE, not a fresh three
     # (queue snapshots go stale at once here: the one A took at its startup, showing A alive, is not what B judges it by)
     sandbox.configure(IDLE_EXIT_S=30.0, REPLENISH_INTERVAL_S=0.5)
@@ -145,7 +146,7 @@ def test_the_no_progress_retry_allowance_is_not_renewed_by_a_new_session(sandbox
     assert "failure=Other" in (_dpath_trial(sandbox, SP) / "error.log").read_text()
     assert events(pool, job_b, "recovered")[0]["previous"]["job"] == job_a  # taken over on the scheduler's word, not on silence
     assert queue.read_state(pool, HP)["status"] == "complete"  # the rest of the phase still ran
-    assert queue.view(pool).phases == [(0, "camp", "screen", "incomplete")] and queue.view(pool).outlook() == "stuck"
+    assert queue.view(pool).phases == [(0, CAMP, "camp", "screen", "incomplete")] and queue.view(pool).outlook() == "stuck"
 
     # failed for the life of that pool, and no longer: the next chain's pool gives the trial a fresh allowance, as a
     # relaunch of campaign_runner does -- and runs nothing again that is complete
@@ -154,7 +155,7 @@ def test_the_no_progress_retry_allowance_is_not_renewed_by_a_new_session(sandbox
     assert sandbox.worker(pool_2, job_c).wait() == 0, sandbox.output(job_c)
     assert [rec["job"] for rec in sandbox.attempts(SP.key)] == [job_a, job_b, job_c, job_c, job_c]  # two more crashes, then through
     assert [rec["job"] for rec in sandbox.attempts(HP.key)] == [job_b]
-    assert queue.view(pool_2).phases == [(0, "camp", "screen", "complete")] and queue.view(pool_2).outlook() == "complete"
+    assert queue.view(pool_2).phases == [(0, CAMP, "camp", "screen", "complete")] and queue.view(pool_2).outlook() == "complete"
 
 def test_an_attempt_that_advanced_before_it_died_with_its_session_is_no_strike(sandbox, slurm) -> None:
     # session A's attempt commits a checkpoint -- A's heartbeat puts that on the pool's record -- and then dies with A.
@@ -199,7 +200,7 @@ def test_a_storage_failure_ends_the_worker_and_leaves_the_committed_checkpoint(s
 
     assert [rec["do"] for rec in sandbox.attempts()] == ["progress-crash", "storage"]  # nothing launched after the failure
     assert slurm.ledger("sbatch") == [] and slurm.ledger("scontrol", "requeue") == []  # ...and nothing submitted: it just left
-    assert "camp/screen/cub/sp/base/1" in events(pool, job_a, "storage-failed")[0]["reason"]
+    assert f"{CAMP}/camp/screen/cub/sp/base/1" in events(pool, job_a, "storage-failed")[0]["reason"]
     state = queue.read_state(pool, SP)  # a full disk is not the trial's failure: released, not counted against it
     assert (state["status"], state["owner"], state["progress"], state["stalled"]) == ("available", None, 100, 0)
     assert chkpt.progress(_dpath_trial(sandbox, SP) / "chkpts" / "in_progress") == 100  # the last committed checkpoint stands
@@ -210,9 +211,9 @@ def test_a_storage_failure_ends_the_worker_and_leaves_the_committed_checkpoint(s
 
 def test_a_chain_taken_down_is_picked_up_by_the_next_one_as_a_new_pool(sandbox, slurm) -> None:
     # `python -m job_chain_runner` run by hand, the chain taken down mid-trial (scancel: SIGTERM), and the command run
-    # again later: the second chain is a new pool that plans from the campaign's artifacts -- what was complete is not
+    # again later: the second chain is a new pool that plans from the study's artifacts -- what was complete is not
     # run again, what was interrupted is resumed from its checkpoint
-    sandbox.queue("camp")
+    sandbox.queue(CAMP)
     sandbox.script(camp_screen_cub_hp_base_1=["stop"])  # sp completes; hp then trains until it is told to stop
     job_1, job_2 = slurm.add("camp-h200"), slurm.add("camp-h200")
 
@@ -241,48 +242,48 @@ def _wait_until_owned(sandbox: Sandbox, pool, trial: Trial, job: str) -> None:
         time.sleep(0.05)
 
 def test_a_value_added_to_a_coord_list_under_a_running_chain_is_run_by_it(sandbox, slurm) -> None:
-    # config/campaigns/<name>.yaml edited while the chain trains, as it may be under campaign_runner: the session
+    # config/campaigns/CAMP/STUDY.yaml edited while the chain trains, as it may be under campaign_runner: the session
     # takes the edit up between its trials, and runs the added coord's trials in the plan's launch order -- nothing
     # that was done or under way is run again, and nothing is relaunched
-    sandbox.campaign("camp", hpo_coords=[[{"loss.sim": ["cos", "geo"]}]])
+    sandbox.study("camp", hpo_coords=[[{"loss.sim": ["cos", "geo"]}]])
     pool = sandbox.prepare("p1", "camp")
-    first = Trial("camp", "screen", "cub", "sp", "loss.sim-cos", 1)
+    first = Trial(CAMP, "camp", "screen", "cub", "sp", "loss.sim-cos", 1)
     sandbox.script(**{"camp_screen_cub_sp_loss.sim-cos_1": [{"do": "complete", "sleep": 3}]})
     job = slurm.add("vs-tunnel")
 
     proc = sandbox.worker(pool, job)
     _wait_until_owned(sandbox, pool, first, job)
-    sandbox.campaign("camp", hpo_coords=[[{"loss.sim": ["cos", "geo", "euc"]}]])  # saved while the first trial trains
+    sandbox.study("camp", hpo_coords=[[{"loss.sim": ["cos", "geo", "euc"]}]])  # saved while the first trial trains
     assert proc.wait(timeout=120) == 0, sandbox.output(job)
 
-    assert [rec["trial"].removeprefix("camp/screen/cub/") for rec in sandbox.attempts()] == \
+    assert [rec["trial"].removeprefix(f"{CAMP}/camp/screen/cub/") for rec in sandbox.attempts()] == \
         ["sp/loss.sim-cos/1", "sp/loss.sim-geo/1", "sp/loss.sim-euc/1", "hp/loss.sim-cos/1", "hp/loss.sim-geo/1", "hp/loss.sim-euc/1"]
     view = queue.view(pool)
-    assert len(view.trials) == 6 and view.outlook() == "complete" and "campaign 'camp': edit taken up" in sandbox.output(job)
+    assert len(view.trials) == 6 and view.outlook() == "complete" and f"study '{CAMP}/camp': edit taken up" in sandbox.output(job)
 
-def test_a_campaign_added_to_the_queue_under_a_running_chain_is_run_after_those_before_it(sandbox, slurm) -> None:
-    # config/campaign_queue.yaml is read as it is when the chain gets to it, as campaign_runner re-reads it after
-    # every campaign: an entry added while the first campaign runs is started once that one has nothing left to take
-    sandbox.queue("camp")
+def test_a_study_added_to_the_queue_under_a_running_chain_is_run_after_those_before_it(sandbox, slurm) -> None:
+    # the campaign queue's entries are read as they are when the chain gets to them, as campaign_runner re-reads them after
+    # every study: an entry added while the first study runs -- a yaml saved into the queued campaign's
+    # config dir -- is started once that one has nothing left to take
+    sandbox.queue(CAMP)
     sandbox.script(camp_screen_cub_sp_base_1=[{"do": "complete", "sleep": 3}])
     job = slurm.add("chain-init")
 
     proc = sandbox.start(job)
     (pool,) = sandbox.pools()
     _wait_until_owned(sandbox, pool, SP, job)
-    sandbox.campaign("later")
-    sandbox.queue("camp", "later")
+    sandbox.study("later")
     assert proc.wait(timeout=120) == 0, sandbox.output(job)
 
-    assert [rec["trial"] for rec in sandbox.attempts()] == [SP.key, HP.key, "later/screen/cub/sp/base/1", "later/screen/cub/hp/base/1"]
+    assert [rec["trial"] for rec in sandbox.attempts()] == [SP.key, HP.key, f"{CAMP}/later/screen/cub/sp/base/1", f"{CAMP}/later/screen/cub/hp/base/1"]
     view = queue.view(pool)
-    assert view.phases == [(0, "camp", "screen", "complete"), (1, "later", "screen", "complete")] and view.outlook() == "complete"
+    assert view.phases == [(0, CAMP, "camp", "screen", "complete"), (1, CAMP, "later", "screen", "complete")] and view.outlook() == "complete"
 
 def test_a_chains_sessions_need_not_have_the_same_number_of_gpus(sandbox, slurm) -> None:
     # slurm.n_gpus (1 here) is what the chain's submissions ask for, not a condition on its sessions: a chain started
-    # in a 2-GPU allocation runs, and one started later on a single GPU takes the campaign up where that left it --
+    # in a 2-GPU allocation runs, and one started later on a single GPU takes the study up where that left it --
     # the phase launched on 2 GPUs, a trial stopped there -- and finishes it
-    sandbox.queue("camp")
+    sandbox.queue(CAMP)
     sandbox.script(camp_screen_cub_sp_base_1=["stop"])
     job_a, job_b, job_c = (slurm.add("camp-h200") for _ in range(3))
 
@@ -300,7 +301,7 @@ def test_a_chains_sessions_need_not_have_the_same_number_of_gpus(sandbox, slurm)
     assert "needs a GPU" in sandbox.output(job_c) and len(list((sandbox.dpath / "_job_chain").iterdir())) == 2
 
 def test_a_chain_is_not_started_off_pace_nor_a_second_time_by_a_requeued_job(sandbox, slurm) -> None:
-    sandbox.queue("camp")
+    sandbox.queue(CAMP)
     job = slurm.add("camp-h200")
 
     assert sandbox.start(job, SLURM_CLUSTER_NAME="hipergator").wait() != 0
@@ -338,11 +339,11 @@ def test_a_full_disk_never_turns_into_a_chain_of_sessions(sandbox, slurm) -> Non
     # starts and claims), every trial's checkpoint fails (exit 74), no session tells another (nothing of it is on
     # record pool-wide), and sessions already queued when the first one fails start regardless. What stops the chain
     # is the continuation budget: every submission took a unit first, and no checkpoint ever put one back
-    sandbox.campaign("camp", n_trials_screen=3)  # 6 trials: demand never runs out
+    sandbox.study("camp", n_trials_screen=3)  # 6 trials: demand never runs out
     sandbox.configure(max_jobs=3, spawn_size=2, REPLENISH_INTERVAL_S=0.5)
     budget = make_cfg(max_jobs=3).continuation_budget
     sandbox.script(default={"do": "storage", "sleep": 1.5})
-    sandbox.queue("camp")
+    sandbox.queue(CAMP)
     first = slurm.add("camp-h200")
 
     proc = sandbox.start(first)
@@ -417,7 +418,7 @@ def test_a_departing_worker_asks_for_a_successor_whenever_it_leaves_work_behind(
         assert queue.release(pool, SP, token, "complete") is True
         if left == "nothing":  # ...and its phase is closed out: the pool is done
             q = json.loads(pool.fpath_queue.read_text())
-            q["campaigns"][0]["phases"]["screen"]["final"] = "complete"
+            q["studies"][0]["phases"]["screen"]["final"] = "complete"
             pool.fpath_queue.write_text(json.dumps(q))
 
     worker.request_stop("deadline")
@@ -512,7 +513,7 @@ def test_only_a_trial_its_own_attempt_completes_refills_the_budget(worker, tmp_p
     # completes is what refills it
     pool = worker.pool
     monkeypatch.setattr(cr, "paths", {**cr.paths, "artifacts": tmp_path / "artifacts"})
-    dpath_trial = cr._dpath_coord(cr._dpath_phase("camp", "screen"), "cub", "sp", "base") / "_trial" / "1"
+    dpath_trial = cr._dpath_coord(cr._dpath_phase(CAMP, "camp", "screen"), "cub", "sp", "base") / "_trial" / "1"
     dpath_trial.mkdir(parents=True)
     (dpath_trial / "trial_metadata.json").write_text(json.dumps({"complete": found_complete, "render_owed": False}))
     monkeypatch.setattr(plan, "launch", lambda pool, trial: SimpleNamespace(dpath_trial=dpath_trial, max_retries=1))

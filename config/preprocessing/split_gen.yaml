@@ -1,4 +1,4 @@
-# Read by the preprocessing pipeline (preprocessing/<dataset>/split_gen.py), which runs before any
+# Read by the preprocessing pipeline (preprocessing/DATASET/split_gen.py), which runs before any
 # campaign exists -- never part of a campaign snapshot.
 
 seed: 42

@@ -490,7 +490,7 @@ def _write_group_metrics(dpath_selected, scores_grp: dict, macro: dict | None = 
     # absent -- a curve whose selected point is the coord's first trial's score), for tests to
     # overwrite when they assert on them.
     macro = scores_grp if macro is None else macro
-    dpath_trial = dpath_selected.parent.parent  # <coord>/_trial/<n>/eval/sel
+    dpath_trial = dpath_selected.parent.parent  # COORD/_trial/TRIAL_IDX/eval/sel
     dpath_coord = dpath_trial.parents[1]
     for group_key, grp in (("native", scores_grp), ("native_macro", macro), ("joint", scores_grp), ("joint_macro", macro)):
         _scores_file(dpath_selected, group_key).write_text(json.dumps(grp))
@@ -625,7 +625,7 @@ def test_update_arm_metrics_writes_pngs(tmp_path, monkeypatch) -> None:
 
 
 def test_update_arm_metrics_rows_and_curves(tmp_path, monkeypatch) -> None:
-    # grid contents: a 'Coord' key column, one row per coord with local trials (campaign order), their
+    # grid contents: a 'Coord' key column, one row per coord with local trials (study order), their
     # mAP scores; the convergence plot overlays those coords' mean curves, the winner being
     # the highest mean at its own selected checkpoint (b: 0.60 at chkpt 2 -- a peaks earlier but lower)
     for coord, base in (("a", 0.40), ("b", 0.60)):
@@ -870,7 +870,7 @@ def _write_complete_trial(dpath_phase, dataset, arm, coord, trial, base) -> None
 
 
 def test_update_arm_metrics_mirrors_the_best_coords_learning_curves(tmp_path, monkeypatch) -> None:
-    # a complete arm gets arm_summary/best_coord/<n>/{learning_curves,eval/{best,sel}}/, a copy of its BEST coord's per-trial
+    # a complete arm gets arm_summary/best_coord/TRIAL_IDX/{learning_curves,eval/{best,sel}}/, a copy of its BEST coord's per-trial
     # learning curves and selected evals -- highest across-trial mean Native mAP comp All, b's 0.60/0.70 over a's 0.40/0.50 --
     # one dir per trial, whole (scores.png, viz/ stills included), with the losing coord's curves nowhere in it; built beside the mirror and renamed in, so a stray tmp dir (a rebuild killed mid-copy) is cleared
     dpath_phase = tmp_path / "screen"
@@ -1028,7 +1028,7 @@ def test_update_scale_convergence_writes_per_trial_and_agg_figures(tmp_path, mon
 def test_update_scale_convergence_curves_and_gate(tmp_path, monkeypatch) -> None:
     # a trial's figure draws that trial per coord on the epoch axis, unbanded; the agg one the mean over the
     # coord's trials with a spread band (flat for a lone trial); a coord with no completed trial at a trial number
-    # is left out of that trial's figure; the lines keep campaign coord order and each one's colour key is its
+    # is left out of that trial's figure; the lines keep study coord order and each one's colour key is its
     # coord's lr.init. An arm whose coords don't declare both lr.init and loss.logits.scale.init (mp: lr.init
     # alone) gets no figure at all
     dpath_phase = tmp_path / "screen"
@@ -1158,7 +1158,7 @@ def test_update_coord_strips_rows_and_aggregation(tmp_path, monkeypatch) -> None
     # a trial's figure draws that trial per coord, unbanded, over its bound trio, on an epoch axis rebuilt
     # from the recorded sample volume / n_epochs; the agg one draws the mean over the coord's trials with a
     # spread band on the scale line and no bound trio at all. A coord with no completed trial at a trial
-    # number is left out of that trial's figure; the strips keep campaign coord order. Each strip's caption
+    # number is left out of that trial's figure; the strips keep study coord order. Each strip's caption
     # score is its Native mAP composite All as the scores table prints it: the trial's own on a trial's
     # figure, the mean ± spread over the coord's trials on the agg one. The bold coord is the agg figure's
     # best by that mean and a trial figure's best in that trial -- not necessarily the same coord
@@ -1306,7 +1306,7 @@ def test_render_strips_caption_names_score_and_bolds_the_best(tmp_path, monkeypa
 
 
 def test_strip_blocks_group_by_the_coords_top_level_dimension() -> None:
-    # combo-group names join with '_' and the campaign crosses the first group slowest, so the component
+    # combo-group names join with '_' and the study crosses the first group slowest, so the component
     # before the first '_' is the coarsest sweep the names carry: one block per LR here
     strips = [(coord,) for coord in ("LR-1e-5_Alpha-100", "LR-1e-5_Alpha-10", "LR-2e-5_Alpha-100")]
 
@@ -1435,7 +1435,7 @@ def test_update_dataset_metrics_writes_pngs(tmp_path, monkeypatch) -> None:
 def test_update_dataset_metrics_arms_use_best_coord_per_arm(tmp_path, monkeypatch) -> None:
     # each arm at its best coord for THIS dataset, per group -- the coord with the highest mean
     # comp.map.all (a: c0 60 > c1 40; b: c1 50 > c0 30), whatever its comp.acc.i2t (a's c1 and b's c0 lead
-    # there) -- ties to the first coord in campaign order (c: both 0.50 -> c0). The convergence plot overlays those picks' curves.
+    # there) -- ties to the first coord in study order (c: both 0.50 -> c0). The convergence plot overlays those picks' curves.
     vals = {  # (arm, coord) -> (map all, acc i2t)
         ("a", "c0"): (0.60, "0.20"), ("a", "c1"): (0.40, "0.80"),
         ("b", "c0"): (0.30, "0.70"), ("b", "c1"): (0.50, "0.10"),
@@ -1464,7 +1464,7 @@ def test_update_dataset_metrics_arms_use_best_coord_per_arm(tmp_path, monkeypatc
 def test_pick_best_coords_by_native_map_all(tmp_path, monkeypatch) -> None:
     # the refine phase's selection: per (arm, dataset), the planned coord with the highest across-trial mean Native
     # mAP composite All -- group native: a's c1 has the higher acc and the higher native_macro
-    # mAP, but c0 wins on native comp.map.all (60 > 40); ties go to the first coord in campaign order (b: 50 =
+    # mAP, but c0 wins on native comp.map.all (60 > 40); ties go to the first coord in study order (b: 50 =
     # 50 -> c0); a coord is a candidate only where it has completed trials (a on leps: c1 alone); an arm with
     # none there (b on leps) or anywhere (planned "c") gets no entry
     vals = {  # (arm, coord, dataset) -> (map all, acc i2t)
@@ -1503,7 +1503,7 @@ def test_pick_best_coords_sees_a_trial_this_node_last_saw_unfinished(tmp_path, m
 
 def test_phase_matrix_drives_sweeps_and_rows(tmp_path, monkeypatch) -> None:
     # the phase's planned matrix -- not arms x coords -- is what the sweep gate and table rows key off: in a
-    # refine-shaped tree each arm has one planned coord (sp: c0, mp: c1; "c2" is a campaign coord planned nowhere
+    # refine-shaped tree each arm has one planned coord (sp: c0, mp: c1; "c2" is a study coord planned nowhere
     # here), so a trial's sweep closes once THOSE have completed, and the tables carry only those rows
     matrix = {"cub": {"sp": ["c0"], "mp": ["c1"]}}
     _write_meta(tmp_path, ["sp", "mp"], ["c0", "c1", "c2"], ["cub"], matrix)
@@ -1612,13 +1612,14 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
         return [[c.value for c in row] for row in ws.iter_rows()]
 
     grid = rows_as_lists()
-    # campaign banner ("<parent-dir> - <campaign> (<eval group name>)") + blank row, then the dataset tables, then the
+    # study banner ("<parent-dir> - CAMP/STUDY (<eval group name>)") + blank row, then the dataset tables, then the
     # always-on cross-dataset mean table (one row per arm) at the bottom. "mp" (no completed
     # trials anywhere) gets no rows; "hp" completed only in cub, so the Lepidoptera table still gets its
     # blank "-" row. mean cells are point values (no spread), unlike the per-dataset "± spread".
-    # (the banner names the campaign, the phase dir's parent -- here tmp_path stands in for the phase dir)
-    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parent.parent.name} (Native; mean ± STD)"
-    assert grid[1][:8] == [None] * 8  # blank row below the campaign banner
+    # (the banner names the campaign and the study off the phase dir's path, CAMP/_study/STUDY/_phase/PHASE --
+    # here tmp_path stands in for the phase dir)
+    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± STD)"
+    assert grid[1][:8] == [None] * 8  # blank row below the study banner
     assert grid[2][0] == "CUB"
     assert grid[3][:8] == ["Arm", "Coord", "All", "ID", "OOD", "I2T", "I2I", "T2I"]
     assert grid[4][:3] == ["hp", "c0 (2)", "55.00 ± 7.07"]  # hp: 2 trials, at its cub pick
@@ -1631,7 +1632,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     assert grid[12][:8] == ["hp", "-", "55.00", "57.00", "56.00", "58.00", "59.00", "60.00"]  # the pick is per dataset: '-'
     assert not any(v in ("mp", "mp (0)") for r in grid for v in r)
     # per-trial blocks to the right, one blank separator column apart; "trial <n>" labels sit in the
-    # campaign-banner row; trial blocks have no Mean table and their dataset tables sit in the same
+    # study-banner row; trial blocks have no Mean table and their dataset tables sit in the same
     # rows as the aggregate block's (dataset tables lead everywhere), with plain key cells (no
     # counts), that trial's raw values, and "-" where the trial hasn't completed
     assert grid[0][9] == "trial 1"
@@ -1659,7 +1660,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     assert ws.cell(row=3, column=1).border.top.color.rgb[-6:] == "000000"
     assert ws.cell(row=3, column=8).border.right.color.rgb[-6:] == "000000"  # banner's far merged edge
     assert ws.cell(row=5, column=3).border.left.color.rgb[-6:] == "000000"  # data cell
-    # campaign + table titles are left-aligned in their cells
+    # study + table titles are left-aligned in their cells
     assert ws.cell(row=1, column=1).alignment.horizontal == "left"
     assert ws.cell(row=3, column=1).alignment.horizontal == "left"
     # key cells are left-aligned; the key headers and score cells stay centered
@@ -1674,7 +1675,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     # 2nd sheet: the accuracy analog (single I2T column per table), same layout/row order.
     # hp's cub trials have acc i2t 56.00/66.00 -> mean 61.00 (± 7.07 in the per-dataset table).
     agrid = [[c.value for c in row] for row in wb["Acc"].iter_rows()]
-    assert agrid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parent.parent.name} (Native; mean ± STD)"
+    assert agrid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± STD)"
     assert agrid[2][0] == "CUB"
     assert agrid[3][:3] == ["Arm", "Coord", "I2T"]
     assert agrid[4][:3] == ["hp", "c0 (2)", "61.00 ± 7.07"]
@@ -1694,7 +1695,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     # like the scores (the Mean table's point means, the trial blocks' single-trial cells), with no shading
     assert wb.sheetnames == ["mAP", "Acc", "scale", "logscale", "HW"]
     sgrid = [[c.value for c in row] for row in wb["scale"].iter_rows()]
-    assert sgrid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parent.parent.name} (Native; mean ± STD)"
+    assert sgrid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± STD)"
     assert sgrid[2][0] == "CUB"
     assert sgrid[3][:6] == ["Arm", "Coord", "Init", "Sel", "Best", "Final"]
     assert sgrid[4][:6] == ["hp", "c0 (2)", "10.00 ± 0.00", "10.00 ± 0.00", "10.00 ± 0.00", "10.00 ± 0.00"]
@@ -1711,7 +1712,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     # 5th sheet: the hardware analog, same layout/row order with the hw readings as columns (the
     # Mean table appends the crash totals); values asserted in test_update_phase_metrics_hw_sheet
     hgrid = [[c.value for c in row] for row in wb["HW"].iter_rows()]
-    assert hgrid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parent.parent.name} (Native; mean ± STD)"
+    assert hgrid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± STD)"
     assert hgrid[2][0] == "CUB"
     assert hgrid[3][:7] == ["Arm", "Coord", "Time Trial", "Mean Time Train", "Mean Time Eval", "Peak RAM", "Peak VRAM"]
     assert hgrid[4][:2] == ["hp", "c0 (2)"]
@@ -1727,7 +1728,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
 
 def test_update_phase_metrics_arm_coords_layout(tmp_path, monkeypatch) -> None:
     # the armcoords workbooks key every table by two columns, 'Arm' + 'Coord' (the trial count on the
-    # coord cell), one row per (arm, coord) with a completed trial somewhere, in campaign order (arms,
+    # coord cell), one row per (arm, coord) with a completed trial somewhere, in study order (arms,
     # then coords within each); every block sits one column further right accordingly, and the mAP
     # sheet's banner title spans both key columns ahead of the group headers
     for (arm, coord), base in ((("hp", "c0"), 0.50), (("hp", "c1"), 0.60), (("mp", "c1"), 0.40)):
@@ -1801,7 +1802,7 @@ def test_update_phase_metrics_bold_high(tmp_path, monkeypatch) -> None:
     report.update_phase_metrics(_EVAL_GROUPS, _stats(bold_high=True))
 
     ws = load_workbook(_fpath_wb(tmp_path, "arms")).active
-    # campaign banner + blank row, then the CUB table first: banner row 3, header row 4, arm rows
+    # study banner + blank row, then the CUB table first: banner row 3, header row 4, arm rows
     # 5/6/7 = hp/mp/sp; score cols C..H = All/ID/OOD/I2T/I2I/T2I (the Mean table sits at the bottom)
     assert ws.cell(row=3, column=1).value == "CUB"
     assert ws.cell(row=4, column=1).value == "Arm"
@@ -1820,11 +1821,11 @@ def test_update_phase_metrics_bold_high(tmp_path, monkeypatch) -> None:
 
 
 def test_update_phase_metrics_per_group_files(tmp_path, monkeypatch) -> None:
-    # one workbook per eval group under phase_summary/{armcoords,arms}/, named by campaign, phase and kind
-    # (native's <campaign>_<phase>-<kind>.xlsx, the rest's secondary/<campaign>_<phase>-<kind>_<group>.xlsx), each
+    # one workbook per eval group under phase_summary/{armcoords,arms}/, named by campaign, study, phase and kind
+    # (native's CAMP_STUDY_PHASE-<kind>.xlsx, the rest's secondary/CAMP_STUDY_PHASE-<kind>_GROUP.xlsx), each
     # reading its own comp map: native_macro's <- the best-checkpoint secondary/scores_native-macro.json, not the
     # (different) standard values
-    dpath_phase = tmp_path / "camp" / "_phase" / "screen"
+    dpath_phase = tmp_path / "camp" / "_study" / "study" / "_phase" / "screen"
     dpath_selected = _dpath_coord(dpath_phase, "cub", "hp", "c0") / "_trial" / "1" / "eval" / "sel"
     dpath_selected.mkdir(parents=True)
     _write_group_metrics(
@@ -1842,21 +1843,22 @@ def test_update_phase_metrics_per_group_files(tmp_path, monkeypatch) -> None:
     for kind in ("armcoords", "arms"):
         dpath_perf = dpath_stats / kind
         assert sorted(p.relative_to(dpath_perf).as_posix() for p in dpath_perf.rglob("*.xlsx")) == [
-            f"camp_screen-{kind}.xlsx", f"secondary/camp_screen-{kind}_joint-macro.xlsx",
-            f"secondary/camp_screen-{kind}_joint.xlsx", f"secondary/camp_screen-{kind}_native-macro.xlsx",
+            f"camp_study_screen-{kind}.xlsx", f"secondary/camp_study_screen-{kind}_joint-macro.xlsx",
+            f"secondary/camp_study_screen-{kind}_joint.xlsx", f"secondary/camp_study_screen-{kind}_native-macro.xlsx",
         ]
-    ws = load_workbook(dpath_stats / "arms" / "camp_screen-arms.xlsx").active
+    ws = load_workbook(dpath_stats / "arms" / "camp_study_screen-arms.xlsx").active
+    assert ws.cell(row=1, column=1).value == f"{paths['root'].parent.name} - camp/study (Native; mean ± STD)"
     assert ws.cell(row=4, column=3).value == "All"
     assert [ws.cell(row=5, column=c).value for c in (1, 2, 3)] == ["hp", "c0 (1)", "50.00"]
-    ws_macro = load_workbook(dpath_stats / "arms" / "secondary" / "camp_screen-arms_native-macro.xlsx").active
+    ws_macro = load_workbook(dpath_stats / "arms" / "secondary" / "camp_study_screen-arms_native-macro.xlsx").active
     assert ws_macro.cell(row=5, column=3).value == "30.00"  # macro, not standard's 50.00
-    ws_ac = load_workbook(dpath_stats / "armcoords" / "secondary" / "camp_screen-armcoords_native-macro.xlsx").active
+    ws_ac = load_workbook(dpath_stats / "armcoords" / "secondary" / "camp_study_screen-armcoords_native-macro.xlsx").active
     assert [ws_ac.cell(row=5, column=c).value for c in (1, 2, 3)] == ["hp", "c0 (1)", "30.00"]
 
 
 def test_update_phase_metrics_accuracy_sheet_at_the_selected_checkpoint(tmp_path, monkeypatch) -> None:
     # BOTH sheets source the selected (best-mAP) checkpoint: the accuracy sheet holds the acc scores
-    # AT that checkpoint; the banner names the campaign and eval group
+    # AT that checkpoint; the banner names the study and eval group
     dpath_selected = _dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / "1" / "eval" / "sel"
     dpath_selected.mkdir(parents=True)
     _write_group_metrics(dpath_selected, _scores_grp(_comp(0.50)))  # selected checkpoint: mAP All 50.00, acc I2T 56.00
@@ -1869,7 +1871,7 @@ def test_update_phase_metrics_accuracy_sheet_at_the_selected_checkpoint(tmp_path
     wb = load_workbook(_fpath_wb(tmp_path, "arms"))
     grid = [[c.value for c in r] for r in wb.active.iter_rows()]
     agrid = [[c.value for c in r] for r in wb["Acc"].iter_rows()]
-    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parent.parent.name} (Native; mean ± STD)"
+    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± STD)"
     assert agrid[0][0] == grid[0][0]
     assert grid[4][:3] == ["hp", "c0 (1)", "50.00"]   # mAP at the selected checkpoint
     assert agrid[4][:3] == ["hp", "c0 (1)", "56.00"]  # acc at the selected checkpoint
@@ -1885,7 +1887,7 @@ def _full_comp(all_v: float, acc_v: str = "0.10") -> dict:
 
 def test_update_phase_metrics_ordered_per_sheet_metric(tmp_path, monkeypatch) -> None:
     # ordered=True: each sheet orders its rows by its own metric's Mean-table first column, so the
-    # two sheets may disagree. Campaign order is [a, b]; mAP mean-All gives a=mean(20,40)=30.00 <
+    # two sheets may disagree. Study order is [a, b]; mAP mean-All gives a=mean(20,40)=30.00 <
     # b=mean(40,40)=40.00 -> mAP sheet flips to [b, a], while acc mean-I2T gives a=80.00 > b=20.00
     # -> accuracy sheet keeps [a, b].
     for arm, acc_v, cub_all, leps_all in (("a", "0.80", 0.20, 0.40), ("b", "0.20", 0.40, 0.40)):
@@ -1901,7 +1903,7 @@ def test_update_phase_metrics_ordered_per_sheet_metric(tmp_path, monkeypatch) ->
 
     wb = load_workbook(_fpath_wb(tmp_path, "arms"))
     grid = [[c.value for c in r] for r in wb.active.iter_rows()]
-    # campaign banner + blank row, then the dataset tables (Mean at the bottom); rows ordered
+    # study banner + blank row, then the dataset tables (Mean at the bottom); rows ordered
     # by the mean table's "All" column -> b before a
     assert grid[2][0] == "CUB"
     assert grid[3][:8] == ["Arm", "Coord", "All", "ID", "OOD", "I2T", "I2I", "T2I"]
@@ -1939,8 +1941,8 @@ def _fill_rgb(ws, row, col):
 
 
 def test_update_phase_metrics_heatmap(tmp_path, monkeypatch) -> None:
-    # heatmap=True: value/100 maps to white->#4caf50 over a fixed range, regardless of the column's
-    # other cells; 20/50/80 -> #dbefdc / #a6d7a8 / #70bf73. One dataset, so the Mean "All" column
+    # heatmap=True: value/100 maps to white->#ff5533 over a fixed range, regardless of the column's
+    # other cells; 20/50/80 -> #ffddd6 / #ffaa99 / #ff775c. One dataset, so the Mean "All" column
     # mirrors the values and is shaded too; "d" (no completed trials anywhere) gets no row at all.
     for arm, all_v in (("a", 0.20), ("b", 0.50), ("c", 0.80)):
         dpath_selected = _dpath_coord(tmp_path, "cub", arm, "c0") / "_trial" / "1" / "eval" / "sel"
@@ -1953,19 +1955,19 @@ def test_update_phase_metrics_heatmap(tmp_path, monkeypatch) -> None:
     report.update_phase_metrics(_EVAL_GROUPS, _stats(heatmap=True))
 
     ws = load_workbook(_fpath_wb(tmp_path, "arms")).active
-    # campaign banner + blank row; CUB table first: banner row 3, header row 4, "All" column is col C,
+    # study banner + blank row; CUB table first: banner row 3, header row 4, "All" column is col C,
     # arm rows 5/6/7 = a/b/c
     assert ws.cell(row=8, column=1).value is None  # spacer right after c -> no "d" row
-    assert _fill_rgb(ws, 5, 3) == "DBEFDC"  # 20 -> t=0.20
-    assert _fill_rgb(ws, 6, 3) == "A6D7A8"  # 50 -> t=0.50
-    assert _fill_rgb(ws, 7, 3) == "70BF73"  # 80 -> t=0.80
+    assert _fill_rgb(ws, 5, 3) == "FFDDD6"  # 20 -> t=0.20
+    assert _fill_rgb(ws, 6, 3) == "FFAA99"  # 50 -> t=0.50
+    assert _fill_rgb(ws, 7, 3) == "FF775C"  # 80 -> t=0.80
     # the trailing Mean table is shaded too (arm rows 11/12/13)
-    assert _fill_rgb(ws, 11, 3) == "DBEFDC"
-    assert _fill_rgb(ws, 13, 3) == "70BF73"
+    assert _fill_rgb(ws, 11, 3) == "FFDDD6"
+    assert _fill_rgb(ws, 13, 3) == "FF775C"
     # key cells never shade (both workbooks' coord column included)
     assert _fill_rgb(ws, 5, 2) == "EAEAEA"
     ws = load_workbook(_fpath_wb(tmp_path, "armcoords")).active
-    assert _fill_rgb(ws, 5, 2) == "EAEAEA" and _fill_rgb(ws, 5, 3) == "DBEFDC"
+    assert _fill_rgb(ws, 5, 2) == "EAEAEA" and _fill_rgb(ws, 5, 3) == "FFDDD6"
 
 
 def test_update_phase_metrics_shades_killed_rows_yellow(tmp_path, monkeypatch) -> None:
@@ -1992,11 +1994,11 @@ def test_update_phase_metrics_shades_killed_rows_yellow(tmp_path, monkeypatch) -
     assert grid[4][:3] == ["a", "c0 (2, 1 killed)", "20.00 ± 0.00"]
     assert grid[5][:3] == ["b", "c0 (1)", "80.00"]
     assert _fill_rgb(ws, 5, 3) == report._KILLED_HEX and _fill_rgb(ws, 5, 8) == report._KILLED_HEX
-    assert _fill_rgb(ws, 6, 3) == "70BF73"
-    assert _fill_rgb(ws, 10, 3) == report._KILLED_HEX and _fill_rgb(ws, 11, 3) == "70BF73"
+    assert _fill_rgb(ws, 6, 3) == "FF775C"
+    assert _fill_rgb(ws, 10, 3) == report._KILLED_HEX and _fill_rgb(ws, 11, 3) == "FF775C"
     # trial blocks (one blank separator column past the 8-column aggregate block): trial 1 first
     assert grid[2][9] == "CUB" and grid[4][9:12] == ["a", "c0", "20.00"]
-    assert _fill_rgb(ws, 5, 12) == "DBEFDC"  # trial 1's a survived: the ramp
+    assert _fill_rgb(ws, 5, 12) == "FFDDD6"  # trial 1's a survived: the ramp
     assert _fill_rgb(ws, 5, 21) == report._KILLED_HEX  # trial 2's a was killed
     assert _fill_rgb(ws, 6, 21) is None  # trial 2 never ran b: '-' stays unshaded
 
@@ -2133,7 +2135,7 @@ def test_update_phase_metrics_supp_n_shot(tmp_path, monkeypatch) -> None:
     # supp_scores.n_shot appends one column per ID-partition n-shot bucket to the right of every
     # table (after the primitive columns when both are on): the bucket's composite mAP on the mAP
     # sheet (under an 'N-Shot Scores' group header), its I2T accuracy on the accuracy sheet. Bucket
-    # names come from the eval files, merged in their order: leps (first in campaign order) lacks
+    # names come from the eval files, merged in their order: leps (first in study order) lacks
     # few-shot (no classes there, as on the dev split), cub has all three -> [few, med, many]; the
     # absent bucket renders "-" in leps's rows and is left out of the Mean (cub's value alone).
     for dataset, nshot in (("leps", _NSHOT_NO_FEW), ("cub", _NSHOT_FULL)):
@@ -2242,7 +2244,7 @@ def test_update_phase_metrics_overrides_bands(tmp_path, monkeypatch) -> None:
     merged = {str(m) for m in ws.merged_cells.ranges}
     # bands: Arm Overrides (2 params) at A..B + separator C, Coord Overrides (1 param) at D + separator E;
     # the score blocks start at F. 4 rows (hp/lo, hp/hi, mp/lo, mp/hi): CUB table rows 5..8, Mean banner row 10
-    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parent.parent.name} (Native; mean ± STD)"  # campaign banner stays top-left
+    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± STD)"  # study banner stays top-left
     assert grid[2][5] == "CUB"
     assert grid[3][5:7] == ["Arm", "Coord"]
     assert grid[9][5] == "Mean"
@@ -2412,11 +2414,11 @@ def test_update_phase_metrics_arms_workbook_picks_best_coord_per_dataset(tmp_pat
 
 
 def test_update_phase_metrics_hw_sheet(tmp_path, monkeypatch) -> None:
-    # the always-on 3rd sheet, "HW", mirrors the score sheets' layout (campaign
+    # the always-on 3rd sheet, "HW", mirrors the score sheets' layout (study
     # banner, per-dataset tables + Mean table, per-trial blocks, overrides bands, mAP-sheet row order)
     # with per-trial readings from trial_metadata.json as columns, meaned over the same trials as the
     # score tables, rounded to the nearest int. Dataset tables mean that dataset's completed trials
-    # ("<arm> (n)" labels, "-" row where an arm has none), trial-block tables carry that trial's single
+    # ("ARM (n)" labels, "-" row where an arm has none), trial-block tables carry that trial's single
     # trial, and the Mean table means the per-dataset trial means across datasets -- hp's cub trial
     # times (100.4, 200.4) mean to 150.4, then with leps's 350.0 -> 250.2 -> "250" (a pooled per-trial
     # mean would give 217: the two-level aggregation matters) -- plus the Total Crashes RAM/VRAM/Other
@@ -2467,13 +2469,13 @@ def test_update_phase_metrics_hw_sheet(tmp_path, monkeypatch) -> None:
     # overrides band at A..B + separator C; aggregate block at D -- dataset tables 7 wide (D..J),
     # the Mean table 10 (D..M, crash columns appended), so the block spans D..M and trial 1 starts
     # one separator later at O
-    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parent.parent.name} (Native; mean ± STD)"
+    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± STD)"
     assert grid[12][0] == "Arm Overrides"
     assert "A13:B13" in merged
     assert grid[13][:2] == ["loss.blend.lambda", "loss.loss1.targ"]
     assert grid[14][:2] == ["0.3", "-"]
     assert grid[15][:2] == ["-", "mp"]
-    # CUB table: merged title banner, Arm + Coord (the dataset's pick) + hw header, '<coord> (n)'
+    # CUB table: merged title banner, Arm + Coord (the dataset's pick) + hw header, 'COORD (n)'
     # labels; hp means its 2 cub trials, mp its 1
     assert grid[2][3] == "CUB"
     assert "D3:J3" in merged
@@ -2530,7 +2532,7 @@ def test_update_phase_metrics_hw_sheet(tmp_path, monkeypatch) -> None:
 
 
 def _write_test_scores(dpath_trial, scores_grp, chkpt, macro=None) -> None:
-    """A test-scored trial's per-group score files (_trial/<n>/eval/sel/ scores.json + secondary/scores_<group>.json), the shape test.py
+    """A test-scored trial's per-group score files (_trial/TRIAL_IDX/eval/sel/ scores.json + secondary/scores_GROUP.json), the shape test.py
     writes: the group's scores subtree, the same one standing in for both standard groups (and `macro` for the macro
     ones); plus the coord's config.json copy carrying `chkpt` as chkpt_stop (the saved checkpoint index the tables show)."""
     macro = scores_grp if macro is None else macro
@@ -2540,8 +2542,8 @@ def _write_test_scores(dpath_trial, scores_grp, chkpt, macro=None) -> None:
 
 
 def test_update_test_stats_writes_stacked_tables_with_chkpt_column(tmp_path, monkeypatch) -> None:
-    # one workbook per eval group under <test dir>/phase_summary/arms/ (<campaign>_test-arms.xlsx,
-    # secondary/<campaign>_test-arms_<group>.xlsx), laid out like the campaign
+    # one workbook per eval group under <test dir>/phase_summary/arms/ (CAMP_STUDY_test-arms.xlsx,
+    # secondary/CAMP_STUDY_test-arms_GROUP.xlsx), laid out like the study
     # armcoords workbooks -- score sheets of stacked per-dataset tables + Mean table + per-trial
     # blocks -- but with a third 'Chkpt' key column (the combo's saved-checkpoint index) and no
     # 'HW' sheet. hp/c0 has 2 scored cub trials (chkpt 7) and none in leps (blank
@@ -2561,7 +2563,7 @@ def test_update_test_stats_writes_stacked_tables_with_chkpt_column(tmp_path, mon
     assert wb.sheetnames == ["mAP", "Acc"]  # no hardware sheet: test runs no training
     ws = wb.active
     grid = [[c.value for c in row] for row in ws.iter_rows()]
-    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parent.parent.name} (Native; test; mean ± STD)"
+    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; test; mean ± STD)"
     assert grid[2][0] == "CUB"
     assert grid[3][:9] == ["Arm", "Coord", "Chkpt", "All", "ID", "OOD", "I2T", "I2I", "T2I"]
     assert grid[4][:4] == ["hp", "c0 (2)", "7", "55.00 ± 7.07"]
@@ -3309,7 +3311,7 @@ def test_sim_grad_entropy_figure_panels_blocks_and_marks(tmp_path, monkeypatch) 
 
 def test_update_test_best_coord_mirrors_the_picks_test_evals(tmp_path, monkeypatch) -> None:
     # the test tree's mirror: every trial of the arm's one coord (its trainval pick) has its eval/sel/ -- score
-    # files + viz/ stills, not the viz/cache/ the stills are drawn from -- copied to arm_summary/best_coord/<n>/eval/sel/,
+    # files + viz/ stills, not the viz/cache/ the stills are drawn from -- copied to arm_summary/best_coord/TRIAL_IDX/eval/sel/,
     # with no selection or completeness gate; rebuilt from scratch, so a stale entry (a prior mirror's dir) goes
     dpath_phase = tmp_path / "test"
     dpath_phase.mkdir()

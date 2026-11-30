@@ -1,6 +1,6 @@
-# FROZEN at campaign launch, into artifacts/<campaign>/_phase/screen/cfg_baseline.json --
+# FROZEN at campaign launch, into artifacts/CAMP/cfg_baseline.json --
 # edits never reach an existing campaign; the `param` / `param_value` / `universal_value` tables name its
-# arm / coord DIRECTORIES, so a campaign keeps the ones it launched with and its names can never shift.
+# arm / coord DIRECTORIES, so a campaign keeps the ones it launched with and its studies' names can never shift.
 # EXCEPTIONS, both read live (once per process at import): `config.file` below, because it maps config files
 # to the cfg keys the CURRENT code injects them under -- it must track the code, not the campaign -- and
 # `eval_groups`, whose aliases are display labels only (no artifact is named from them), so relabelling one
@@ -9,7 +9,7 @@
 # Name mappings, all of the same shape: anything without an alias passes through verbatim.
 #
 # `config.file` maps a config file stem to the cfg key its contents live under -- the prefix every dot-path
-# (a campaign's overrides, dev.yaml's, model_specific.yaml's) reaches them through; an unlisted file's key is
+# (a study's overrides, dev.yaml's, model_specific.yaml's) reaches them through; an unlisted file's key is
 # its stem, and train.yaml's fields alone carry no prefix. Either spelling addresses a field
 # (hardware.mixed_prec == hw.mixed_prec): a leading stem is mapped to its alias at the boundary
 # (utils.config.canonical_key_path), so everything downstream sees the alias.
@@ -17,7 +17,7 @@
 # `eval_groups` names the eval groups (reporting.yaml's `eval`) wherever they are reported -- stats table
 # and workbook titles/banners, learning-curve plot titles, the eval printout's section headers. The group
 # KEY still places every artifact file (native's plain-named, e.g. scores.json / coord_summary/scores_agg.json;
-# every other group's under secondary/, e.g. secondary/scores_<group>.json), so an alias can be changed freely.
+# every other group's under secondary/, e.g. secondary/scores_GROUP.json), so an alias can be changed freely.
 #
 # The rest name arm / coord names built from `ablation_arms` / `hpo_coords` keys/values (derived names
 # for unnamed items, and combo-list name components): keys map through `param` and values through

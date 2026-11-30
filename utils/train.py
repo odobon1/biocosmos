@@ -15,7 +15,7 @@ from utils.utils import (
     save_json,
     load_json,
     update_json,
-    utc_now,
+    central_now,
 )
 from utils import chkpt
 from utils.paths import paths
@@ -292,13 +292,13 @@ class TrialData:
 
 
 def dpath_eval_seq(dpath_trial):
-    """A trial's eval sequence dir, <trial>/eval/all/: one subdir per checkpoint index, named by the index
-    (0 = the base eval, then 1..n_chkpts); the selection copies sit beside it, in <trial>/eval/{sel,best}/."""
+    """A trial's eval sequence dir, TRIAL_IDX/eval/all/: one subdir per checkpoint index, named by the index
+    (0 = the base eval, then 1..n_chkpts); the selection copies sit beside it, in TRIAL_IDX/eval/{sel,best}/."""
     return dpath_trial / "eval" / "all"
 
 def fpath_eval_scores(dpath_eval, group_key):
     """An eval dir's score file for eval group `group_key`: scores.json for native,
-    secondary/scores_<group>.json for the rest (utils.config.group_path)."""
+    secondary/scores_GROUP.json for the rest (utils.config.group_path)."""
     return group_path(dpath_eval, group_key, "scores", ".json")
 
 def dpath_viz_cache(dpath_eval):
@@ -316,7 +316,7 @@ def dpath_viz_dyn(dpath_trial, pooled):
 
 def copy_viz(dpath_eval, dpath_dest):
     """Mirror an eval's manifold-viz stills (viz/vanilla/ + viz/pooled/, not viz/cache/: the bulky embs/projections
-    they are drawn from stay in eval/all/<k>/ only) to dpath_dest/viz/ -- a trial's eval/sel/ or eval/best/. The old
+    they are drawn from stay in eval/all/EVAL_IDX/ only) to dpath_dest/viz/ -- a trial's eval/sel/ or eval/best/. The old
     copy goes first, so a moved selection leaves nothing stale; nothing lands where the eval has no stills (a trial
     outside the manifold_viz seed window, or one whose detached render has not run yet -- tools.regen_manifold_viz
     re-copies then)."""
@@ -327,7 +327,7 @@ def copy_viz(dpath_eval, dpath_dest):
             shutil.copytree(dpath_viz_plots(dpath_eval, pooled), dpath_viz_plots(dpath_dest, pooled))
 
 def arm_lock(dpath_arm):
-    """Exclusive flock on `dpath_arm` (_dataset/<dataset>/_arm/<arm>/), held by every writer of the arm's trials'
+    """Exclusive flock on `dpath_arm` (_dataset/DATASET/_arm/ARM/), held by every writer of the arm's trials'
     eval/{sel,best}/ (report.update_chkpt_selection, tools.regen_manifold_viz's re-copy) and of its
     arm_summary/best_coord/ mirror, which copies them (report.update_best_coord) -- the train process, the runner
     and the detached render worker (which overlaps the next trial) each do some of this, so they take turns. Not
@@ -352,7 +352,7 @@ class ArtifactManager:
     dpath_trial = None
     fpath_metadata_trial = None
     dpath_eval_final = None
-    dpath_model_checkpoint = None  # <trial>/chkpts/in_progress: the trial's checkpoint generations (utils.chkpt)
+    dpath_model_checkpoint = None  # TRIAL_IDX/chkpts/in_progress: the trial's checkpoint generations (utils.chkpt)
     dpath_resume = None  # the dir the resume state is loaded from: the committed generation's
     resume_gen = 0  # that generation's number; 0 on a fresh start
     resuming = False
@@ -362,7 +362,8 @@ class ArtifactManager:
     @staticmethod
     def set_paths(cfg_train):
 
-        ArtifactManager.dpath_phase = paths["artifacts"] / cfg_train.campaign / "_phase" / cfg_train.phase
+        ArtifactManager.dpath_phase = (paths["artifacts"] / cfg_train.campaign / "_study" / cfg_train.study
+                                       / "_phase" / cfg_train.phase)
         ArtifactManager.dpath_coord = (ArtifactManager.dpath_phase / "_dataset" / cfg_train.dataset / "_arm" / cfg_train.arm
                                        / "_coord" / cfg_train.coord)
         ArtifactManager.dataset = cfg_train.dataset
@@ -443,7 +444,7 @@ class ArtifactManager:
         
         fpath_pkl = ArtifactManager.dpath_phase / "time.pkl"
         fpath_json = ArtifactManager.dpath_phase / "phase_metadata.json"
-        now = utc_now()
+        now = central_now()
 
         # one critical section under the phase dir's lock (update_json): time.pkl's read-modify-write rides in it
         with update_json(fpath_json) as metadata_camp:
@@ -462,16 +463,18 @@ class ArtifactManager:
             metadata_camp["duration"] = format_duration(time_elapsed)
             metadata_camp["datetime_last_seen"] = now
 
-        # the campaign-level file (campaign_runner._campaign_metadata): its last_seen tracks the
-        # campaign's latest trial progress, whichever phase that trial is in
-        fpath_campaign = ArtifactManager.dpath_phase.parent.parent / "campaign_metadata.json"
-        with update_json(fpath_campaign) as metadata_campaign:
-            metadata_campaign["datetime_last_seen"] = now
+        # the study-level and campaign-level files (campaign_runner._study_metadata): a study's
+        # last_seen tracks its latest trial progress, whichever phase that trial is in; a campaign's, that of
+        # whichever of its studies the trial is in (CAMP/_study/STUDY/_phase/PHASE/)
+        for fpath in (ArtifactManager.dpath_phase.parents[1] / "study_metadata.json",
+                      ArtifactManager.dpath_phase.parents[3] / "camp_metadata.json"):
+            with update_json(fpath) as metadata:
+                metadata["datetime_last_seen"] = now
 
     @staticmethod
     @rank0
     def update_campaign_memory(mem):
-        # campaign-level memory = running max across every trial's snapshots (== max across
+        # study-level memory = running max across every trial's snapshots (== max across
         # trial-level values, maintained incrementally so it survives an OOM-killed trial)
         with update_json(ArtifactManager.dpath_phase / "phase_metadata.json") as metadata_camp:
             metadata_camp["memory"] = merge_mem(metadata_camp["memory"], format_mem(mem))
@@ -485,6 +488,7 @@ class ArtifactManager:
             is the inert signal (the stats overrides tables render absent params as '-')."""
 
             del metadata["campaign"]
+            del metadata["study"]
             del metadata["phase"]
             del metadata["arm"]
             del metadata["coord"]
@@ -532,7 +536,7 @@ class ArtifactManager:
             # blend.type: a lone target has nothing to blend, and on shared logit scalars without a loss
             # factor that reads the target (unitless, focal, DSMR, targ_mass_neut, block_res) the loss
             # is affine in it -- a loss blend is then the target blend's loss, value and gradients. Taken
-            # from the one predicate inert_params reads, so a param this prunes is exactly one a campaign
+            # from the one predicate inert_params reads, so a param this prunes is exactly one a study
             # may not override. logits.shared: only a live loss blend has two terms to give separate scalars
             targ_dep = targ_dependent_loss(loss)
             if lambda_ in (0.0, 1.0) or loss["blend"]["type"] == "targ":
@@ -667,7 +671,7 @@ class ArtifactManager:
         runtime_data = ArtifactManager._get_trial_runtime_data(data, idx_epoch, time_tracker)
         # epoch/n_epochs feed the manifest's progress display; n_samps_seen stays for crash-log keying
         progress_data = {"epoch": epoch, "n_epochs": n_epochs, "n_samps_seen": n_samps_seen}
-        now = utc_now()
+        now = central_now()
         if init_flag:
             metadata_trial = {
                 "dataset": ArtifactManager.dataset,
@@ -740,7 +744,7 @@ class ArtifactManager:
     @staticmethod
     @rank0
     def load_base_eval_cache(cfg_train, require_projections, require_embs):
-        # @rank0: a concurrent same-combo campaign can create/replace this combo's file at any
+        # @rank0: a concurrent same-combo study can create/replace this combo's file at any
         # moment, so independent per-rank reads could disagree on hit/miss; rank 0 alone reads and
         # the caller broadcasts the decision. Entries carry only what the caching trial computed
         # (the eval groups its reporting.yaml had in play; projections + embs for viz trials): a
@@ -769,7 +773,7 @@ class ArtifactManager:
         computes its own (EvaluationPipeline.loss_metrics). The npz arrays are
         ingested from this trial's base eval viz cache (eval/all/0/viz/cache/), where compute_projections just wrote them
         (both absent for non-viz trials; UMAP is fit post-trial, so entries never carry it). Written via temp file +
-        atomic replace: concurrent same-combo campaigns overwrite each other with equivalent entries,
+        atomic replace: concurrent same-combo studies overwrite each other with equivalent entries,
         and readers never see a torn file; other combos' files are untouched."""
         entry = {
             "metrics": {k: format_scores(v) for k, v in eval_metrics.items() if k not in ("loss_raw", "sim_targ")},
@@ -820,7 +824,7 @@ class ArtifactManager:
     @rank0
     def save_model(modelw):
         """The trial's product weights: the full state of the unwrapped model (encoders + logit scalars) as
-        <trial>/model.pt -- the trainval phase's deliverable, taken at its chkpt_stop (at chkpt_stop 0, the
+        TRIAL_IDX/model.pt -- the trainval phase's deliverable, taken at its chkpt_stop (at chkpt_stop 0, the
         untrained pretrained model itself); loads back into VLMWrapper.build(cfg)'s model via load_state_dict."""
         with atomic_write(ArtifactManager.dpath_trial / "model.pt") as f:
             torch.save(modelw._unwrapped_model.state_dict(), f)

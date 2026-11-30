@@ -1,11 +1,11 @@
 """
-python -m tools.regen_learning_curves <campaign>
+python -m tools.regen_learning_curves CAMP
 
-Re-render every trial's learning-curve plots (learning_curves/scores.png for the native eval group + learning_curves/secondary/scores_<group>.png, one per other eval group the campaign has in play + learning_curves/{optim,sim_targ_train,sim_targ_val_{id,ood,comb},scale,logscale,KL,bias,unitless_loss_blend}.png, each where the trial records its series; the trainval phase has no scores.png / secondary/), in
-every phase of the campaign (screen/, and refine/ + trainval/ when they exist), from its persisted data_trial.pkl using the
+For every launched study of a campaign (artifacts/CAMP/_study/STUDY/, in name order), re-render every trial's learning-curve plots (learning_curves/scores.png for the native eval group + learning_curves/secondary/scores_GROUP.png, one per other eval group the study has in play + learning_curves/{optim,sim_targ_train,sim_targ_val_{id,ood,comb},scale,logscale,KL,bias,unitless_loss_blend}.png, each where the trial records its series; the trainval phase has no scores.png / secondary/), in
+every phase of the study (screen/, and refine/ + trainval/ when they exist), from its persisted data_trial.pkl using the
 CURRENT utils/report.py plotting code and config/render/learning_curves.yaml settings (dpi) -- no train/eval rerun -- so
 styling/layout edits take effect for an
-already-run campaign. Each trial's config is rebuilt exactly as on the campaign launch path (the phase's frozen
+already-run study. Each trial's config is rebuilt exactly as on the study launch path (its campaign's frozen
 cfg_baseline.json snapshot + the coord's overrides.json, arm + coord overrides merged, against the SLURM alloc
 recorded in phase_metadata.json rather than a live one -- so no SLURM job is needed) to recover samps_per_epoch
 (the plots' epoch axis) and the split whose n-shot bucket names label the n-shot panels. Trials without a
@@ -28,13 +28,14 @@ from utils.utils import load_json, load_split
 from utils.paths import paths
 
 
-def regen_learning_curves(campaign):
+def regen_learning_curves(camp_name, study_name):
     dpi = load_learning_curves_config_dict()["dpi"]
+    dpath_study = paths["artifacts"] / camp_name / "_study" / study_name
     for phase in ("screen", "refine", "trainval"):
-        ArtifactManager.dpath_phase = paths["artifacts"] / campaign / "_phase" / phase
+        ArtifactManager.dpath_phase = dpath_study / "_phase" / phase
         if not ArtifactManager.dpath_phase.exists():  # phase not configured (n_trials_refine null / trainval false), or not reached yet
             continue
-        cfg_snapshot = load_json(ArtifactManager.dpath_phase / "cfg_baseline.json")
+        cfg_snapshot = load_json(paths["artifacts"] / camp_name / "cfg_baseline.json")
         metadata = load_json(ArtifactManager.dpath_phase / "phase_metadata.json")
         # TrainConfig sizes its dataloader workers against the live SLURM alloc; hand it the alloc the phase
         # recorded at launch instead, so the rebuild matches the launch path and the tool also runs outside a job
@@ -56,10 +57,11 @@ def regen_learning_curves(campaign):
             dpath_trial = ArtifactManager.dpath_coord / "_trial" / str(trial_num)
             overrides = load_json(ArtifactManager.dpath_coord / "overrides.json")
 
-            # effective trial config as on the campaign launch path (_build_trial_cfg_dict):
+            # effective trial config as on the study launch path (_build_trial_cfg_dict):
             # frozen snapshot + trial identity + the merged arm/coord overrides (applied by get_config_train)
             cfg_dict = deepcopy(cfg_snapshot["train"])
-            cfg_dict["campaign"] = campaign
+            cfg_dict["campaign"] = camp_name
+            cfg_dict["study"] = study_name
             cfg_dict["phase"] = phase
             cfg_dict["arm"] = arm
             cfg_dict["coord"] = coord
@@ -88,11 +90,21 @@ def regen_learning_curves(campaign):
             for arm in arms:
                 update_best_coord(dataset, arm)
 
+def _study_names(camp_name):
+    """The campaign's launched studies -- those with an artifacts dir, artifacts/CAMP/_study/STUDY/ -- in name order."""
+    dpath_studies = paths["artifacts"] / camp_name / "_study"
+    if not dpath_studies.is_dir():
+        sys.exit(f"no such campaign: {dpath_studies.parent}")
+    return sorted(p.name for p in dpath_studies.iterdir() if p.is_dir())
+
 def main():
     args = sys.argv[1:]
     if len(args) != 1:
-        sys.exit("usage: python -m tools.regen_learning_curves <campaign>")
-    regen_learning_curves(args[0])
+        sys.exit("usage: python -m tools.regen_learning_curves CAMP")
+    camp_name = args[0].strip("/")
+    for study_name in _study_names(camp_name):
+        print(f"{camp_name}/{study_name}", flush=True)
+        regen_learning_curves(camp_name, study_name)
 
 
 if __name__ == "__main__":

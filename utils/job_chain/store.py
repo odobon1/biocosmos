@@ -1,15 +1,15 @@
 """
 A pool's shared state: one directory on the shared filesystem that every worker of the pool reads and writes. No
 process is in charge of it -- no controller, no server; workers coordinate through these files alone. It holds
-nothing a later chain needs: what is done and what is left is read off the campaigns' own artifacts, so every
+nothing a later chain needs: what is done and what is left is read off the studies' own artifacts, so every
 launch of the chain starts a new pool.
 
     <repo root>/_job_chain/<pool_id>/
         pool.json                 the job the chain was started in (written once, at prepare)
         budget.json               the continuation budget left: what every submission is taken from
-        queue.json                the campaigns started, each one's yaml as last read, and the published phase plans   (utils.job_chain.plan)
+        queue.json                the studies started, each one's yaml as last read, and the published phase plans   (utils.job_chain.plan)
         sched.json                the shared scheduler snapshot + request budget   (utils.job_chain.sched)
-        trials/<campaign>/<phase>/<dataset>/<arm>/<coord>/<n>/   a trial's control dir   (utils.job_chain.queue)
+        trials/CAMP/STUDY/PHASE/DATASET/ARM/COORD/TRIAL_IDX/   a trial's control dir   (utils.job_chain.queue)
         executions/<job>.<restart>.<exec_id>.jsonl   each worker execution's journal
         logs/<job>.out            the output of the jobs the chain submitted
         .budget.lock  .plan.lock  .sched.lock
@@ -118,9 +118,9 @@ class Pool:
         """The Slurm job name of this pool's workers: what a queue listing recognizes them by."""
         return f"job_chain-{self.pool_id}"
 
-    def create(self, campaigns: list[dict], budget: int, job: str) -> None:
+    def create(self, studies: list[dict], budget: int, job: str) -> None:
         """(prepare) Lay the pool dir out: every file and lock a worker will ever ask for, before any worker
-        exists. `campaigns`: the queue.json entries of the campaigns the pool starts with (utils.job_chain.plan).
+        exists. `studies`: the queue.json entries of the studies the pool starts with (utils.job_chain.plan).
         `job`: the Slurm job the chain was started in by hand -- its first session, and the one job of the pool
         the chain did not submit itself."""
         os.mkdir(self.dpath)  # a pool id is used once
@@ -130,7 +130,7 @@ class Pool:
             (self.dpath / name).touch()
         save_json({"job": job}, self.fpath_pool)
         save_json({"budget": budget}, self.fpath_budget)
-        save_json({"rev": 0, "rejected": None, "campaigns": campaigns}, self.fpath_queue)
+        save_json({"rev": 0, "rejected": None, "studies": studies}, self.fpath_queue)
         save_json({"taken_at": 0.0, "jobs": None, "tried_at": 0.0, "last_submit_at": 0.0, "tokens": None, "tokens_at": 0.0},
                   self.fpath_sched)
 

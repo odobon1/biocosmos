@@ -74,7 +74,7 @@ from utils import stop
 
 stop.install_stop_handler()
 for mode in sys.argv[1:]:
-    cfg_dict = {"campaign": "cmp", "phase": "screen", "arm": "sp", "coord": "base", "dataset": "cub", "seed": 42, "mode": mode}
+    cfg_dict = {"campaign": "grp", "study": "cmp", "phase": "screen", "arm": "sp", "coord": "base", "dataset": "cub", "seed": 42, "mode": mode}
     try:
         cr._run_trial_subprocess(cfg_dict)
         outcome = {"mode": mode, "returncode": 0, "halt": None}

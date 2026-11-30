@@ -12,7 +12,7 @@ CLUSTER-AGNOSTIC BY DESIGN: image roots come from utils.paths.paths (which switc
 utils.paths.get_cluster()),IMG_CACHE_DIR is derived relative to the project root, and the only cluster-specific step --
 Lustre OST striping of the cache dir -- auto-skips when `lfs` is absent. So this runs as-is on PACE or anywhere.
 
-For each dataset in DATASETS this writes, under <project_root>/../../img_cache/<dataset>/:
+For each dataset in DATASETS this writes, under <project_root>/../../img_cache/DATASET/:
   - pack.bin    concatenated raw ENCODED image bytes (unchanged jpg/png bytes), in sorted-rfpath order
   - index.pkl   pickle dict {rfpath (str): (offset (int), length (int))}
   - meta.json   provenance (source root, counts, bytes, stripe, format); written LAST as a completion marker
@@ -32,7 +32,7 @@ datasets not in DATASETS included -- before anything is packed, so a run leaves 
 Do NOT run this while jobs are training from the packs: a job that already staged the old pack keeps working
 (deleted inodes persist under its open handle), but one that starts or restages mid-build finds no pack (or can
 pair the new pack.bin with an already-loaded old index -- misaligned offsets, loud decode errors). Rebuild
-between campaigns.
+between studies.
 
 Reading a sample later (this is what utils/data.py does when hw.use_img_cache is enabled, after staging the
 pack to node-local scratch -- see stage_img_cache in utils/data.py; os.pread rather than an mmap so pack
@@ -74,14 +74,13 @@ import pickle
 import shutil
 import subprocess
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 from PIL import Image
 
 from utils.config import get_config_splits
 from utils.paths import paths
-from utils.utils import load_split
+from utils.utils import central_now, load_split
 
 
 # ----- config ---------------------------------------------------------------------------------------------
@@ -148,7 +147,7 @@ def pack_dataset(dataset: str, split_name: str, rfpaths: list) -> None:
         "pack_format": "concatenated raw encoded image bytes, sorted-rfpath order",
         "index_format": "pickle dict {rfpath: [offset, length]}",
         "stripe": {"count": STRIPE_COUNT, "size": STRIPE_SIZE},
-        "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "created": central_now(),
     }
     with open(meta_path, "w") as f:                    # written LAST -> presence == a complete, valid pack
         json.dump(meta, f, indent=2)

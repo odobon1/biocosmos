@@ -1,5 +1,5 @@
 """
-torchrun --standalone --nproc-per-node=auto -m tools.protos --dataset <dataset>
+torchrun --standalone --nproc-per-node=auto -m tools.protos --dataset DATASET
 
 Note: only tested with 1 GPU
 """
@@ -29,9 +29,9 @@ args = parser.parse_args()
 
 _, device = setup_ddp()
 
-# base model under the train.yaml base config (split, batch_size, arch); campaign/phase/arm/coord/seed are placeholders
+# base model under the train.yaml base config (split, batch_size, arch); campaign/study/phase/arm/coord/seed are placeholders
 cfg_dict = load_train_config_dict()
-cfg_dict.update({"campaign": "protos", "phase": "screen", "arm": "protos", "coord": "protos", "seed": None, "dataset": args.dataset})
+cfg_dict.update({"campaign": "protos", "study": "protos", "phase": "screen", "arm": "protos", "coord": "protos", "seed": None, "dataset": args.dataset})
 cfg = get_config_train(cfg_dict)
 cfg.device = device  # set local device
 

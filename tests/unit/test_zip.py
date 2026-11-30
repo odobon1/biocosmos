@@ -8,13 +8,16 @@ import yaml
 from tools import zip as zip_tool
 
 
-TRIAL = "artifacts/camp/_phase/screen/_dataset/cub/_arm/mp/_coord/LR-1e-5/_trial/1"
-BEST = "artifacts/camp/_phase/screen/_dataset/cub/_arm/mp/arm_summary/best_coord/1"  # the arm's mirror of a trial
-TEST = "artifacts/camp/_phase/test/_dataset/cub/_arm/mp/_coord/LR-1e-5/_trial/1"  # a test trial: one eval, eval/sel/
-TEST_BEST = "artifacts/camp/_phase/test/_dataset/cub/_arm/mp/arm_summary/best_coord/1"
+STUDY = "artifacts/camp/_study/study"
+TRIAL = f"{STUDY}/_phase/screen/_dataset/cub/_arm/mp/_coord/LR-1e-5/_trial/1"
+BEST = f"{STUDY}/_phase/screen/_dataset/cub/_arm/mp/arm_summary/best_coord/1"  # the arm's mirror of a trial
+TEST = f"{STUDY}/_phase/test/_dataset/cub/_arm/mp/_coord/LR-1e-5/_trial/1"  # a test trial: one eval, eval/sel/
+TEST_BEST = f"{STUDY}/_phase/test/_dataset/cub/_arm/mp/arm_summary/best_coord/1"
 CORE = {  # always included, whatever the toggles
-    "artifacts/camp/_phase/screen/phase_metadata.json",
-    "artifacts/camp/_phase/screen/_dataset/cub/_arm/mp/_coord/LR-1e-5/config.json",
+    "artifacts/camp/camp_metadata.json",
+    f"{STUDY}/study_metadata.json",
+    f"{STUDY}/_phase/screen/phase_metadata.json",
+    f"{STUDY}/_phase/screen/_dataset/cub/_arm/mp/_coord/LR-1e-5/config.json",
     f"{TRIAL}/trial_metadata.json",
     f"{TRIAL}/eval/all/1/scores.json",
     f"{TRIAL}/eval/sel/scores.json",
@@ -22,7 +25,7 @@ CORE = {  # always included, whatever the toggles
     f"{TRIAL}/logs/epoch.log",
     f"{BEST}/eval/sel/scores.json",
     f"{BEST}/learning_curves/scores.png",
-    "artifacts/camp/_phase/test/cfg_baseline.json",
+    "artifacts/camp/cfg_baseline.json",
     f"{TEST}/eval/sel/scores.json",
     f"{TEST_BEST}/eval/sel/scores.json",
 }
@@ -67,9 +70,9 @@ def _set_cfg(root: Path, **toggles) -> None:
     (root / "config" / "render" / "zip.yaml").write_text(yaml.safe_dump(cfg))
 
 
-def _make_campaign(root: Path, campaign: str = "camp") -> None:
+def _make_campaign(root: Path, camp_name: str = "camp") -> None:
     for rel in CORE | PKL | set().union(*BULKY.values()):
-        _write(root / rel.replace("artifacts/camp/", f"artifacts/{campaign}/"))
+        _write(root / rel.replace("artifacts/camp/", f"artifacts/{camp_name}/"))
 
 
 def _names(fpath_zip: Path) -> set[str]:
@@ -154,13 +157,30 @@ def test_multiple_campaigns(root: Path) -> None:
     names = _names(fpath_zip)
 
     assert fpath_zip.name.endswith("_camp_camp2.zip")
-    assert "biocosmos/artifacts/camp/_phase/screen/phase_metadata.json" in names
-    assert "biocosmos/artifacts/camp2/_phase/screen/phase_metadata.json" in names
+    assert "biocosmos/artifacts/camp/_study/study/_phase/screen/phase_metadata.json" in names
+    assert "biocosmos/artifacts/camp2/_study/study/_phase/screen/phase_metadata.json" in names
+
+
+def test_single_study(root: Path) -> None:
+    # CAMP/STUDY bundles that study alone -- with its campaign's cfg_baseline.json, the frozen config its trials ran
+    # under: none of the campaign's other studies, nor the campaign's own camp_metadata.json
+    _make_campaign(root)
+    _write(root / "artifacts/camp/_study/other/_phase/screen/phase_metadata.json")
+
+    fpath_zip, _ = zip_tool.zip_snapshot(["camp/study"])
+    names = _names(fpath_zip)
+
+    assert fpath_zip.name.endswith("_camp_study.zip")
+    assert {f"biocosmos/{rel}" for rel in CORE - {"artifacts/camp/camp_metadata.json"}} <= names
+    assert "biocosmos/artifacts/camp/camp_metadata.json" not in names
+    assert not any(name.startswith("biocosmos/artifacts/camp/_study/other/") for name in names)
 
 
 def test_unknown_campaign_exits(root: Path) -> None:
     with pytest.raises(SystemExit):
         zip_tool.zip_snapshot(["nope"])
+    with pytest.raises(SystemExit):
+        zip_tool.zip_snapshot(["nope/study"])
 
 
 def test_missing_untracked_entry_raises(root: Path) -> None:

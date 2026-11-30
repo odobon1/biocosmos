@@ -68,7 +68,7 @@ class _RamPeakTracker(threading.Thread):
     """Daemon thread polling the job cgroup's memory.current, keeping the running max so RAM
     readings are peaks over the tracker's lifetime (the trial process) rather than instantaneous
     values at snapshot time. The kernel's own watermark (memory.peak) can't serve here: the
-    cgroup -- and so its watermark -- spans the whole SLURM job (every trial in the campaign),
+    cgroup -- and so its watermark -- spans the whole SLURM job (every trial in the study),
     and resetting it needs kernel >= 6.12."""
 
     def __init__(self, interval):

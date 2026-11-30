@@ -1,23 +1,25 @@
 """
-torchrun --standalone --nproc-per-node=auto -m test <campaign>
+torchrun --standalone --nproc-per-node=auto -m test CAMP
 
-Test-partition evaluation of a campaign's trainval models -- the campaign's final scores. Requires the
-campaign to have a trainval phase on disk (artifacts/<campaign>/_phase/trainval/); errors otherwise. Every model
-saved there (the phase's matrix x seeds, each trial's model.pt) is rebuilt from the campaign's frozen
+Test-partition evaluation of a campaign's trainval models -- its studies' final scores: every study of the campaign
+with a trainval phase on disk (artifacts/CAMP/_study/STUDY/_phase/trainval/) is tested, in name order, the others
+skipped; errors when none has one. Each study is planned and validated before any GPU work, so a problem in a later
+one fails the run at kickoff. Per study, every model
+saved there (the phase's matrix x seeds, each trial's model.pt) is rebuilt from its campaign's frozen
 config snapshot + its coord's recorded overrides, its weights loaded, and evaluated once on the split's
 TEST partitions (test_id/test_ood, EvaluationPipeline with eval_pt="test"; n-shot buckets from the
 split's "trainval/test" view -- test_id classes by their trainval shot counts). Per-trial scores land as
-artifacts/<campaign>/_phase/test/_dataset/<dataset>/_arm/<arm>/_coord/<coord>/_trial/<n>/eval/sel/{scores,secondary/scores_<group>}.json
+artifacts/CAMP/_study/STUDY/_phase/test/_dataset/DATASET/_arm/ARM/_coord/COORD/_trial/TRIAL_IDX/eval/sel/{scores,secondary/scores_GROUP}.json
 (the group's scores subtree; the tables' Chkpt column reads the coord's config.json copy); trials whose score files are all
-present are skipped, so a relaunch resumes (and a fully-scored campaign just re-renders the tables).
+present are skipped, so a relaunch resumes (and a fully-scored study just re-renders the tables).
 Every trial also gets the test partitions' manifold viz (no seed window here, unlike train.py's gate): PCA + the
 sharded t-SNE in the eval loop (collective), cached with the raw embeddings under the trial's eval/sel/viz/cache/,
 then -- once every eval is done, on rank 0 -- the UMAP fits and the stills under eval/sel/viz/vanilla/
-(tools.regen_manifold_viz.render_test_trial; a relaunch renders whichever trials still lack stills). The run ends with the test workbooks, one per eval group at artifacts/<campaign>/_phase/test/
-phase_summary/arms/<campaign>_test-arms.xlsx (+ secondary/<campaign>_test-arms_<group>.xlsx), plus per-dataset score tables at
-_dataset/<dataset>/dataset_summary/performance/{scores,secondary/scores_<group>}.png
+(tools.regen_manifold_viz.render_test_trial; a relaunch renders whichever trials still lack stills). The run ends with the test workbooks, one per eval group at artifacts/CAMP/_study/STUDY/_phase/test/
+phase_summary/arms/CAMP_STUDY_test-arms.xlsx (+ secondary/CAMP_STUDY_test-arms_GROUP.xlsx), plus per-dataset score tables at
+_dataset/DATASET/dataset_summary/performance/{scores,secondary/scores_GROUP}.png
 (report.update_test_stats), styled per the live config/render/stats.yaml, and each arm's
-_dataset/<dataset>/_arm/<arm>/arm_summary/best_coord/<n>/eval/sel/ mirror of its trials' score files + stills
+_dataset/DATASET/_arm/ARM/arm_summary/best_coord/TRIAL_IDX/eval/sel/ mirror of its trials' score files + stills
 (report.update_test_best_coord).
 """
 
@@ -25,7 +27,6 @@ import shutil
 import sys
 import time
 from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
 
 import torch
 import torch.distributed as dist
@@ -40,27 +41,30 @@ from utils.hardware import apply_backend_flags
 from utils.manifold_viz import compute_projections
 from utils.report import update_test_best_coord, update_test_stats
 from utils.train import ArtifactManager, dpath_viz_cache, dpath_viz_plots, format_scores
-from utils.utils import load_json, save_json
+from utils.utils import load_json, save_json, TZ_CENTRAL
 from utils.paths import paths
 from utils.text import get_text_template
 
 import pdb
 
 
+def _dpath_study(camp_name, study_name):
+    return paths["artifacts"] / camp_name / "_study" / study_name
+
 def _dpath_coord(dpath_phase, dataset, arm, coord):
     return dpath_phase / "_dataset" / dataset / "_arm" / arm / "_coord" / coord
 
-def _plan(campaign):
-    """(cfg_snapshot, metadata, combos): the trainval phase's frozen config snapshot, its
-    phase_metadata.json, and its planned (dataset, arm, coord) combos in campaign order. Raises
-    when the campaign has no trainval phase on disk -- there are then no models to test."""
-    dpath_trainval = paths["artifacts"] / campaign / "_phase" / "trainval"
+def _plan(camp_name, study_name):
+    """(cfg_snapshot, metadata, combos): the campaign's frozen config snapshot, the study's trainval phase's
+    phase_metadata.json, and its planned (dataset, arm, coord) combos in study order. Raises
+    when the study has no trainval phase on disk -- there are then no models to test."""
+    dpath_trainval = _dpath_study(camp_name, study_name) / "_phase" / "trainval"
     if not dpath_trainval.exists():
         raise FileNotFoundError(
             f"{dpath_trainval} does not exist -- test evaluates the trainval phase's saved models; run the "
-            f"campaign through its trainval phase first (camp config trainval: true)."
+            f"study through its trainval phase first (study config trainval: true)."
         )
-    cfg_snapshot = load_json(dpath_trainval / "cfg_baseline.json")
+    cfg_snapshot = load_json(paths["artifacts"] / camp_name / "cfg_baseline.json")
     metadata = load_json(dpath_trainval / "phase_metadata.json")
     combos = [(dataset, arm, coord)
               for dataset, arms in metadata["matrix"].items()
@@ -70,7 +74,7 @@ def _plan(campaign):
 
 def _pending(dpath_test, combos, seeds, groups):
     """{(dataset, arm, coord): [seeds]} of the trials still to score: those whose test score files
-    (_trial/<n>/eval/sel/ scores.json + secondary/scores_<group>.json, every eval group the campaign has in play) aren't all on disk. Computed
+    (_trial/TRIAL_IDX/eval/sel/ scores.json + secondary/scores_GROUP.json, every eval group the study has in play) aren't all on disk. Computed
     once up front, before anything is written, so every rank derives the identical eval sequence
     (evaluate() is collective)."""
     pending = {}
@@ -84,14 +88,12 @@ def _pending(dpath_test, combos, seeds, groups):
 @rank0
 def _seed_test_tree(dpath_test, dpath_trainval, metadata, combos):
     """Make the test tree self-contained for table and viz rendering: phase_metadata.json (the trainval
-    phase's planned matrix, which update_test_stats keys its rows off, plus its seeds), the campaign's frozen
-    config snapshot (cfg_baseline.json, which tools.regen_manifold_viz's snapshot mode reads per phase) plus every
+    phase's planned matrix, which update_test_stats keys its rows off, plus its seeds) plus every
     planned coord's config.json + overrides.json copied over from the trainval tree (the overrides bands read
-    them). Refreshed each run, so a matrix grown by a campaign relaunch carries over."""
+    them). Refreshed each run, so a matrix grown by a study relaunch carries over."""
     dpath_test.mkdir(parents=True, exist_ok=True)
     save_json({key: metadata[key] for key in ("seeds", "matrix")},
               dpath_test / "phase_metadata.json")
-    shutil.copyfile(dpath_trainval / "cfg_baseline.json", dpath_test / "cfg_baseline.json")
     for dataset, arm, coord in combos:
         dpath_dst = _dpath_coord(dpath_test, dataset, arm, coord)
         dpath_dst.mkdir(parents=True, exist_ok=True)
@@ -100,7 +102,7 @@ def _seed_test_tree(dpath_test, dpath_trainval, metadata, combos):
 
 @rank0
 def _save_test_scores(dpath_scores, eval_metrics):
-    """The trial's test score files under its eval/sel/, one per eval group (scores.json for native, secondary/scores_<group>.json
+    """The trial's test score files under its eval/sel/, one per eval group (scores.json for native, secondary/scores_GROUP.json
     for the rest): the group's scores subtree, the shape report._collect_test_scores reads. All groups are
     written together, so any one file's presence marks the trial scored."""
     formatted = format_scores(eval_metrics["scores"])
@@ -121,32 +123,42 @@ def _render_manifold_viz(dpath_test, combos, seeds, cfg_manifold_viz):
                 print(f"manifold viz: {dataset}/{arm}/{coord}/{trial_num}", flush=True)
                 render_test_trial(dpath_trial, cfg_manifold_viz)
 
-def main():
-    from models import VLMWrapper  # local: models pulls open_clip/transformers, too heavy for module import
-    from utils.loss import configure_phylo_targs  # local: utils.loss pulls torch/biopython (same reason)
+def _study_names(camp_name):
+    """The campaign's studies to test: those with a trainval phase on disk
+    (artifacts/CAMP/_study/STUDY/_phase/trainval/), in name order. Raises when there is none -- there are then no
+    models to test."""
+    dpath_studies = paths["artifacts"] / camp_name / "_study"
+    study_names = sorted(p.name for p in dpath_studies.glob("*") if (p / "_phase" / "trainval").exists())
+    if not study_names:
+        raise FileNotFoundError(
+            f"no study under {dpath_studies} has a trainval phase -- test evaluates the trainval phases' saved models; "
+            f"run a study of the campaign through its trainval phase first (study config trainval: true)."
+        )
+    return study_names
 
-    time_start = time.time()
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: torchrun --standalone --nproc-per-node=auto -m test <campaign>")
-    campaign = sys.argv[1]
-    dpath_trainval = paths["artifacts"] / campaign / "_phase" / "trainval"
-    dpath_test = paths["artifacts"] / campaign / "_phase" / "test"
+def _prepare(camp_name, study_name):
+    """Everything a study's test run is decided on, before any GPU work -- so a problem in any study of the campaign
+    fails the run at kickoff, and every rank derives the identical eval sequence (nothing has been written yet): its
+    plan (_plan), the trials still to score (_pending), each one's trainval model on disk, and every pending combo's
+    effective config. Returns what _test_study runs on."""
+    dpath_trainval = _dpath_study(camp_name, study_name) / "_phase" / "trainval"
+    dpath_test = _dpath_study(camp_name, study_name) / "_phase" / "test"
 
-    cfg_snapshot, metadata, combos = _plan(campaign)
+    cfg_snapshot, metadata, combos = _plan(camp_name, study_name)
     seeds = metadata["seeds"]
-    groups = eval_groups(cfg_snapshot["reporting"])  # the eval groups the campaign has in play (frozen)
+    groups = eval_groups(cfg_snapshot["reporting"])  # the eval groups the study has in play (frozen)
     pending = _pending(dpath_test, combos, seeds, groups)
 
     # fail fast, before any GPU work: every still-unscored trial needs its trainval model on disk -- a
-    # missing one means the trainval phase is incomplete (relaunch the campaign to finish it)
+    # missing one means the trainval phase is incomplete (relaunch the study to finish it)
     missing = [f"{dataset}/{arm}/{coord}/{seed}"
                for (dataset, arm, coord), combo_seeds in pending.items()
                for seed in combo_seeds
                if not (_dpath_coord(dpath_trainval, dataset, arm, coord) / "_trial" / str(seeds.index(seed) + 1) / "model.pt").exists()]
     if missing:
         raise FileNotFoundError(
-            f"no trainval model.pt for {len(missing)} trial(s) of campaign '{campaign}': {missing} -- "
-            f"the trainval phase is incomplete; relaunch the campaign to finish it before testing."
+            f"no trainval model.pt for {len(missing)} trial(s) of study '{camp_name}/{study_name}': {missing} -- "
+            f"the trainval phase is incomplete; relaunch the study to finish it before testing."
         )
 
     # every pending combo's effective config, built now so a bad one errors at kickoff (mirrors
@@ -158,19 +170,27 @@ def main():
         overrides = load_json(dpath_coord_tv / "overrides.json")
         chkpt_stop = load_json(dpath_coord_tv / "config.json")["chkpt_stop"]
         cfg_dict = _build_trial_cfg_dict(
-            cfg_snapshot, campaign, "trainval", arm, coord, {**overrides["baseline"], **overrides["arm"], **overrides["coord"]},
+            cfg_snapshot, camp_name, study_name, "trainval", arm, coord,
+            {**overrides["baseline"], **overrides["arm"], **overrides["coord"]},
             combo_seeds[0], dataset, seeds.index(combo_seeds[0]),
             chkpt_stop=chkpt_stop,
         )
         cfgs[(dataset, arm, coord)] = get_config_train(cfg_dict=cfg_dict)
+    return dpath_trainval, dpath_test, cfg_snapshot, metadata, combos, seeds, groups, pending, cfgs
 
-    rank, device = setup_ddp()
+def _test_study(camp_name, study_name, prepared, device):
+    """Score one study's pending trainval models on the test partitions and render its test tree (module docstring):
+    `prepared` is the study's _prepare."""
+    from models import VLMWrapper  # local: models pulls open_clip/transformers, too heavy for module import
+    from utils.loss import configure_phylo_targs  # local: utils.loss pulls torch/biopython (same reason)
+
+    dpath_trainval, dpath_test, cfg_snapshot, metadata, combos, seeds, groups, pending, cfgs = prepared
     _seed_test_tree(dpath_test, dpath_trainval, metadata, combos)
 
     n_evals = sum(len(combo_seeds) for combo_seeds in pending.values())
     n_scored = len(combos) * len(seeds) - n_evals
     if dist.get_rank() == 0:
-        print(f"Campaign: '{campaign}' test ({n_evals} evals" + (f"; {n_scored} already scored)" if n_scored else ")"),
+        print(f"Study: '{camp_name}/{study_name}' test ({n_evals} evals" + (f"; {n_scored} already scored)" if n_scored else ")"),
               flush=True)
 
     # node-local image-cache staging (single node under --standalone); flock-guarded, so every rank
@@ -217,15 +237,26 @@ def main():
     ArtifactManager.dpath_phase = dpath_test
     cfg_stats = get_config_stats()
     update_test_stats(groups, cfg_stats)
-    # the viz render reads the frozen trial half of manifold_viz.yaml + the live render half, as the campaign's render
+    # the viz render reads the frozen trial half of manifold_viz.yaml + the live render half, as the study's render
     # worker does (tools.regen_manifold_viz's snapshot mode)
     _render_manifold_viz(dpath_test, combos, seeds, {**cfg_snapshot["manifold_viz"], **load_manifold_viz_render_config_dict()})
     for dataset, arms in metadata["matrix"].items():
         for arm in arms:
             update_test_best_coord(dataset, arm)
+
+def main():
+    time_start = time.time()
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: torchrun --standalone --nproc-per-node=auto -m test CAMP")
+    camp_name = sys.argv[1].strip("/")
+    prepared = {study_name: _prepare(camp_name, study_name) for study_name in _study_names(camp_name)}
+
+    rank, device = setup_ddp()
+    for study_name in prepared:
+        _test_study(camp_name, study_name, prepared[study_name], device)
     cleanup_ddp()
     if rank == 0:
-        print(f"test: {datetime.now(ZoneInfo('America/Chicago')).strftime('%Y-%m-%d %H:%M:%S %Z')}", flush=True)
+        print(f"test: {datetime.now(TZ_CENTRAL).strftime('%Y-%m-%d %H:%M:%S %Z')}", flush=True)
         print(f"test: total time {timedelta(seconds=int(time.time() - time_start))}\n", flush=True)
 
 

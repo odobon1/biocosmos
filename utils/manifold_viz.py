@@ -601,7 +601,7 @@ def _parallel_render(jobs):
         return
     ctx = multiprocessing.get_context("forkserver")
     ctx.set_forkserver_preload(["utils.manifold_viz"])  # import the stack once in the server, not per worker
-    # RENDER_MAX_WORKERS caps the fan-out (the campaign sets it so a background render shares cores with the
+    # RENDER_MAX_WORKERS caps the fan-out (the study sets it so a background render shares cores with the
     # next trial's training instead of oversubscribing them); unset/0 -> every core (manual offline re-render)
     cap = int(os.environ.get("RENDER_MAX_WORKERS", "0")) or len(os.sched_getaffinity(0))
     workers = min(len(jobs), cap)

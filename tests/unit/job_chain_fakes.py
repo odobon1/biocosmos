@@ -23,6 +23,9 @@ from utils.job_chain.queue import Trial
 from utils.job_chain.store import Pool
 
 
+CAMP = "grp"  # the one campaign of the job chain's tests: every study they make is a study of it
+
+
 _FAKE = r'''#!%(python)s
 import fcntl, json, os, sys, time
 
@@ -187,19 +190,19 @@ def make_cfg(**overrides) -> PoolConfig:
     return PoolConfig(**cfg)
 
 def make_pool(dpath, trials: dict, budget: int = 8, job: str = "0") -> Pool:
-    """A pool laid out by hand, with no campaign behind it: `trials` maps a campaign to its published phases,
-    {campaign: {phase: [(dataset, arm, coord, n), ...] | None}} (None: not published yet), every listed trial
+    """A pool laid out by hand, with no study behind it: `trials` maps a study (of the campaign CAMP) to its published phases,
+    {study: {phase: [(dataset, arm, coord, n), ...] | None}} (None: not published yet), every listed trial
     available and new. `job`: the job the chain was started in (default: one the fake Slurm has never had)."""
     pool = Pool(dpath)
-    pool.create([{"name": campaign, "campaign": campaign, "text": None, "rejected": None, "phases": {phase: None for phase in phases}}
-                 for campaign, phases in trials.items()], budget, job)
+    pool.create([{"campaign": CAMP, "study": study_name, "text": None, "rejected": None, "phases": {phase: None for phase in phases}}
+                 for study_name, phases in trials.items()], budget, job)
     q = json.loads(pool.fpath_queue.read_text())
-    for entry in q["campaigns"]:
-        for phase, listed in trials[entry["campaign"]].items():
+    for entry in q["studies"]:
+        for phase, listed in trials[entry["study"]].items():
             if listed is not None:
                 entry["phases"][phase] = {"plan": None, "trials": [list(trial) for trial in listed], "final": None, "stale": None}
                 for trial in listed:
-                    queue.init_trial(pool, Trial(entry["campaign"], phase, *trial), complete=False, started=False, progress=-1)
+                    queue.init_trial(pool, Trial(CAMP, entry["study"], phase, *trial), complete=False, started=False, progress=-1)
     pool.fpath_queue.write_text(json.dumps(q))
     return pool
 
@@ -242,8 +245,8 @@ import fcntl, json, os, shutil, subprocess, sys, time
 fpath_cfg, fpath_result = sys.argv[1:]
 with open(fpath_cfg) as f:
     cfg = json.load(f)
-key = "/".join(str(v) for v in (cfg["campaign"], cfg["phase"], cfg["dataset"], cfg["arm"], cfg["coord"], cfg["idx_seed"] + 1))
-dpath_trial = os.path.join("artifacts", cfg["campaign"], "_phase", cfg["phase"], "_dataset", cfg["dataset"], "_arm", cfg["arm"],
+key = "/".join(str(v) for v in (cfg["campaign"], cfg["study"], cfg["phase"], cfg["dataset"], cfg["arm"], cfg["coord"], cfg["idx_seed"] + 1))
+dpath_trial = os.path.join("artifacts", cfg["campaign"], "_study", cfg["study"], "_phase", cfg["phase"], "_dataset", cfg["dataset"], "_arm", cfg["arm"],
                            "_coord", cfg["coord"], "_trial", str(cfg["idx_seed"] + 1))
 dpath_chkpt = os.path.join(dpath_trial, "chkpts", "in_progress")
 
@@ -326,8 +329,8 @@ finish(0)
 # a campaign_runner stubbed the way tests/unit/test_campaign_runner.py stubs it (a minimal frozen snapshot, no config
 # validation, no allocation lookup, a fixed refine selection), with one GPU reported (FAKE_N_GPUS: another number), the
 # stand-in driver in place of
-# the real one, and the MAGIC params as <sandbox>/magic.json has them. entry.py prepare <pool id> <name> lays a pool out
-# the same way -- its first campaign <name> -- without becoming a session of it: for the tests that start a pool's
+# the real one, and the MAGIC params as <sandbox>/magic.json has them. entry.py prepare <pool id> CAMP STUDY lays a pool out
+# the same way -- its first study CAMP/STUDY -- without becoming a session of it: for the tests that start a pool's
 # workers themselves.
 _ENTRY = r'''
 import functools, json, os, sys
@@ -361,8 +364,8 @@ patch.setattr(job_chain_runner, "Worker", functools.partial(Worker, driver=drive
 
 command, *args = sys.argv[1:]
 if command == "prepare":
-    pool_id, name = args
-    plan.prepare(pool_id, name, load_pool_config().continuation_budget, os.environ["SLURM_JOB_ID"])
+    pool_id, camp_name, study_name = args
+    plan.prepare(pool_id, camp_name, study_name, load_pool_config().continuation_budget, os.environ["SLURM_JOB_ID"])
 else:
     sys.argv = ["job_chain_runner", *args]
     job_chain_runner.main()
@@ -372,7 +375,7 @@ _LIVE = ("PENDING", "RUNNING", "COMPLETING")
 
 
 class Sandbox:
-    """A test-owned checkout to run real worker processes in: its own artifacts/, campaigns, campaign queue and
+    """A test-owned checkout to run real worker processes in: its own artifacts/, studies (of the one campaign, CAMP), campaign queue and
     config/job_chain.yaml (the rest of config/ is the repo's), the stand-in driver and its script, a node-local tmp
     dir, and the fake Slurm's clients first on its processes' PATH. utils.paths roots everything at the cwd, so a
     process started here touches nothing outside it."""
@@ -380,7 +383,7 @@ class Sandbox:
     def __init__(self, dpath, slurm: FakeSlurm, **cfg):
         self.dpath, self.slurm = Path(dpath), slurm
         self.cfg = {}
-        for sub in ("config/campaigns", "artifacts", "tmp"):
+        for sub in (f"config/campaigns/{CAMP}", "artifacts", "tmp"):
             (self.dpath / sub).mkdir(parents=True)
         for entry in (ROOT / "config").iterdir():
             if entry.name not in ("campaigns", "campaign_queue.yaml", "job_chain.yaml"):
@@ -401,26 +404,27 @@ class Sandbox:
         (self.dpath / "config" / "job_chain.yaml").write_text(yaml.safe_dump(asdict(make_cfg(**settings))))
         (self.dpath / "magic.json").write_text(json.dumps({**MAGIC, **{name: value for name, value in self.cfg.items() if name.isupper()}}))
 
-    def queue(self, *names: str) -> None:
+    def queue(self, *camp_names: str) -> None:
         """Write config/campaign_queue.yaml: what a chain started here runs."""
         import yaml
-        (self.dpath / "config" / "campaign_queue.yaml").write_text(yaml.safe_dump({"campaigns": list(names)}))
+        (self.dpath / "config" / "campaign_queue.yaml").write_text(yaml.safe_dump({"campaigns": list(camp_names)}))
 
-    def campaign(self, name: str, **spec) -> None:
+    def study(self, name: str, **spec) -> None:
+        """Write config/campaigns/CAMP/STUDY.yaml: the study `name` of the campaign CAMP."""
         import yaml
-        spec = {"n_trials_screen": 1, "n_trials_refine": None, "trainval": False, "datasets": ["cub"], "baseline_overrides": {},
+        spec = {"active": True, "n_trials_screen": 1, "n_trials_refine": None, "trainval": False, "datasets": ["cub"], "baseline_overrides": {},
                 "ablation_arms": [[{"loss.loss1.targ": "sp", "name": "sp"}, {"loss.loss1.targ": "phylo", "name": "hp"}]],
-                "hpo_coords": [[{"name": "base"}]], "suffix": None, **spec}
-        (self.dpath / "config" / "campaigns" / f"{name}.yaml").write_text(yaml.safe_dump(spec))
+                "hpo_coords": [[{"name": "base"}]], **spec}
+        (self.dpath / "config" / "campaigns" / CAMP / f"{name}.yaml").write_text(yaml.safe_dump(spec))
 
     def script(self, default: str | dict | None = None, **trials) -> None:
         """Script the stand-in driver: `default` for attempts nothing else covers, and per trial (keyword: the trial's
-        key with '/' and '-' written as '_', e.g. camp_screen_cub_sp_base_1) the steps of its next attempts."""
+        key less its campaign, CAMP, with '/' and '-' written as '_', e.g. camp_screen_cub_sp_base_1) the steps of its next attempts."""
         script = json.loads((self.dpath / "script.json").read_text())
         if default is not None:
             script["default"] = default
         for name, steps in trials.items():
-            script["trials"]["/".join(name.split("_"))] = steps
+            script["trials"]["/".join([CAMP, *name.split("_")])] = steps
         (self.dpath / "script.json").write_text(json.dumps(script))
 
     def run(self, *argv, job: str = "1", restart: int = 0, end: float | None = None, **env):
@@ -440,10 +444,10 @@ class Sandbox:
                                     start_new_session=True)
 
     def prepare(self, pool_id: str, name: str) -> Pool:
-        """A pool started with campaign `name`, laid out with no session of its own (the job it names as its first,
-        'prep', is none the fake Slurm has): its workers are started with worker(). What it runs after that campaign
+        """A pool started with study `name` (of CAMP), laid out with no session of its own (the job it names as its first,
+        'prep', is none the fake Slurm has): its workers are started with worker(). What it runs after that study
         is what the campaign queue lists (queue(): none, unless a test writes one)."""
-        assert self.run("prepare", pool_id, name, job="prep").wait() == 0, self.output("prep")
+        assert self.run("prepare", pool_id, CAMP, name, job="prep").wait() == 0, self.output("prep")
         return Pool(self.dpath / "_job_chain" / pool_id)
 
     def start(self, job: str, **kwargs):

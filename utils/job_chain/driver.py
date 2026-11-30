@@ -25,7 +25,7 @@ from utils.utils import load_json, save_json
 def main() -> None:
     fpath_cfg, fpath_result = sys.argv[1:]
     cfg_dict = load_json(fpath_cfg)
-    dpath_phase = cr._dpath_phase(cfg_dict["campaign"], cfg_dict["phase"])
+    dpath_phase = cr._dpath_phase(cfg_dict["campaign"], cfg_dict["study"], cfg_dict["phase"])
     dpath_trial = cr._dpath_trial(dpath_phase, cfg_dict["dataset"], cfg_dict["arm"], cfg_dict["coord"], cfg_dict["seed"])
     cr._enable_child_subreaper()
     signal.signal(signal.SIGTERM, cr._raise_interrupt)  # the worker ending the attempt: the subtree is reaped first

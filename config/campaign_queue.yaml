@@ -1,18 +1,2 @@
 campaigns:
-  - rg_cub_grid-skid_flyp
-  - rg_cub_grid-skid_hcon-p4
-  - rg_cub_grid-skid_hcon
-  - rg_cub_grid-skid_soft-flyp
-  - rg_cub_grid-skid_soft-supcon
-  - rg_cub_grid-skid_supcon
-  - rg_cub_main_flyp
-  - rg_cub_main_hcon
-  - rg_cub_main_soft-flyp
-  - rg_cub_main_soft-supcon
-  - rg_cub_main_supcon
-  - rg_cub_p14_hcon
-  - rg_cub_p14_soft-flyp
-  - rg_cub_p14_soft-supcon
-  # - rg_cub_res-block_flyp
-  # - rg_cub_res-block_hcon-p4
-  # - rg_cub_res-block_supcon
+  - res_grad

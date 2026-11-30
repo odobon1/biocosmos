@@ -1,8 +1,8 @@
-# READ LIVE at every render -- edits apply to all campaigns, past ones included, from the next
+# READ LIVE at every render -- edits apply to all studies, past ones included, from the next
 # render on (trial completion, or the tools/regen_*.py re-render).
 
 # Manifold-viz settings that only decide how the cached projections are DRAWN -- no recompute, so editing them
-# restyles any campaign's existing viz. What gets computed and cached lives in config/trial/manifold_viz.yaml.
+# restyles any study's existing viz. What gets computed and cached lives in config/trial/manifold_viz.yaml.
 
 plot_2panel: false   # {true, false}; (true) Plot the per-method leaf/penult pairs
 plot_7panel: false   # {true, false}; (true) Plot the per-method 2x4 composites

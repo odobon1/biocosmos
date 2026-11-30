@@ -315,7 +315,7 @@ def dpath_img_cache_staged(dataset):
 
 def _img_cache_staged_valid(dpath_src, dpath_staged):
     """A staged pack is complete+current iff its meta.json (copied LAST during staging) byte-matches the
-    source's (a rebuilt source pack changes created_utc => stale) and pack.bin has the recorded size."""
+    source's (a rebuilt source pack changes `created` => stale) and pack.bin has the recorded size."""
     fpath_meta = dpath_staged / "meta.json"
     if not fpath_meta.exists():
         return False

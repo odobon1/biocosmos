@@ -21,7 +21,7 @@ def load_aliases_config_dict() -> dict:
 # values through CFG_PARAM_VALUE_ALIASES (per original key), falling back to
 # CFG_UNIVERSAL_VALUE_ALIASES (key-independent) when no per-key alias exists; anything without
 # an alias passes through verbatim. Read once at import from config/trial/aliases.yaml; a campaign names
-# its arm / coord dirs from its own FROZEN copy instead (campaign_runner._alias_tables), so they can
+# its studies' arm / coord dirs from its own FROZEN copy instead (campaign_runner._alias_tables), so they can
 # never shift mid-campaign.
 _CFG_ALIASES = load_aliases_config_dict()["config"]
 CFG_PARAM_ALIASES = _CFG_ALIASES["param"]
@@ -69,7 +69,7 @@ def fmt_name_value(v) -> str:
 def group_path(dpath, group_key: str, stem: str, suffix: str):
     """Where eval group `group_key`'s artifact file `stem` + `suffix` lives under `dpath`: native, the
     primary group, at dpath/<stem><suffix>; every secondary group under
-    dpath/secondary/<stem>_<group><suffix>, <group> the key hyphenated (joint_macro -> joint-macro)."""
+    dpath/secondary/<stem>_GROUP<suffix>, GROUP the key hyphenated (joint_macro -> joint-macro)."""
     if group_key == "native":
         return dpath / f"{stem}{suffix}"
     return dpath / "secondary" / f"{stem}_{group_key.replace('_', '-')}{suffix}"
@@ -91,7 +91,7 @@ def inject_snapshots(cfg_dict: dict, cfg_snapshot: dict) -> None:
     the base config itself, not a sibling)."""
     for stem in ("hardware", "htargs"):  # the overridable ones, under their cfg key
         cfg_dict[cfg_key(stem)] = cfg_snapshot[stem]
-    # campaign-global: no arm / coord sweeps them. dev.yaml lands under `dev_overrides`: it is the override
+    # study-global: no arm / coord sweeps them. dev.yaml lands under `dev_overrides`: it is the override
     # set operational.dev switches on, not a config section of its own
     cfg_dict["manifold_viz"] = cfg_snapshot["manifold_viz"]
     cfg_dict["model_specific"] = cfg_snapshot["model_specific"]
@@ -130,7 +130,8 @@ def _aug_cfg_openclip() -> dict:
 class TrainConfig:
 
     campaign: str
-    phase: str  # the campaign phase whose tree the trial writes to: 'screen' | 'refine' | 'trainval' (campaign_runner)
+    study: str
+    phase: str  # the study phase whose tree the trial writes to: 'screen' | 'refine' | 'trainval' (campaign_runner)
     arm: str
     coord: str
     seed: int | None
@@ -162,15 +163,15 @@ class TrainConfig:
     aug: str = "openclip"  # {openclip, custom}; which augmentation config the trial trains under -> self.aug_cfg
     augmentation: dict | None = None  # augmentation.yaml contents, read by aug: custom; resolved from the yaml when not supplied
     manifold_viz: dict | None = None  # manifold_viz.yaml contents; resolved from the yaml when not supplied
-    idx_seed: int = 0  # index of this trial's seed within the campaign seed sweep
-    idx_trial: int | None = None  # 1-based position of this trial in the campaign launch order
-    n_trials_total: int | None = None  # total planned trials in the campaign matrix
+    idx_seed: int = 0  # index of this trial's seed within the study seed sweep
+    idx_trial: int | None = None  # 1-based position of this trial in the study launch order
+    n_trials_total: int | None = None  # total planned trials in the study matrix
     chkpt_stop: int | None = None  # trainval phase: stop training once this checkpoint index (0..n_chkpts, the pick's
     # refine-selected one) is reached instead of running to sample_volume; the LR schedule keeps its full horizon.
     # Index 0 is the base eval (the pretrained model, a selection candidate like any other): the trial trains not at
     # all and delivers the base weights (train.py's _deliver_base_model)
 
-    hw: dict = field(default_factory=dict)  # hardware.yaml contents; campaign trials freeze it into the baseline, otherwise loaded live (converted to HardwareConfig in __post_init__)
+    hw: dict = field(default_factory=dict)  # hardware.yaml contents; study trials freeze it into the baseline, otherwise loaded live (converted to HardwareConfig in __post_init__)
 
     def __post_init__(self):
 
@@ -263,7 +264,7 @@ class TrainConfig:
             raise ValueError(f"reporting.plot_every must be 'trial' or 'chkpt', got {self.reporting['plot_every']!r}")
 
         # native is always in play, so it carries no toggle; a typo here would otherwise drop a whole
-        # eval group from the campaign's artifacts without a word
+        # eval group from the study's artifacts without a word
         if set(self.reporting["eval"]) != set(EVAL_GROUPS) - {"native"}:
             raise ValueError(
                 f"reporting.eval must toggle exactly {sorted(set(EVAL_GROUPS) - {'native'})} "
@@ -366,7 +367,7 @@ class TrainConfig:
                 )
 
         # the augmentation config the `aug` switch selects: OpenCLIP's defaults, or config/trial/train/augmentation.yaml
-        # (campaign trials inject the frozen snapshot; otherwise it is read live, and only when custom asks for it)
+        # (study trials inject the frozen snapshot; otherwise it is read live, and only when custom asks for it)
         if self.aug == "openclip":
             self.aug_cfg = _aug_cfg_openclip()
         elif self.aug == "custom":
@@ -438,7 +439,7 @@ def targ_dependent_loss(loss: dict) -> bool:
     loss.blend.type is read at all, under two live targets.
 
     Shared by inert_params and the config.json metadata cleaning (utils.train.ArtifactManager
-    .save_metadata_coord), which have to agree: the first decides whether a campaign may override
+    .save_metadata_coord), which have to agree: the first decides whether a study may override
     loss.blend.type, the second whether the trial's recorded config keeps it. Each factor is gated on the
     criterion that reads it -- DSMR is BCE-only, targ_mass_neut bifurcated-only, block_res
     InfoNCE-only -- since a criterion's own toggle sets nothing apart where it is never read.
@@ -507,7 +508,7 @@ def inert_params(cfg: TrainConfig) -> dict[str, str]:
     return inert
 
 def _check_overrides_live(cfg: TrainConfig, overrides: dict) -> None:
-    """Refuse campaign overrides (dot-path keys) of params the effective config renders inert: the arm / coord
+    """Refuse study overrides (dot-path keys) of params the effective config renders inert: the arm / coord
     would advertise a setting the trial never reads, whatever its value -- one equal to the baseline's included.
     Each hit is reported with its outermost cause (the shortest covering inert_params prefix). Keys are matched in
     their cfg-key spelling (canonical_key_path), as apply_overrides applies them."""
@@ -529,7 +530,7 @@ def apply_dev_overrides(cfg_dict: dict, dev_config: dict | None = None) -> dict:
     into this config (e.g. lr.warmup) -- and forces the dev split. Inert with `dev` off."""
     if not cfg_dict["operational"]["dev"]:
         return dict(cfg_dict)
-    if dev_config is None:  # load live when no snapshot supplied; campaign trials pass the frozen snapshot
+    if dev_config is None:  # load live when no snapshot supplied; study trials pass the frozen snapshot
         dev_config = load_dev_config_dict()
     cfg_dict = apply_overrides(cfg_dict, dev_config)
     cfg_dict["split"]["split"] = "dev"  # forced after the overrides: a dev run always uses the dev split
@@ -539,8 +540,8 @@ def _set_by_dot_path(cfg_dict: dict, key_path: str, value) -> None:
     """Overwrite an existing config field addressed by dot-path.
 
     Every segment must already be declared: overrides replace declared fields, never create them.
-    A typo'd or stale key (a renamed param still swept in a campaign's `ablation_arms` / `hpo_coords`)
-    would otherwise land silently in a field nothing reads, and the campaign runs the baseline value
+    A typo'd or stale key (a renamed param still swept in a study's `ablation_arms` / `hpo_coords`)
+    would otherwise land silently in a field nothing reads, and the study runs the baseline value
     under an arm / coord name advertising the override. The path is walked in its cfg-key spelling
     (canonical_key_path), so a sibling file's fields are reachable under its stem or its alias alike.
     """
@@ -638,7 +639,7 @@ def apply_model_specific_defaults(cfg_dict: dict, model_specific_config: dict | 
     so a value set in the config proper wins and a family default only ever fills a hole."""
     cfg_out = deepcopy(cfg_dict)
     family = _resolve_model_family(cfg_out["model"]["arch"]["model_type"])
-    if model_specific_config is None:  # load live when no snapshot supplied; campaign trials pass the frozen snapshot
+    if model_specific_config is None:  # load live when no snapshot supplied; study trials pass the frozen snapshot
         model_specific_config = load_model_specific_config_dict()
     family_defaults = model_specific_config.get(family)
     if not isinstance(family_defaults, dict):
@@ -660,32 +661,32 @@ def apply_dataset_specific_defaults(cfg_dict: dict, dataset_specific_config: dic
     keys = [key for key in ("n_epochs", "n_chkpts") if cfg_out[key] is None]
     if not keys:
         return cfg_out
-    if dataset_specific_config is None:  # load live when no snapshot supplied; campaign trials pass the frozen snapshot
+    if dataset_specific_config is None:  # load live when no snapshot supplied; study trials pass the frozen snapshot
         dataset_specific_config = load_dataset_specific_config_dict()
     for key in keys:
         cfg_out[key] = dataset_specific_config[cfg_out["dataset"]][key]
     return cfg_out
 
 def get_config_train(cfg_dict: dict) -> TrainConfig:
-    overrides = cfg_dict.pop("_overrides", None)  # campaign trials: the merged arm + coord overrides
-    model_specific = cfg_dict.pop("model_specific", None)  # campaign trials inject the frozen snapshot; otherwise read live
+    overrides = cfg_dict.pop("_overrides", None)  # study trials: the merged arm + coord overrides
+    model_specific = cfg_dict.pop("model_specific", None)  # study trials inject the frozen snapshot; otherwise read live
     dataset_specific = cfg_dict.pop("dataset_specific", None)  # ditto
     dev_overrides = cfg_dict.pop("dev_overrides", None)  # ditto (config/trial/train/dev.yaml, read only when `dev` is on)
     cfg_dict = apply_dev_overrides(cfg_dict, dev_overrides)
     cfg_dict = apply_model_specific_defaults(cfg_dict, model_specific)
     cfg_dict = apply_dataset_specific_defaults(cfg_dict, dataset_specific)
     # htarg is a swept dimension (htarg.* dot-paths in ablation_arms / hpo_coords), so it has to be in place
-    # BEFORE the overrides land on it; campaign trials inject the frozen snapshot, otherwise load live
+    # BEFORE the overrides land on it; study trials inject the frozen snapshot, otherwise load live
     cfg_dict.setdefault("htarg", load_htargs_config_dict())
     if overrides is not None:
         cfg_dict = apply_overrides(cfg_dict, overrides)
-    # campaign trials freeze these into the baseline and inject them per trial; otherwise load live
+    # study trials freeze these into the baseline and inject them per trial; otherwise load live
     cfg_dict.setdefault("hw", load_hardware_config_dict())
     cfg_dict.setdefault("reporting", load_reporting_config_dict())
     cfg = TrainConfig(**cfg_dict)
     if overrides is not None:
         _check_overrides_live(cfg, overrides)
-    # campaign trials inject the frozen snapshot; otherwise load live. Either way it goes through
+    # study trials inject the frozen snapshot; otherwise load live. Either way it goes through
     # ManifoldVizConfig so the injected dict is validated too (not just the live yaml).
     cfg_manifold_viz = cfg.manifold_viz if cfg.manifold_viz is not None else load_manifold_viz_trial_config_dict()
     cfg.manifold_viz = asdict(ManifoldVizConfig(**{**cfg_manifold_viz, **load_manifold_viz_render_config_dict()}))
@@ -757,7 +758,7 @@ class ManifoldVizConfig:
     def __post_init__(self):
         # window of seeds (per arm/coord/dataset group) that get manifold viz: idx_seed in
         # [n_seeds_offset, n_seeds_offset + n_seeds). n_seeds 0 disables the subsystem; a window past the
-        # end of the campaign's seed sweep is legal and simply selects nothing (see train.py's gate).
+        # end of the study's seed sweep is legal and simply selects nothing (see train.py's gate).
         if self.n_seeds < 0:
             raise ValueError(f"n_seeds must be >= 0, got {self.n_seeds}")
 
@@ -800,9 +801,9 @@ def load_manifold_viz_config_dict() -> dict:
 
 @dataclass
 class StatsConfig:
-    """stats.yaml contents -- campaign stats-artifact rendering settings (stats tables + metrics workbooks).
+    """stats.yaml contents -- study stats-artifact rendering settings (stats tables + metrics workbooks).
     Render-time only: read live at each render (trial completion / tools.regen_stats), never frozen
-    into campaign baselines, so edits apply to the next re-render of any campaign."""
+    into campaign baselines, so edits apply to the next re-render of any study."""
 
     spread_type: str  # {std, ste}
     bold_high: bool
@@ -842,17 +843,20 @@ def load_zip_config_dict() -> dict:
 
 
 @dataclass
-class CampaignConfig:
-    """config/campaigns/<name>.yaml contents -- one campaign's trial matrix (see campaign_runner): its arms
+class StudyConfig:
+    """config/campaigns/CAMP/STUDY.yaml contents -- one study's trial matrix (see campaign_runner): its arms
     (ablation_arms) x coords (hpo_coords) x datasets, run for n_trials_screen seeds each in the screening phase,
     then each arm's best coord per dataset topped up to n_trials_refine seeds in the refine phase (null: no refine
     phase), then -- with trainval -- each of those picks retrained on the trainval partition up to its
     refine-selected checkpoint, one run per refine seed (the trainval phase). baseline_overrides is a flat set of
-    overrides laid on every trial of the campaign, nameless -- arm / coord names read as if it were empty.
-    suffix is appended to the campaign name (null: none). Override keys are dot-paths into the trial config
-    (utils.config.load_train_config_dict's shape: a sibling file's fields under its stem or its config.file
-    alias, train.yaml's unprefixed), rewritten here to their cfg-key spelling (canonical_key_path)."""
+    overrides laid on every trial of the study, nameless -- arm / coord names read as if it were empty.
+    Override keys are dot-paths into the trial config (utils.config.load_train_config_dict's shape: a sibling
+    file's fields under its stem or its config.file alias, train.yaml's unprefixed), rewritten here to their
+    cfg-key spelling (canonical_key_path). active is the study's on/off switch: (false) it stays under its
+    campaign's config dir but is not run -- the runners skip it, and stop launching its trials when it is switched
+    off while it runs (campaign_runner._switched_off)."""
 
+    active: bool
     n_trials_screen: int
     n_trials_refine: int | None
     trainval: bool
@@ -860,12 +864,17 @@ class CampaignConfig:
     baseline_overrides: dict
     ablation_arms: list
     hpo_coords: list
-    suffix: str | None
 
     def __post_init__(self):
 
+        # a strict bool: the runners read the switch two ways -- off the raw yaml (`active: false`, short of
+        # validating the file: campaign_runner._switched_off) and off this config -- and a falsy non-bool (a blank
+        # `active:`, 0) would read as on to the one and off to the other
+        if not isinstance(self.active, bool):
+            raise ValueError(f"active must be true or false, got {self.active!r}")
+
         # baseline_overrides is not a matrix dimension: it is one flat set of overrides laid on every trial
-        # of the campaign, so it takes scalars only -- a dict would be a combo group and a list a combo list
+        # of the study, so it takes scalars only -- a dict would be a combo group and a list a combo list
         if not isinstance(self.baseline_overrides, dict):
             raise ValueError(f"baseline_overrides must be a mapping of override key -> value, got {type(self.baseline_overrides).__name__}")
         nested = {k: v for k, v in self.baseline_overrides.items() if isinstance(v, (dict, list))}

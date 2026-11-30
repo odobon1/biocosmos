@@ -4,7 +4,7 @@
 - 🟩 **Files:** shown in green where the viewer supports text colors.
 - **Bold text:** notes.
 - **Scope:** final artifacts only: what a finished campaign leaves in its tree. Transient and crash-only items (a running trial's resume checkpoints, crash logs, NCCL traces, ...) are omitted.
-- **Config-conditional items:** included, with a note naming the setting they are written under (`loss.*`, `reporting.*`, `manifold_viz.*`: the `config/trial/` and `config/render/` yamls; `hpo_coords`, `n_trials_refine`, `trainval`: the campaign's yaml).
+- **Config-conditional items:** included, with a note naming the setting they are written under (`loss.*`, `reporting.*`, `manifold_viz.*`: the `config/trial/` and `config/render/` yamls; `hpo_coords`, `n_trials_refine`, `trainval`: the study's yaml).
 - **GROUP:** a secondary eval group (`native-macro`, `joint`, `joint-macro`), written only with its `reporting.eval` switch on (`native_macro`, `joint`, `joint_macro`).
 - **Manifold viz trials:** in screen and refine, the seeds inside the `manifold_viz.n_seeds` window starting at `manifold_viz.n_seeds_offset`; in test, every trial.
 
@@ -29,55 +29,354 @@ Rendering and maintenance:
       <ul style="list-style:none;margin:0;padding-left:1.15em;">
         <li>
           <details open>
-            <summary style="cursor:pointer;line-height:1.6;"><code>_phase/</code></summary>
+            <summary style="cursor:pointer;line-height:1.6;"><code>_study/</code></summary>
             <ul style="list-style:none;margin:0;padding-left:1.15em;">
               <li>
                 <details open>
-                  <summary style="cursor:pointer;line-height:1.6;"><code>PHASE/</code> <strong>(refine only if the campaign's n_trials_refine is set, trainval only if its trainval: true, test once test.py has been run)</strong></summary>
+                  <summary style="cursor:pointer;line-height:1.6;"><code>STUDY/</code></summary>
                   <ul style="list-style:none;margin:0;padding-left:1.15em;">
                     <li>
                       <details open>
-                        <summary style="cursor:pointer;line-height:1.6;"><code>_dataset/</code></summary>
+                        <summary style="cursor:pointer;line-height:1.6;"><code>_phase/</code></summary>
                         <ul style="list-style:none;margin:0;padding-left:1.15em;">
                           <li>
                             <details open>
-                              <summary style="cursor:pointer;line-height:1.6;"><code>DATASET/</code></summary>
+                              <summary style="cursor:pointer;line-height:1.6;"><code>PHASE/</code> <strong>(refine only if the study's n_trials_refine is set, trainval only if its trainval: true, test once test.py has been run)</strong></summary>
                               <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                 <li>
                                   <details open>
-                                    <summary style="cursor:pointer;line-height:1.6;"><code>_arm/</code></summary>
+                                    <summary style="cursor:pointer;line-height:1.6;"><code>_dataset/</code></summary>
                                     <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                       <li>
                                         <details open>
-                                          <summary style="cursor:pointer;line-height:1.6;"><code>ARM/</code></summary>
+                                          <summary style="cursor:pointer;line-height:1.6;"><code>DATASET/</code></summary>
                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                             <li>
                                               <details open>
-                                                <summary style="cursor:pointer;line-height:1.6;"><code>_coord/</code></summary>
+                                                <summary style="cursor:pointer;line-height:1.6;"><code>_arm/</code></summary>
                                                 <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                   <li>
                                                     <details open>
-                                                      <summary style="cursor:pointer;line-height:1.6;"><code>COORD/</code></summary>
+                                                      <summary style="cursor:pointer;line-height:1.6;"><code>ARM/</code></summary>
                                                       <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                         <li>
                                                           <details open>
-                                                            <summary style="cursor:pointer;line-height:1.6;"><code>_trial/</code></summary>
+                                                            <summary style="cursor:pointer;line-height:1.6;"><code>_coord/</code></summary>
                                                             <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                               <li>
                                                                 <details open>
-                                                                  <summary style="cursor:pointer;line-height:1.6;"><code>TRIAL/</code></summary>
+                                                                  <summary style="cursor:pointer;line-height:1.6;"><code>COORD/</code></summary>
                                                                   <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                     <li>
                                                                       <details open>
-                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>eval/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, test</span></span></summary>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>_trial/</code></summary>
                                                                         <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                           <li>
                                                                             <details open>
-                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>all/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
+                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>TRIAL_IDX/</code></summary>
                                                                               <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                 <li>
                                                                                   <details open>
-                                                                                    <summary style="cursor:pointer;line-height:1.6;"><code>X/</code></summary>
+                                                                                    <summary style="cursor:pointer;line-height:1.6;"><code>eval/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, test</span></span></summary>
+                                                                                    <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                      <li>
+                                                                                        <details open>
+                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>all/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
+                                                                                          <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                            <li>
+                                                                                              <details open>
+                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>EVAL_IDX/</code></summary>
+                                                                                                <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                                  <li>
+                                                                                                    <details open>
+                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                                                                      <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.json</code></li>
+                                                                                                      </ul>
+                                                                                                    </details>
+                                                                                                  </li>
+                                                                                                  <li>
+                                                                                                    <details open>
+                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>viz/</code> <strong>(manifold viz trials only)</strong></summary>
+                                                                                                      <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                                        <li>
+                                                                                                          <details open>
+                                                                                                            <summary style="cursor:pointer;line-height:1.6;"><code>cache/</code></summary>
+                                                                                                            <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">embs.npz</code> <strong>(manifold_viz.store_cache: true)</strong></li>
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">orient_ref.pkl</code> <strong>(evals with vanilla/ stills)</strong></li>
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">projections.npz</code></li>
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">projections_pooled.npz</code> <strong>(manifold_viz.pooled.enabled: true)</strong></li>
+                                                                                                            </ul>
+                                                                                                          </details>
+                                                                                                        </li>
+                                                                                                        <li>
+                                                                                                          <details open>
+                                                                                                            <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold_viz.pooled.enabled: true; same evals as vanilla/)</strong></summary>
+                                                                                                            <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                            </ul>
+                                                                                                          </details>
+                                                                                                        </li>
+                                                                                                        <li>
+                                                                                                          <details open>
+                                                                                                            <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code> <strong>(manifold_viz.stills: all for every eval; marked for eval 0, the trial's best and the coord's selected only)</strong></summary>
+                                                                                                            <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                            </ul>
+                                                                                                          </details>
+                                                                                                        </li>
+                                                                                                      </ul>
+                                                                                                    </details>
+                                                                                                  </li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.json</code></li>
+                                                                                                </ul>
+                                                                                              </details>
+                                                                                            </li>
+                                                                                          </ul>
+                                                                                        </details>
+                                                                                      </li>
+                                                                                      <li>
+                                                                                        <details open>
+                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>best/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
+                                                                                          <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                            <li>
+                                                                                              <details open>
+                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                                                                <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.json</code></li>
+                                                                                                </ul>
+                                                                                              </details>
+                                                                                            </li>
+                                                                                            <li>
+                                                                                              <details open>
+                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>viz/</code> <strong>(manifold viz trials only)</strong></summary>
+                                                                                                <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                                  <li>
+                                                                                                    <details open>
+                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold_viz.pooled.enabled: true)</strong></summary>
+                                                                                                      <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                      </ul>
+                                                                                                    </details>
+                                                                                                  </li>
+                                                                                                  <li>
+                                                                                                    <details open>
+                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
+                                                                                                      <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                      </ul>
+                                                                                                    </details>
+                                                                                                  </li>
+                                                                                                </ul>
+                                                                                              </details>
+                                                                                            </li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.json</code></li>
+                                                                                          </ul>
+                                                                                        </details>
+                                                                                      </li>
+                                                                                      <li>
+                                                                                        <details open>
+                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>sel/</code></summary>
+                                                                                          <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                            <li>
+                                                                                              <details open>
+                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                                                                <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.json</code></li>
+                                                                                                </ul>
+                                                                                              </details>
+                                                                                            </li>
+                                                                                            <li>
+                                                                                              <details open>
+                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>viz/</code> <strong>(manifold viz trials only)</strong></summary>
+                                                                                                <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                                  <li>
+                                                                                                    <details open>
+                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>cache/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">test</span></span></summary>
+                                                                                                      <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">embs.npz</code> <strong>(manifold_viz.store_cache: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">orient_ref.pkl</code></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">projections.npz</code></li>
+                                                                                                      </ul>
+                                                                                                    </details>
+                                                                                                  </li>
+                                                                                                  <li>
+                                                                                                    <details open>
+                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(manifold_viz.pooled.enabled: true)</strong></summary>
+                                                                                                      <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                      </ul>
+                                                                                                    </details>
+                                                                                                  </li>
+                                                                                                  <li>
+                                                                                                    <details open>
+                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
+                                                                                                      <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                      </ul>
+                                                                                                    </details>
+                                                                                                  </li>
+                                                                                                </ul>
+                                                                                              </details>
+                                                                                            </li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.json</code></li>
+                                                                                          </ul>
+                                                                                        </details>
+                                                                                      </li>
+                                                                                    </ul>
+                                                                                  </details>
+                                                                                </li>
+                                                                                <li>
+                                                                                  <details open>
+                                                                                    <summary style="cursor:pointer;line-height:1.6;"><code>learning_curves/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span> <strong>(solo blank optim.png if selected checkpoint is 0 i.e. base)</strong></summary>
+                                                                                    <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                      <li>
+                                                                                        <details open>
+                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                                                          <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.png</code></li>
+                                                                                          </ul>
+                                                                                        </details>
+                                                                                      </li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">bias.png</code> <strong>(BCE-family loss, loss.crit: bce / bif_bce, with a learnable logit bias)</strong></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">KL.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">logscale.png</code></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">optim.png</code></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">scale.png</code></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_grad_entropy.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ_train.png</code> <strong>(reporting.batch_diagnostics.sim_targ_stats or sim_grad_sums: true)</strong></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ_val_{id, ood, comb}.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(none for a partition with fewer samples than the global eval batch)</strong></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">unitless_loss_blend.png</code> <strong>(loss.unitless: true over a loss blend, loss.blend.type: loss with 0 &lt; loss.blend.lambda &lt; 1, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
+                                                                                    </ul>
+                                                                                  </details>
+                                                                                </li>
+                                                                                <li>
+                                                                                  <details open>
+                                                                                    <summary style="cursor:pointer;line-height:1.6;"><code>logs/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span> <strong>(empty if reporting.logging: false)</strong></summary>
+                                                                                    <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                      <li>
+                                                                                        <details open>
+                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>batch/</code></summary>
+                                                                                          <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">general.log</code></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">grad_norm.log</code> <strong>(any of reporting.batch_diagnostics.{emb_logit_grads, grad_norm_model, delta_norm_model}: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">kl.log</code> <strong>(reporting.batch_diagnostics.sim_targ_stats: true; loss.crit: xnce)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">scale_bias.log</code></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ.log</code> <strong>(reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">text_toks.log</code> <strong>(reporting.batch_diagnostics.text_toks: true)</strong></li>
+                                                                                          </ul>
+                                                                                        </details>
+                                                                                      </li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">epoch.log</code></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">eval.log</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">init.log</code></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">text_eval.log</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">text_train.log</code></li>
+                                                                                    </ul>
+                                                                                  </details>
+                                                                                </li>
+                                                                                <li>
+                                                                                  <details open>
+                                                                                    <summary style="cursor:pointer;line-height:1.6;"><code>viz_dyn/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(manifold viz trials only)</strong></summary>
+                                                                                    <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                      <li>
+                                                                                        <details open>
+                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold_viz.pooled.enabled: true)</strong></summary>
+                                                                                          <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.gif</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                          </ul>
+                                                                                        </details>
+                                                                                      </li>
+                                                                                      <li>
+                                                                                        <details open>
+                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
+                                                                                          <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.gif</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                          </ul>
+                                                                                        </details>
+                                                                                      </li>
+                                                                                    </ul>
+                                                                                  </details>
+                                                                                </li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">.lock</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">data_trial.pkl</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">model.pt</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">trainval</span></span></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">trial_metadata.json</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span></li>
+                                                                              </ul>
+                                                                            </details>
+                                                                          </li>
+                                                                        </ul>
+                                                                      </details>
+                                                                    </li>
+                                                                    <li>
+                                                                      <details open>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>coord_summary/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
+                                                                        <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                          <li>
+                                                                            <details open>
+                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                                              <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">chkpt_means_GROUP.pkl</code></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">chkpt_means_GROUP.png</code></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_agg_GROUP.json</code></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_trials_GROUP.json</code></li>
+                                                                              </ul>
+                                                                            </details>
+                                                                          </li>
+                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">chkpt_means.pkl</code></li>
+                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">chkpt_means.png</code></li>
+                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_agg.json</code> <strong>(selected checkpoint)</strong></li>
+                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_trials.json</code> <strong>(selected checkpoint)</strong></li>
+                                                                        </ul>
+                                                                      </details>
+                                                                    </li>
+                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">.lock</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span></li>
+                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">config.json</code></li>
+                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">coord_metadata.json</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span></li>
+                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">overrides.json</code></li>
+                                                                  </ul>
+                                                                </details>
+                                                              </li>
+                                                            </ul>
+                                                          </details>
+                                                        </li>
+                                                        <li>
+                                                          <details open>
+                                                            <summary style="cursor:pointer;line-height:1.6;"><code>arm_summary/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, test</span></span></summary>
+                                                            <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                              <li>
+                                                                <details open>
+                                                                  <summary style="cursor:pointer;line-height:1.6;"><code>best_coord/</code></summary>
+                                                                  <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                    <li>
+                                                                      <details open>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>TRIAL_IDX/</code></summary>
+                                                                        <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                          <li>
+                                                                            <details open>
+                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>eval/</code></summary>
+                                                                              <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                <li>
+                                                                                  <details open>
+                                                                                    <summary style="cursor:pointer;line-height:1.6;"><code>best/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
                                                                                     <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                       <li>
                                                                                         <details open>
@@ -93,18 +392,7 @@ Rendering and maintenance:
                                                                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                             <li>
                                                                                               <details open>
-                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>cache/</code></summary>
-                                                                                                <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">embs.npz</code> <strong>(manifold_viz.store_cache: true)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">orient_ref.pkl</code> <strong>(evals with vanilla/ stills)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">projections.npz</code></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">projections_pooled.npz</code> <strong>(manifold_viz.pooled.enabled: true)</strong></li>
-                                                                                                </ul>
-                                                                                              </details>
-                                                                                            </li>
-                                                                                            <li>
-                                                                                              <details open>
-                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold_viz.pooled.enabled: true; same evals as vanilla/)</strong></summary>
+                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold_viz.pooled.enabled: true)</strong></summary>
                                                                                                 <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                                   <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
                                                                                                   <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
@@ -114,7 +402,50 @@ Rendering and maintenance:
                                                                                             </li>
                                                                                             <li>
                                                                                               <details open>
-                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code> <strong>(manifold_viz.stills: all for every eval; marked for eval 0, the trial's best and the coord's selected only)</strong></summary>
+                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
+                                                                                                <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                </ul>
+                                                                                              </details>
+                                                                                            </li>
+                                                                                          </ul>
+                                                                                        </details>
+                                                                                      </li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.json</code></li>
+                                                                                    </ul>
+                                                                                  </details>
+                                                                                </li>
+                                                                                <li>
+                                                                                  <details open>
+                                                                                    <summary style="cursor:pointer;line-height:1.6;"><code>sel/</code></summary>
+                                                                                    <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                      <li>
+                                                                                        <details open>
+                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                                                          <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.json</code></li>
+                                                                                          </ul>
+                                                                                        </details>
+                                                                                      </li>
+                                                                                      <li>
+                                                                                        <details open>
+                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>viz/</code> <strong>(manifold viz trials only)</strong></summary>
+                                                                                          <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                            <li>
+                                                                                              <details open>
+                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(manifold_viz.pooled.enabled: true)</strong></summary>
+                                                                                                <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                </ul>
+                                                                                              </details>
+                                                                                            </li>
+                                                                                            <li>
+                                                                                              <details open>
+                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
                                                                                                 <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                                   <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
                                                                                                   <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
@@ -134,216 +465,156 @@ Rendering and maintenance:
                                                                           </li>
                                                                           <li>
                                                                             <details open>
-                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>best/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
+                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>learning_curves/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
                                                                               <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                 <li>
                                                                                   <details open>
                                                                                     <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
                                                                                     <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.json</code></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.png</code></li>
                                                                                     </ul>
                                                                                   </details>
                                                                                 </li>
-                                                                                <li>
-                                                                                  <details open>
-                                                                                    <summary style="cursor:pointer;line-height:1.6;"><code>viz/</code> <strong>(manifold viz trials only)</strong></summary>
-                                                                                    <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                      <li>
-                                                                                        <details open>
-                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold_viz.pooled.enabled: true)</strong></summary>
-                                                                                          <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
-                                                                                          </ul>
-                                                                                        </details>
-                                                                                      </li>
-                                                                                      <li>
-                                                                                        <details open>
-                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
-                                                                                          <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
-                                                                                          </ul>
-                                                                                        </details>
-                                                                                      </li>
-                                                                                    </ul>
-                                                                                  </details>
-                                                                                </li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.json</code></li>
-                                                                              </ul>
-                                                                            </details>
-                                                                          </li>
-                                                                          <li>
-                                                                            <details open>
-                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>sel/</code></summary>
-                                                                              <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                <li>
-                                                                                  <details open>
-                                                                                    <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
-                                                                                    <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.json</code></li>
-                                                                                    </ul>
-                                                                                  </details>
-                                                                                </li>
-                                                                                <li>
-                                                                                  <details open>
-                                                                                    <summary style="cursor:pointer;line-height:1.6;"><code>viz/</code> <strong>(manifold viz trials only)</strong></summary>
-                                                                                    <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                      <li>
-                                                                                        <details open>
-                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>cache/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">test</span></span></summary>
-                                                                                          <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">embs.npz</code> <strong>(manifold_viz.store_cache: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">orient_ref.pkl</code></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">projections.npz</code></li>
-                                                                                          </ul>
-                                                                                        </details>
-                                                                                      </li>
-                                                                                      <li>
-                                                                                        <details open>
-                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(manifold_viz.pooled.enabled: true)</strong></summary>
-                                                                                          <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
-                                                                                          </ul>
-                                                                                        </details>
-                                                                                      </li>
-                                                                                      <li>
-                                                                                        <details open>
-                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
-                                                                                          <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
-                                                                                          </ul>
-                                                                                        </details>
-                                                                                      </li>
-                                                                                    </ul>
-                                                                                  </details>
-                                                                                </li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.json</code></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">bias.png</code> <strong>(BCE-family loss, loss.crit: bce / bif_bce, with a learnable logit bias)</strong></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">KL.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">logscale.png</code></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">optim.png</code></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">scale.png</code></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.png</code></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_grad_entropy.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ_train.png</code> <strong>(reporting.batch_diagnostics.sim_targ_stats or sim_grad_sums: true)</strong></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ_val_{id, ood, comb}.png</code> <strong>(none for a partition with fewer samples than the global eval batch)</strong></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">unitless_loss_blend.png</code> <strong>(loss.unitless: true over a loss blend, loss.blend.type: loss with 0 &lt; loss.blend.lambda &lt; 1, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
                                                                               </ul>
                                                                             </details>
                                                                           </li>
                                                                         </ul>
                                                                       </details>
                                                                     </li>
-                                                                    <li>
-                                                                      <details open>
-                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>learning_curves/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span> <strong>(solo blank optim.png if selected checkpoint is 0 i.e. base)</strong></summary>
-                                                                        <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                          <li>
-                                                                            <details open>
-                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
-                                                                              <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.png</code></li>
-                                                                              </ul>
-                                                                            </details>
-                                                                          </li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">bias.png</code> <strong>(BCE-family loss, loss.crit: bce / bif_bce, with a learnable logit bias)</strong></li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">KL.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">logscale.png</code></li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">optim.png</code></li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">scale.png</code></li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_grad_entropy.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ_train.png</code> <strong>(reporting.batch_diagnostics.sim_targ_stats or sim_grad_sums: true)</strong></li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ_val_{id, ood, comb}.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(none for a partition with fewer samples than the global eval batch)</strong></li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">unitless_loss_blend.png</code> <strong>(loss.unitless: true over a loss blend, loss.blend.type: loss with 0 &lt; loss.blend.lambda &lt; 1, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
-                                                                        </ul>
-                                                                      </details>
-                                                                    </li>
-                                                                    <li>
-                                                                      <details open>
-                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>logs/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span> <strong>(empty if reporting.logging: false)</strong></summary>
-                                                                        <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                          <li>
-                                                                            <details open>
-                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>batch/</code></summary>
-                                                                              <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">general.log</code></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">grad_norm.log</code> <strong>(any of reporting.batch_diagnostics.{emb_logit_grads, grad_norm_model, delta_norm_model}: true)</strong></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">kl.log</code> <strong>(reporting.batch_diagnostics.sim_targ_stats: true; loss.crit: xnce)</strong></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">scale_bias.log</code></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ.log</code> <strong>(reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">text_toks.log</code> <strong>(reporting.batch_diagnostics.text_toks: true)</strong></li>
-                                                                              </ul>
-                                                                            </details>
-                                                                          </li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">epoch.log</code></li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">eval.log</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">init.log</code></li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">text_eval.log</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">text_train.log</code></li>
-                                                                        </ul>
-                                                                      </details>
-                                                                    </li>
-                                                                    <li>
-                                                                      <details open>
-                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>viz_dyn/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(manifold viz trials only)</strong></summary>
-                                                                        <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                          <li>
-                                                                            <details open>
-                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold_viz.pooled.enabled: true)</strong></summary>
-                                                                              <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.gif</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
-                                                                              </ul>
-                                                                            </details>
-                                                                          </li>
-                                                                          <li>
-                                                                            <details open>
-                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
-                                                                              <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.gif</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
-                                                                              </ul>
-                                                                            </details>
-                                                                          </li>
-                                                                        </ul>
-                                                                      </details>
-                                                                    </li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">.lock</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">data_trial.pkl</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">model.pt</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">trainval</span></span></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">trial_metadata.json</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span></li>
                                                                   </ul>
                                                                 </details>
                                                               </li>
-                                                            </ul>
-                                                          </details>
-                                                        </li>
-                                                        <li>
-                                                          <details open>
-                                                            <summary style="cursor:pointer;line-height:1.6;"><code>coord_summary/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
-                                                            <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                               <li>
                                                                 <details open>
-                                                                  <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                                  <summary style="cursor:pointer;line-height:1.6;"><code>coord_strips/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
                                                                   <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">chkpt_means_GROUP.pkl</code></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">chkpt_means_GROUP.png</code></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_agg_GROUP.json</code></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_trials_GROUP.json</code></li>
+                                                                    <li>
+                                                                      <details open>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>agg/</code></summary>
+                                                                        <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">logscale.png</code></li>
+                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">scale.png</code></li>
+                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_grad_ent.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats and sim_grad_sums: true)</strong></li>
+                                                                        </ul>
+                                                                      </details>
+                                                                    </li>
+                                                                    <li>
+                                                                      <details open>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>trials/</code></summary>
+                                                                        <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                          <li>
+                                                                            <details open>
+                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>TRIAL_IDX/</code></summary>
+                                                                              <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">logscale.png</code></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">scale.png</code></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_grad_ent.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats and sim_grad_sums: true)</strong></li>
+                                                                              </ul>
+                                                                            </details>
+                                                                          </li>
+                                                                        </ul>
+                                                                      </details>
+                                                                    </li>
                                                                   </ul>
                                                                 </details>
                                                               </li>
-                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">chkpt_means.pkl</code></li>
-                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">chkpt_means.png</code></li>
-                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_agg.json</code> <strong>(selected checkpoint)</strong></li>
-                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_trials.json</code> <strong>(selected checkpoint)</strong></li>
+                                                              <li>
+                                                                <details open>
+                                                                  <summary style="cursor:pointer;line-height:1.6;"><code>logscale/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
+                                                                  <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                    <li>
+                                                                      <details open>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>agg/</code> <strong>(hpo_coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
+                                                                        <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence.png</code></li>
+                                                                        </ul>
+                                                                      </details>
+                                                                    </li>
+                                                                    <li>
+                                                                      <details open>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>trials/</code> <strong>(hpo_coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
+                                                                        <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                          <li>
+                                                                            <details open>
+                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>TRIAL_IDX/</code></summary>
+                                                                              <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence.png</code></li>
+                                                                              </ul>
+                                                                            </details>
+                                                                          </li>
+                                                                        </ul>
+                                                                      </details>
+                                                                    </li>
+                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">table.png</code> <strong>(coords not on separate logit scalars)</strong></li>
+                                                                  </ul>
+                                                                </details>
+                                                              </li>
+                                                              <li>
+                                                                <details open>
+                                                                  <summary style="cursor:pointer;line-height:1.6;"><code>performance/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(coords X seeds, aggregates)</strong></summary>
+                                                                  <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                    <li>
+                                                                      <details open>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                                        <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence_GROUP.png</code></li>
+                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores-hpo2d_GROUP.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen</span></span> <strong>(hpo_coords sweeps exactly two params)</strong></li>
+                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.png</code></li>
+                                                                        </ul>
+                                                                      </details>
+                                                                    </li>
+                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence.png</code></li>
+                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores-hpo2d.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen</span></span> <strong>(hpo_coords sweeps exactly two params)</strong></li>
+                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.png</code></li>
+                                                                  </ul>
+                                                                </details>
+                                                              </li>
+                                                              <li>
+                                                                <details open>
+                                                                  <summary style="cursor:pointer;line-height:1.6;"><code>scale/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
+                                                                  <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                    <li>
+                                                                      <details open>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>agg/</code> <strong>(hpo_coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
+                                                                        <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence.png</code></li>
+                                                                        </ul>
+                                                                      </details>
+                                                                    </li>
+                                                                    <li>
+                                                                      <details open>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>trials/</code> <strong>(hpo_coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
+                                                                        <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                          <li>
+                                                                            <details open>
+                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>TRIAL_IDX/</code></summary>
+                                                                              <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence.png</code></li>
+                                                                              </ul>
+                                                                            </details>
+                                                                          </li>
+                                                                        </ul>
+                                                                      </details>
+                                                                    </li>
+                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">table.png</code> <strong>(coords not on separate logit scalars)</strong></li>
+                                                                  </ul>
+                                                                </details>
+                                                              </li>
+                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">{logscale1, logscale2, scale1, scale2}/table.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(coords on separate logit scalars: loss.logits.shared: false under a loss blend, loss.blend.type: loss with 0 &lt; loss.blend.lambda &lt; 1)</strong></li>
                                                             </ul>
                                                           </details>
                                                         </li>
-                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">.lock</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span></li>
-                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">config.json</code></li>
-                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">coord_metadata.json</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span></li>
-                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">overrides.json</code></li>
+                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">.lock</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></li>
                                                       </ul>
                                                     </details>
                                                   </li>
@@ -352,221 +623,30 @@ Rendering and maintenance:
                                             </li>
                                             <li>
                                               <details open>
-                                                <summary style="cursor:pointer;line-height:1.6;"><code>arm_summary/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, test</span></span></summary>
+                                                <summary style="cursor:pointer;line-height:1.6;"><code>dataset_summary/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, test</span></span> <strong>(best coord per arm)</strong></summary>
                                                 <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                  <li>
-                                                    <details open>
-                                                      <summary style="cursor:pointer;line-height:1.6;"><code>best_coord/</code></summary>
-                                                      <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                        <li>
-                                                          <details open>
-                                                            <summary style="cursor:pointer;line-height:1.6;"><code>TRIAL/</code></summary>
-                                                            <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                              <li>
-                                                                <details open>
-                                                                  <summary style="cursor:pointer;line-height:1.6;"><code>eval/</code></summary>
-                                                                  <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                    <li>
-                                                                      <details open>
-                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>best/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
-                                                                        <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                          <li>
-                                                                            <details open>
-                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
-                                                                              <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.json</code></li>
-                                                                              </ul>
-                                                                            </details>
-                                                                          </li>
-                                                                          <li>
-                                                                            <details open>
-                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>viz/</code> <strong>(manifold viz trials only)</strong></summary>
-                                                                              <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                <li>
-                                                                                  <details open>
-                                                                                    <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold_viz.pooled.enabled: true)</strong></summary>
-                                                                                    <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
-                                                                                    </ul>
-                                                                                  </details>
-                                                                                </li>
-                                                                                <li>
-                                                                                  <details open>
-                                                                                    <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
-                                                                                    <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
-                                                                                    </ul>
-                                                                                  </details>
-                                                                                </li>
-                                                                              </ul>
-                                                                            </details>
-                                                                          </li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.json</code></li>
-                                                                        </ul>
-                                                                      </details>
-                                                                    </li>
-                                                                    <li>
-                                                                      <details open>
-                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>sel/</code></summary>
-                                                                        <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                          <li>
-                                                                            <details open>
-                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
-                                                                              <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.json</code></li>
-                                                                              </ul>
-                                                                            </details>
-                                                                          </li>
-                                                                          <li>
-                                                                            <details open>
-                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>viz/</code> <strong>(manifold viz trials only)</strong></summary>
-                                                                              <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                <li>
-                                                                                  <details open>
-                                                                                    <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(manifold_viz.pooled.enabled: true)</strong></summary>
-                                                                                    <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
-                                                                                    </ul>
-                                                                                  </details>
-                                                                                </li>
-                                                                                <li>
-                                                                                  <details open>
-                                                                                    <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
-                                                                                    <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
-                                                                                    </ul>
-                                                                                  </details>
-                                                                                </li>
-                                                                              </ul>
-                                                                            </details>
-                                                                          </li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.json</code></li>
-                                                                        </ul>
-                                                                      </details>
-                                                                    </li>
-                                                                  </ul>
-                                                                </details>
-                                                              </li>
-                                                              <li>
-                                                                <details open>
-                                                                  <summary style="cursor:pointer;line-height:1.6;"><code>learning_curves/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
-                                                                  <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                    <li>
-                                                                      <details open>
-                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
-                                                                        <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.png</code></li>
-                                                                        </ul>
-                                                                      </details>
-                                                                    </li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">bias.png</code> <strong>(BCE-family loss, loss.crit: bce / bif_bce, with a learnable logit bias)</strong></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">KL.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">logscale.png</code></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">optim.png</code></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">scale.png</code></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.png</code></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_grad_entropy.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ_train.png</code> <strong>(reporting.batch_diagnostics.sim_targ_stats or sim_grad_sums: true)</strong></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ_val_{id, ood, comb}.png</code> <strong>(none for a partition with fewer samples than the global eval batch)</strong></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">unitless_loss_blend.png</code> <strong>(loss.unitless: true over a loss blend, loss.blend.type: loss with 0 &lt; loss.blend.lambda &lt; 1, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
-                                                                  </ul>
-                                                                </details>
-                                                              </li>
-                                                            </ul>
-                                                          </details>
-                                                        </li>
-                                                      </ul>
-                                                    </details>
-                                                  </li>
-                                                  <li>
-                                                    <details open>
-                                                      <summary style="cursor:pointer;line-height:1.6;"><code>coord_strips/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
-                                                      <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                        <li>
-                                                          <details open>
-                                                            <summary style="cursor:pointer;line-height:1.6;"><code>agg/</code></summary>
-                                                            <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">logscale.png</code></li>
-                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">scale.png</code></li>
-                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_grad_ent.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats and sim_grad_sums: true)</strong></li>
-                                                            </ul>
-                                                          </details>
-                                                        </li>
-                                                        <li>
-                                                          <details open>
-                                                            <summary style="cursor:pointer;line-height:1.6;"><code>trials/</code></summary>
-                                                            <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                              <li>
-                                                                <details open>
-                                                                  <summary style="cursor:pointer;line-height:1.6;"><code>TRIAL/</code></summary>
-                                                                  <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">logscale.png</code></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">scale.png</code></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_grad_ent.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats and sim_grad_sums: true)</strong></li>
-                                                                  </ul>
-                                                                </details>
-                                                              </li>
-                                                            </ul>
-                                                          </details>
-                                                        </li>
-                                                      </ul>
-                                                    </details>
-                                                  </li>
                                                   <li>
                                                     <details open>
                                                       <summary style="cursor:pointer;line-height:1.6;"><code>logscale/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
                                                       <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                        <li>
-                                                          <details open>
-                                                            <summary style="cursor:pointer;line-height:1.6;"><code>agg/</code> <strong>(hpo_coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
-                                                            <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence.png</code></li>
-                                                            </ul>
-                                                          </details>
-                                                        </li>
-                                                        <li>
-                                                          <details open>
-                                                            <summary style="cursor:pointer;line-height:1.6;"><code>trials/</code> <strong>(hpo_coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
-                                                            <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                              <li>
-                                                                <details open>
-                                                                  <summary style="cursor:pointer;line-height:1.6;"><code>TRIAL/</code></summary>
-                                                                  <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence.png</code></li>
-                                                                  </ul>
-                                                                </details>
-                                                              </li>
-                                                            </ul>
-                                                          </details>
-                                                        </li>
-                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">table.png</code> <strong>(coords not on separate logit scalars)</strong></li>
+                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">table.png</code> <strong>(arms not on separate logit scalars)</strong></li>
                                                       </ul>
                                                     </details>
                                                   </li>
                                                   <li>
                                                     <details open>
-                                                      <summary style="cursor:pointer;line-height:1.6;"><code>performance/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(coords X seeds, aggregates)</strong></summary>
+                                                      <summary style="cursor:pointer;line-height:1.6;"><code>performance/</code></summary>
                                                       <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                         <li>
                                                           <details open>
                                                             <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
                                                             <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence_GROUP.png</code></li>
-                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores-hpo2d_GROUP.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen</span></span> <strong>(hpo_coords sweeps exactly two params)</strong></li>
+                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence_GROUP.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></li>
                                                               <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.png</code></li>
                                                             </ul>
                                                           </details>
                                                         </li>
-                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence.png</code></li>
-                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores-hpo2d.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen</span></span> <strong>(hpo_coords sweeps exactly two params)</strong></li>
+                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></li>
                                                         <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.png</code></li>
                                                       </ul>
                                                     </details>
@@ -575,38 +655,14 @@ Rendering and maintenance:
                                                     <details open>
                                                       <summary style="cursor:pointer;line-height:1.6;"><code>scale/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
                                                       <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                        <li>
-                                                          <details open>
-                                                            <summary style="cursor:pointer;line-height:1.6;"><code>agg/</code> <strong>(hpo_coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
-                                                            <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence.png</code></li>
-                                                            </ul>
-                                                          </details>
-                                                        </li>
-                                                        <li>
-                                                          <details open>
-                                                            <summary style="cursor:pointer;line-height:1.6;"><code>trials/</code> <strong>(hpo_coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
-                                                            <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                              <li>
-                                                                <details open>
-                                                                  <summary style="cursor:pointer;line-height:1.6;"><code>TRIAL/</code></summary>
-                                                                  <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence.png</code></li>
-                                                                  </ul>
-                                                                </details>
-                                                              </li>
-                                                            </ul>
-                                                          </details>
-                                                        </li>
-                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">table.png</code> <strong>(coords not on separate logit scalars)</strong></li>
+                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">table.png</code> <strong>(arms not on separate logit scalars)</strong></li>
                                                       </ul>
                                                     </details>
                                                   </li>
-                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">{logscale1, logscale2, scale1, scale2}/table.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(coords on separate logit scalars: loss.logits.shared: false under a loss blend, loss.blend.type: loss with 0 &lt; loss.blend.lambda &lt; 1)</strong></li>
+                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">{logscale1, logscale2, scale1, scale2}/table.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(arms on separate logit scalars: loss.logits.shared: false under a loss blend, loss.blend.type: loss with 0 &lt; loss.blend.lambda &lt; 1)</strong></li>
                                                 </ul>
                                               </details>
                                             </li>
-                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">.lock</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></li>
                                           </ul>
                                         </details>
                                       </li>
@@ -615,97 +671,57 @@ Rendering and maintenance:
                                 </li>
                                 <li>
                                   <details open>
-                                    <summary style="cursor:pointer;line-height:1.6;"><code>dataset_summary/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, test</span></span> <strong>(best coord per arm)</strong></summary>
+                                    <summary style="cursor:pointer;line-height:1.6;"><code>phase_summary/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, test</span></span></summary>
                                     <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                       <li>
                                         <details open>
-                                          <summary style="cursor:pointer;line-height:1.6;"><code>logscale/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
-                                          <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">table.png</code> <strong>(arms not on separate logit scalars)</strong></li>
-                                          </ul>
-                                        </details>
-                                      </li>
-                                      <li>
-                                        <details open>
-                                          <summary style="cursor:pointer;line-height:1.6;"><code>performance/</code></summary>
+                                          <summary style="cursor:pointer;line-height:1.6;"><code>armcoords/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen</span></span> <strong>(datasets X arms X coords X seeds + aggregates)</strong></summary>
                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                             <li>
                                               <details open>
                                                 <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
                                                 <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence_GROUP.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></li>
-                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.png</code></li>
+                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">CAMP_STUDY_PHASE-armcoords_GROUP.xlsx</code></li>
                                                 </ul>
                                               </details>
                                             </li>
-                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></li>
-                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.png</code></li>
+                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">CAMP_STUDY_PHASE-armcoords.xlsx</code></li>
                                           </ul>
                                         </details>
                                       </li>
                                       <li>
                                         <details open>
-                                          <summary style="cursor:pointer;line-height:1.6;"><code>scale/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></summary>
+                                          <summary style="cursor:pointer;line-height:1.6;"><code>arms/</code> <strong>(datasets X arms X seeds + aggregates)</strong></summary>
                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">table.png</code> <strong>(arms not on separate logit scalars)</strong></li>
+                                            <li>
+                                              <details open>
+                                                <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                <ul style="list-style:none;margin:0;padding-left:1.15em;">
+                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">CAMP_STUDY_PHASE-arms_GROUP.xlsx</code></li>
+                                                </ul>
+                                              </details>
+                                            </li>
+                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">CAMP_STUDY_PHASE-arms.xlsx</code></li>
                                           </ul>
                                         </details>
                                       </li>
-                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">{logscale1, logscale2, scale1, scale2}/table.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(arms on separate logit scalars: loss.logits.shared: false under a loss blend, loss.blend.type: loss with 0 &lt; loss.blend.lambda &lt; 1)</strong></li>
                                     </ul>
                                   </details>
                                 </li>
+                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">.lock</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span></li>
+                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">.report.lock</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(also trainval when run by the job chain)</strong></li>
+                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">phase_manifest.log</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span></li>
+                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">phase_metadata.json</code></li>
+                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">time.pkl</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span></li>
                               </ul>
                             </details>
                           </li>
                         </ul>
                       </details>
                     </li>
-                    <li>
-                      <details open>
-                        <summary style="cursor:pointer;line-height:1.6;"><code>phase_summary/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, test</span></span></summary>
-                        <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                          <li>
-                            <details open>
-                              <summary style="cursor:pointer;line-height:1.6;"><code>armcoords/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen</span></span> <strong>(datasets X arms X coords X seeds + aggregates)</strong></summary>
-                              <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                <li>
-                                  <details open>
-                                    <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
-                                    <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">CAMP_PHASE-armcoords_GROUP.xlsx</code></li>
-                                    </ul>
-                                  </details>
-                                </li>
-                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">CAMP_PHASE-armcoords.xlsx</code></li>
-                              </ul>
-                            </details>
-                          </li>
-                          <li>
-                            <details open>
-                              <summary style="cursor:pointer;line-height:1.6;"><code>arms/</code> <strong>(datasets X arms X seeds + aggregates)</strong></summary>
-                              <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                <li>
-                                  <details open>
-                                    <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
-                                    <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">CAMP_PHASE-arms_GROUP.xlsx</code></li>
-                                    </ul>
-                                  </details>
-                                </li>
-                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">CAMP_PHASE-arms.xlsx</code></li>
-                              </ul>
-                            </details>
-                          </li>
-                        </ul>
-                      </details>
-                    </li>
-                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">.lock</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span></li>
-                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">.report.lock</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(also trainval when run by the job chain)</strong></li>
-                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">cfg_baseline.json</code></li>
-                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">manifest.log</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span></li>
-                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">phase_metadata.json</code></li>
-                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">time.pkl</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine, trainval</span></span></li>
+                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">.lock</code></li>
+                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">study_manifest.log</code></li>
+                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">study_metadata.json</code></li>
                   </ul>
                 </details>
               </li>
@@ -713,7 +729,9 @@ Rendering and maintenance:
           </details>
         </li>
         <li style="line-height:1.6;">🟩 <code style="color:#218739;">.lock</code></li>
-        <li style="line-height:1.6;">🟩 <code style="color:#218739;">campaign_metadata.json</code></li>
+        <li style="line-height:1.6;">🟩 <code style="color:#218739;">camp_manifest.log</code></li>
+        <li style="line-height:1.6;">🟩 <code style="color:#218739;">camp_metadata.json</code></li>
+        <li style="line-height:1.6;">🟩 <code style="color:#218739;">cfg_baseline.json</code></li>
       </ul>
     </details>
   </li>

@@ -58,6 +58,7 @@ def _targ_cfg(targ):
 @dataclass
 class _FakeCoordCfg:
     campaign: str = "c"
+    study: str = "s"
     phase: str = "screen"
     arm: str = "sp"
     coord: str = "base"
@@ -254,24 +255,28 @@ def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
     assert config["loss"]["xnce"] == {"block_res": "alpha_res"}
 
 
-def test_update_campaign_time_stamps_phase_and_campaign_last_seen(tmp_path, monkeypatch) -> None:
+def test_update_campaign_time_stamps_phase_study_and_campaign_last_seen(tmp_path, monkeypatch) -> None:
     # every checkpoint write moves the phase's accumulated duration on and re-stamps datetime_last_seen
-    # on both the phase's metadata and the campaign's, leaving the recorded starts alone
-    dpath_phase = tmp_path / "cmp" / "_phase" / "screen"
+    # on the phase's metadata, the study's and the campaign's, leaving the recorded starts alone
+    dpath_phase = tmp_path / "cmp" / "_study" / "study" / "_phase" / "screen"
     dpath_phase.mkdir(parents=True)
     monkeypatch.setattr(ArtifactManager, "dpath_phase", dpath_phase)
     save_pickle({"last_updated": time.time() - 3661.0, "elapsed": 0.0}, dpath_phase / "time.pkl")
     stale = {"datetime_start": "2020-01-01T00:00:00Z", "datetime_last_seen": "2020-01-01T00:00:00Z"}
     (dpath_phase / "phase_metadata.json").write_text(json.dumps({**stale, "duration": "0-00:00:00"}))
-    (tmp_path / "cmp" / "campaign_metadata.json").write_text(json.dumps(stale))
+    (tmp_path / "cmp" / "_study" / "study" / "study_metadata.json").write_text(json.dumps({**stale, "runner": "campaign_runner"}))
+    (tmp_path / "cmp" / "camp_metadata.json").write_text(json.dumps(stale))
 
     ArtifactManager.update_campaign_time()
 
     meta_phase = json.loads((dpath_phase / "phase_metadata.json").read_text())
-    meta_camp = json.loads((tmp_path / "cmp" / "campaign_metadata.json").read_text())
+    meta_study = json.loads((tmp_path / "cmp" / "_study" / "study" / "study_metadata.json").read_text())
+    meta_camp = json.loads((tmp_path / "cmp" / "camp_metadata.json").read_text())
     assert meta_phase["duration"].startswith("0-01:01:")
-    assert meta_phase["datetime_start"] == meta_camp["datetime_start"] == "2020-01-01T00:00:00Z"
-    assert meta_phase["datetime_last_seen"] == meta_camp["datetime_last_seen"] != "2020-01-01T00:00:00Z"
+    assert meta_phase["datetime_start"] == meta_study["datetime_start"] == meta_camp["datetime_start"] == "2020-01-01T00:00:00Z"
+    assert (meta_phase["datetime_last_seen"] == meta_study["datetime_last_seen"] == meta_camp["datetime_last_seen"]
+            != "2020-01-01T00:00:00Z")
+    assert meta_study["runner"] == "campaign_runner"  # the rest of the file is left as it was
 
 
 def test_update_eval_appends_none_leaves_for_a_partition_without_a_loss_chunk(tmp_path) -> None:
@@ -326,9 +331,9 @@ def test_load_base_eval_cache_misses_when_entry_lacks_needed_pieces(tmp_path, mo
 
 
 def test_load_base_eval_cache_misses_when_entry_lacks_an_eval_group_in_play(tmp_path, monkeypatch) -> None:
-    # an entry written by a campaign with fewer eval groups in play carries only those groups' scores;
-    # a campaign needing more must recompute rather than KeyError on the missing group downstream, while
-    # the leaner campaign still reuses the richer entry
+    # an entry written by a study with fewer eval groups in play carries only those groups' scores;
+    # a study needing more must recompute rather than KeyError on the missing group downstream, while
+    # the leaner study still reuses the richer entry
     fpath = tmp_path / "combo.pkl"
     monkeypatch.setattr(ArtifactManager, "base_eval_cache_fpath", lambda cfg: fpath)
     scores = {"native": {"comp": {"map": {"all": "0.50"}}}, "joint_macro": {"comp": {"map": {"all": "0.40"}}}}
@@ -697,7 +702,7 @@ def test_lr_warmup_hands_the_full_base_lrs_to_the_cosine(lr_warmup) -> None:
 # ---- checkpoint generations, resume and the requested stop (utils.chkpt / utils.stop), through the trainer's own
 # ---- checkpoint path: a TrainPipeline carrying just the state that path touches, over a real trial dir
 
-_CHKPT_CFG = dict(campaign="cmp", phase="screen", dataset="cub", arm="sp", coord="base", idx_seed=0,
+_CHKPT_CFG = dict(campaign="cmp", study="study", phase="screen", dataset="cub", arm="sp", coord="base", idx_seed=0,
                   split={"split": "main7", "train_pt": "train"}, n_chkpts=5, n_epochs=5, samps_per_epoch=1_000,
                   device=torch.device("cpu"),
                   reporting={"plot_every": "chkpt", "learning_curves": {"hpsm": {"kappas": [0.0], "multimodal": False}},
@@ -706,8 +711,8 @@ _CHKPT_CFG = dict(campaign="cmp", phase="screen", dataset="cub", arm="sp", coord
 
 @pytest.fixture
 def trial(tmp_path, monkeypatch):
-    """The trial dir tmp_path/cmp/_phase/screen/.../_trial/1 (not created) under a phase and campaign whose
-    metadata files exist, with ArtifactManager's class-level state, the DDP calls of the checkpoint path and the
+    """The trial dir tmp_path/cmp/_study/study/_phase/screen/.../_trial/1 (not created) under a phase, study and
+    campaign whose metadata files exist, with ArtifactManager's class-level state, the DDP calls of the checkpoint path and the
     plotting stubbed -- every patch undone at teardown. Returns (cfg, dpath_trial, plots): `plots` collects one
     entry per learning-curve render."""
     for name in ("dpath_phase", "dpath_coord", "dpath_trial", "fpath_metadata_trial", "dpath_eval_final",
@@ -721,10 +726,11 @@ def trial(tmp_path, monkeypatch):
     monkeypatch.setattr(train, "plot_metrics", lambda *args: plots.append(args))
     monkeypatch.setattr(train, "load_learning_curves_config_dict", lambda: {"dpi": 50})
 
-    dpath_phase = tmp_path / "cmp" / "_phase" / "screen"
+    dpath_phase = tmp_path / "cmp" / "_study" / "study" / "_phase" / "screen"
     dpath_phase.mkdir(parents=True)
     stamps = {"datetime_start": "2020-01-01T00:00:00Z", "datetime_last_seen": "2020-01-01T00:00:00Z"}
-    save_json(stamps, tmp_path / "cmp" / "campaign_metadata.json")
+    save_json(stamps, tmp_path / "cmp" / "_study" / "study" / "study_metadata.json")
+    save_json(stamps, tmp_path / "cmp" / "camp_metadata.json")
     save_json({**stamps, "duration": "0-00:00:00", "memory": {"ram": None, "vram": None}}, dpath_phase / "phase_metadata.json")
     save_pickle({"last_updated": time.time(), "elapsed": 0.0}, dpath_phase / "time.pkl")
     cfg = SimpleNamespace(**_CHKPT_CFG)

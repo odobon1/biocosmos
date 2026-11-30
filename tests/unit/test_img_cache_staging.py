@@ -11,7 +11,7 @@ def _make_source_pack(dpath_src, payload=b"fake-image-bytes"):
     (dpath_src / "pack.bin").write_bytes(payload)
     with open(dpath_src / "index.pkl", "wb") as f:
         pickle.dump({"cls/a.png": (0, len(payload))}, f)
-    (dpath_src / "meta.json").write_text(json.dumps({"total_bytes": len(payload), "created_utc": "t0"}))
+    (dpath_src / "meta.json").write_text(json.dumps({"total_bytes": len(payload), "created": "t0"}))
 
 
 @pytest.fixture
@@ -42,7 +42,7 @@ def test_stage_restages_when_source_pack_rebuilt(staged_env) -> None:
     # a rebuilt source pack changes meta.json -> the staged copy must be refreshed
     dpath_src = ud.paths["img_cache"] / "toy"
     (dpath_src / "pack.bin").write_bytes(b"rebuilt!")
-    (dpath_src / "meta.json").write_text(json.dumps({"total_bytes": 8, "created_utc": "t1"}))
+    (dpath_src / "meta.json").write_text(json.dumps({"total_bytes": 8, "created": "t1"}))
     ud.stage_img_cache("toy")
 
     assert (ud.dpath_img_cache_staged("toy") / "pack.bin").read_bytes() == b"rebuilt!"

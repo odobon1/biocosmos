@@ -8,7 +8,8 @@ import numpy as np
 import torch
 import json
 from typing import List, Any
-from datetime import datetime, timezone
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from utils.paths import paths
 
@@ -25,9 +26,12 @@ def seed_libs(seed, seed_torch=True):
         torch.cuda.manual_seed_all(seed)
         torch.backends.cudnn.deterministic = True  # (True) trades speed for reproducibility (default is False)
 
-def utc_now():
-    """The UTC stamp the metadata files carry as datetime_start / datetime_last_seen."""
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+TZ_CENTRAL = ZoneInfo("America/Chicago")  # every wall-clock stamp the code writes is US Central time: CST / CDT as daylight saving has it
+
+def central_now():
+    """The Central-time stamp the metadata files carry as datetime_start / datetime_last_seen: ISO 8601 with the
+    offset in force (2026-11-29T16:05:00-06:00 under CST, -05:00 under CDT)."""
+    return datetime.now(TZ_CENTRAL).isoformat(timespec="seconds")
 
 def tmp_fpath(fpath):
     """The sibling temp path an atomic write of `fpath` goes through (atomic_write): named by node + pid, so no two
@@ -76,7 +80,7 @@ def save_json(data, fpath):
 def update_json(fpath):
     """Read-modify-write of a shared metadata file as ONE critical section: yields `fpath`'s content for the
     with-block to mutate and writes it back on a clean exit, all under the flock of the dir that holds the file
-    (dir_lock). Every writer that updates a campaign's shared metadata and counters in place (campaign_metadata.json,
+    (dir_lock). Every writer that updates a study's shared metadata and counters in place (camp_metadata.json, study_metadata.json,
     phase_metadata.json, coord_metadata.json, trial_metadata.json) goes through this, so two updates landing
     together -- trial processes at their checkpoints, the runner counting a crash, a reselection -- are serialized
     instead of one overwriting the other from a stale read. A leaf lock: the with-block does nothing slow and takes

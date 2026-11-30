@@ -19,20 +19,21 @@ is fit and its stills drawn there (render_test_trial) -- no evolving GIFs and no
 no sequence -- and the arm's test best_coord/ mirror, which copies the stills, is rebuilt. test.py runs this itself at
 the end of a run for the trials it scored; re-running it by hand re-renders under edited render settings.
 
-python -m tools.regen_manifold_viz <campaign>
-python -m tools.regen_manifold_viz <campaign>/_phase/<phase>/_dataset/<dataset>/_arm/<arm>/_coord/<coord>/_trial/<n> [evo_only|no_evo] [snapshot]
+python -m tools.regen_manifold_viz CAMP
+python -m tools.regen_manifold_viz CAMP/_study/STUDY/_phase/PHASE/_dataset/DATASET/_arm/ARM/_coord/COORD/_trial/TRIAL_IDX [evo_only|no_evo] [snapshot]
 
-<campaign>  e.g. dev40 -- re-render every trial in the campaign, phase by phase (screen/, and refine/ and test/ when
+CAMP        e.g. dev -- re-render every trial of every launched study of the campaign (artifacts/CAMP/_study/STUDY/, in
+            name order), phase by phase (screen/, and refine/ and test/ when
             they exist) from each phase's phase_metadata.json matrix x seeds; trials that never ran (or, in test/,
             aren't scored yet) are skipped
-<campaign>/_phase/<phase>/_dataset/<dataset>/_arm/<arm>/_coord/<coord>/_trial/<n>  e.g.
-            dev40/_phase/screen/_dataset/cub/_arm/mp/_coord/LR-1e-5/_trial/1 -- one trial. This is the form the campaign
-            render worker spawns per completed trial.
+CAMP/_study/STUDY/_phase/PHASE/_dataset/DATASET/_arm/ARM/_coord/COORD/_trial/TRIAL_IDX  e.g.
+            dev/_study/dev40/_phase/screen/_dataset/cub/_arm/mp/_coord/LR-1e-5/_trial/1 -- one trial (its path under
+            artifacts/). This is the form the study render worker spawns per completed trial.
 evo_only    re-render only the cross-eval evolving GIFs (per-eval plots left as-is; test trials, which have none, skipped)
 no_evo      render only the per-eval plots, skip the cross-eval evolving GIFs
-snapshot    use the campaign's frozen config snapshot (cfg_baseline.json under artifacts/<campaign>/_phase/<phase>/ --
-            each phase carries a copy), reading its manifold_viz field, instead of the live config/{trial,render}/manifold_viz.yaml --
-            used by the campaign render worker. Omit it to pick up edits to config/{trial,render}/manifold_viz.yaml, which is the
+snapshot    use the campaign's frozen config snapshot (artifacts/CAMP/cfg_baseline.json),
+            reading its manifold_viz field, instead of the live config/{trial,render}/manifold_viz.yaml --
+            used by the study render worker. Omit it to pick up edits to config/{trial,render}/manifold_viz.yaml, which is the
             point of re-rendering by hand.
 """
 
@@ -50,7 +51,7 @@ from utils.paths import paths
 
 def _viz_context(dpath_trial):
     # dataset/split from the trial metadata, arm/coord from the path
-    # (<campaign>/_phase/<phase>/_dataset/<dataset>/_arm/<arm>/_coord/<coord>/_trial/<n>).
+    # (CAMP/_study/STUDY/_phase/PHASE/_dataset/DATASET/_arm/ARM/_coord/COORD/_trial/TRIAL_IDX).
     # Training manifold viz is only produced for eval-enabled trials (train_pt="train").
     meta = load_json(dpath_trial / "trial_metadata.json")
     return VizContext(
@@ -68,7 +69,7 @@ def trial_viz_cached(dpath_trial):
     return (dpath_viz_cache(dpath_trial / "eval" / "sel") / "projections.npz").exists()
 
 def render_test_trial(dpath_trial, cfg_manifold_viz=None):
-    """A test trial (<campaign>/_phase/test/_dataset/<dataset>/_arm/<arm>/_coord/<coord>/_trial/<n>): fit the UMAP
+    """A test trial (CAMP/_study/STUDY/_phase/test/_dataset/DATASET/_arm/ARM/_coord/COORD/_trial/TRIAL_IDX): fit the UMAP
     of its one eval (eval/sel/, from its cached embs.npz -- idempotent, as render_trial's fits) and draw its stills
     under eval/sel/viz/vanilla/, titled by the trainval checkpoint the model was saved at (the coord's chkpt_stop).
     No evolving GIFs or pooled frame: a single eval has no sequence. The arm's test best_coord/ mirror copies the
@@ -77,9 +78,9 @@ def render_test_trial(dpath_trial, cfg_manifold_viz=None):
         cfg_manifold_viz = load_manifold_viz_config_dict()
     dpath_eval = dpath_trial / "eval" / "sel"
     dpath_phase = dpath_trial.parents[7]
-    # the split from the phase's frozen config snapshot: the coord's config.json copy prunes split.split (an inert
+    # the split from the campaign's frozen config snapshot: the coord's config.json copy prunes split.split (an inert
     # param there, train.ArtifactManager.save_metadata_coord), and its chkpt_stop names the eval in the titles
-    split = load_json(dpath_phase / "cfg_baseline.json")["train"]["split"]["split"]
+    split = load_json(dpath_phase.parents[3] / "cfg_baseline.json")["train"]["split"]["split"]  # CAMP/_study/STUDY/_phase/PHASE
     chkpt_stop = load_json(dpath_trial.parents[1] / "config.json")["chkpt_stop"]
     viz_context = VizContext(
         arm=dpath_trial.parents[3].name,
@@ -104,12 +105,12 @@ def render_trial(dpath_trial, evo_only=False, skip_evo=False, cfg_manifold_viz=N
     if cfg_manifold_viz is None:
         cfg_manifold_viz = load_manifold_viz_config_dict()
     viz_context = _viz_context(dpath_trial)
-    # (<campaign>/_phase/<phase>/_dataset/<dataset>/_arm/<arm>/_coord/<coord>/_trial/<n>)
+    # (CAMP/_study/STUDY/_phase/PHASE/_dataset/DATASET/_arm/ARM/_coord/COORD/_trial/TRIAL_IDX)
     ArtifactManager.dpath_phase = dpath_trial.parents[7]
     # the titles mark the trial's own-best eval at the chkpt recorded now (None until the coord has selected: a hand
     # render mid-trial) and its selected eval only once the coord's pick is final (every planned trial complete) --
     # the pick moves as trials land, and a mark baked earlier would go stale; the earlier trials pick the mark up on a
-    # re-render (the campaign sweep)
+    # re-render (the study sweep)
     chkpt = load_json(dpath_trial / "trial_metadata.json")["chkpt"]
     if not coord_complete(dpath_trial.parents[5].name, dpath_trial.parents[3].name, dpath_trial.parents[1].name):
         chkpt = {**chkpt, "sel": None}
@@ -149,7 +150,7 @@ def render_trial(dpath_trial, evo_only=False, skip_evo=False, cfg_manifold_viz=N
     # report.update_chkpt_selection re-copies them whenever a later trial of the coord moves the selection. Under the
     # arm's lock, which that reselection (in the next trial's process, overlapping this render) also holds, so the
     # chkpt read here is never one it is midway through moving
-    # (<phase>/_dataset/<dataset>/_arm/<arm>/_coord/<coord>/_trial/<n>)
+    # (PHASE/_dataset/DATASET/_arm/ARM/_coord/COORD/_trial/TRIAL_IDX)
     dpath_arm = dpath_trial.parents[3]
     with arm_lock(dpath_arm):
         chkpt = load_json(dpath_trial / "trial_metadata.json")["chkpt"]
@@ -160,7 +161,7 @@ def render_trial(dpath_trial, evo_only=False, skip_evo=False, cfg_manifold_viz=N
     # the stills: rebuilt now (a no-op unless the arm is complete)
     update_best_coord(dpath_trial.parents[5].name, dpath_arm.name)
 
-    # delete-after-use: this render's UMAP fits are the raw embeddings' last consumer, so a campaign that
+    # delete-after-use: this render's UMAP fits are the raw embeddings' last consumer, so a study that
     # doesn't keep them (store_cache false) drops each eval's embs.npz here -- only after a FULL render, since
     # a partial one (evo_only / no_evo) still needs them for the half it skipped. The fitted projections
     # (+ orientation refs) stay, so any eval's stills can still be re-rendered (a moved selection's on-demand
@@ -177,14 +178,14 @@ def render_trial(dpath_trial, evo_only=False, skip_evo=False, cfg_manifold_viz=N
         with update_json(dpath_trial / "trial_metadata.json") as metadata_trial:
             metadata_trial["render_owed"] = False
 
-def render_campaign(campaign, evo_only=False, skip_evo=False, cfg_manifold_viz=None):
-    """Re-render every trial in a campaign, sweeping each phase's planned matrix from its phase_metadata.json
+def render_study(camp_name, study_name, evo_only=False, skip_evo=False, cfg_manifold_viz=None):
+    """Re-render every trial in a study, sweeping each phase's planned matrix from its phase_metadata.json
     the way the other regen_* tools do. Trials that never ran (or never reached an eval) have no
-    trial_metadata.json and are skipped rather than erroring, so this works on a partially-run campaign. The test
+    trial_metadata.json and are skipped rather than erroring, so this works on a partially-run study. The test
     tree's trials (render_test_trial) are swept the same way, those not scored yet (no cache) skipped -- and all of
     them under evo_only, having no evolving GIFs."""
     for phase in ("screen", "refine", "test"):  # the trainval phase runs no evals: nothing to select, aggregate or render
-        dpath_phase = paths["artifacts"] / campaign / "_phase" / phase
+        dpath_phase = paths["artifacts"] / camp_name / "_study" / study_name / "_phase" / phase
         if not dpath_phase.exists() or (phase == "test" and evo_only):  # no refine phase: n_trials_refine null, or not reached yet; no test run yet
             continue
         metadata = load_json(dpath_phase / "phase_metadata.json")
@@ -195,7 +196,7 @@ def render_campaign(campaign, evo_only=False, skip_evo=False, cfg_manifold_viz=N
                         dpath_trial = dpath_phase / "_dataset" / dataset / "_arm" / arm / "_coord" / coord / "_trial" / str(trial_num)
                         if not (trial_viz_cached(dpath_trial) if phase == "test" else (dpath_trial / "trial_metadata.json").exists()):
                             continue
-                        # a campaign sweep is a long foreground job, so it reports per trial -- unlike the
+                        # a study sweep is a long foreground job, so it reports per trial -- unlike the
                         # single-trial invocation, which the render worker runs detached alongside the next
                         # trial's progress bar and so stays silent
                         print(f"{phase}/{dataset}/{arm}/{coord}/{trial_num}", flush=True)
@@ -204,30 +205,37 @@ def render_campaign(campaign, evo_only=False, skip_evo=False, cfg_manifold_viz=N
                         else:
                             render_trial(dpath_trial, evo_only, skip_evo, cfg_manifold_viz)
 
+def _study_names(camp_name):
+    """The campaign's launched studies -- those with an artifacts dir, artifacts/CAMP/_study/STUDY/ -- in name order."""
+    dpath_studies = paths["artifacts"] / camp_name / "_study"
+    if not dpath_studies.is_dir():
+        sys.exit(f"no such campaign: {dpath_studies.parent}")
+    return sorted(p.name for p in dpath_studies.iterdir() if p.is_dir())
+
 def main():
     args = sys.argv[1:]
     flags = {a for a in args if a in ("evo_only", "no_evo", "snapshot")}
     targets = [a for a in args if a not in flags]
-    if len(targets) != 1:
-        sys.exit("usage: python -m tools.regen_manifold_viz <campaign>[/_phase/<phase>/_dataset/<dataset>/_arm/<arm>/_coord/<coord>/_trial/<n>] "
+    parts = Path(targets[0].strip("/")).parts if len(targets) == 1 else ()
+    if len(parts) not in (1, 13):  # CAMP | a trial path, CAMP/_study/STUDY/.../_trial/TRIAL_IDX
+        sys.exit("usage: python -m tools.regen_manifold_viz "
+                 "CAMP | CAMP/_study/STUDY/_phase/PHASE/_dataset/DATASET/_arm/ARM/_coord/COORD/_trial/TRIAL_IDX "
                  "[evo_only|no_evo] [snapshot]")
     target = targets[0].strip("/")
     evo_only, skip_evo = "evo_only" in flags, "no_evo" in flags
+    camp_name = parts[0]
     cfg_manifold_viz = None
-    if "/" in target:  # a trial path; a bare name is the whole campaign
-        campaign, _, phase = Path(target).parts[:3]
-        if "snapshot" in flags:
-            cfg_manifold_viz = load_json(paths["artifacts"] / campaign / "_phase" / phase / "cfg_baseline.json")["manifold_viz"]
-            cfg_manifold_viz = {**cfg_manifold_viz, **load_manifold_viz_render_config_dict()}
-        if phase == "test":
-            render_test_trial(paths["artifacts"] / target, cfg_manifold_viz)
-        else:
-            render_trial(paths["artifacts"] / target, evo_only, skip_evo, cfg_manifold_viz)
+    if "snapshot" in flags:
+        cfg_manifold_viz = load_json(paths["artifacts"] / camp_name / "cfg_baseline.json")["manifold_viz"]
+        cfg_manifold_viz = {**cfg_manifold_viz, **load_manifold_viz_render_config_dict()}
+    if len(parts) == 1:  # a bare name: the whole campaign
+        for study_name in _study_names(camp_name):
+            print(f"{camp_name}/{study_name}", flush=True)
+            render_study(camp_name, study_name, evo_only, skip_evo, cfg_manifold_viz)
+    elif parts[4] == "test":  # else a trial path
+        render_test_trial(paths["artifacts"] / target, cfg_manifold_viz)
     else:
-        if "snapshot" in flags:
-            cfg_manifold_viz = load_json(paths["artifacts"] / target / "_phase" / "screen" / "cfg_baseline.json")["manifold_viz"]
-            cfg_manifold_viz = {**cfg_manifold_viz, **load_manifold_viz_render_config_dict()}
-        render_campaign(target, evo_only, skip_evo, cfg_manifold_viz)
+        render_trial(paths["artifacts"] / target, evo_only, skip_evo, cfg_manifold_viz)
 
 
 if __name__ == "__main__":

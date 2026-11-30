@@ -2,7 +2,7 @@
 The pool's work queue: every trial of the published phases (utils.job_chain.plan) in one fixed order, each with a
 control dir that says who -- if anyone -- owns it.
 
-    trials/<campaign>/<phase>/<dataset>/<arm>/<coord>/<n>/
+    trials/CAMP/STUDY/PHASE/DATASET/ARM/COORD/TRIAL_IDX/
         .lock         every transition of the trial happens under this flock
         state.json    status / owner / dropped / the trial's persistent retry record
         heartbeat     its mtime is the owner's last sign of life
@@ -17,7 +17,7 @@ A trial's status is one of
                 allowance; the next chain's pool does, as a relaunch of campaign_runner does)
 and work that is none of these -- a phase whose prerequisite phase isn't complete -- is not in the queue yet
 (View.blocked). `dropped`, beside the status: the plan about to replace the published one has no such trial (its
-campaign's yaml was edited: plan._replan) -- nobody claims it any more, and an owner it has carries on to its own
+study's yaml was edited: plan._replan) -- nobody claims it any more, and an owner it has carries on to its own
 release, which that plan waits for.
 
 Ownership. A claim is made, and every later change to the trial is applied, inside the trial's flock after
@@ -46,9 +46,10 @@ from utils.utils import load_json, save_json, tmp_fpath
 
 
 class Trial(NamedTuple):
-    """A trial's stable identity: the same six values name its artifacts dir and its control dir (`n`: its seed's
-    1-based index in the phase's seed sweep, as in the artifacts' _trial/<n>)."""
+    """A trial's stable identity: the same seven values name its artifacts dir and its control dir (`n`: its seed's
+    1-based index in the phase's seed sweep, as in the artifacts' _trial/TRIAL_IDX)."""
     campaign: str
+    study: str
     phase: str
     dataset: str
     arm: str
@@ -84,7 +85,7 @@ def init_trial(pool: Pool, trial: Trial, complete: bool, started: bool, progress
         os.link(fpath_tmp, fpath)
     except FileExistsError:
         # a trial the pool has had before. One an earlier plan dropped (mark), planned again now -- an item taken out
-        # of the campaign's yaml and put back -- starts over: its record is of artifacts that were deleted with it.
+        # of the study's yaml and put back -- starts over: its record is of artifacts that were deleted with it.
         # Any other keeps the state it has
         with flock(dpath / ".lock"):
             if load_json(fpath)["dropped"]:
@@ -221,16 +222,16 @@ def recover(pool: Pool, trial: Trial, ident: dict, scheduler) -> tuple[str, dict
 
 class View(NamedTuple):
     """One reading of the queue. `trials`: every trial of the published phases with its state (None: unknown), in
-    queue order -- campaigns in the order the pool started them (config/campaign_queue.yaml's), phases in campaign
-    order, a phase's trials in its plan's launch order.
-    `phases`: (campaign index, campaign, phase, final) per published phase, final None | 'complete' |
+    queue order -- studies in the order the pool started them (the campaign queue's: campaign_runner._queue_entries),
+    phases in study order, a phase's trials in its plan's launch order.
+    `phases`: (study index, campaign, study, phase, final) per published phase, final None | 'complete' |
     'incomplete' (closed out with failed trials).
-    `blocked`: (campaign index, phase) per phase not published yet -- its prerequisite phase isn't complete, so
+    `blocked`: (study index, phase) per phase not published yet -- its prerequisite phase isn't complete, so
     its trials are not claimable work (nor, past screening, even known).
-    `stale`: {(campaign, phase): 'replan' | 'dropping'} for the published phases whose plan is no longer the one to
-    run -- 'replan': it has to be derived again (the campaign's yaml, or an earlier phase's results, changed);
+    `stale`: {(campaign, study, phase): 'replan' | 'dropping'} for the published phases whose plan is no longer the one to
+    run -- 'replan': it has to be derived again (the study's yaml, or an earlier phase's results, changed);
     'dropping': it has been, and the new plan waits for trials it drops to leave their owners' hands (plan._replan).
-    `behind`: the published (campaign, phase)s behind an earlier phase of their campaign that is not closed out
+    `behind`: the published (campaign, study, phase)s behind an earlier phase of their study that is not closed out
     complete under a current plan -- one reopened by an edit: their plans are to follow from its results."""
     trials: list
     phases: list
@@ -245,7 +246,7 @@ class View(NamedTuple):
         or after an earlier phase's results (`behind`)."""
         avail = [(trial, state) for trial, state in self.trials
                  if state is not None and state["status"] == "available" and not state["dropped"]
-                 and (trial.campaign, trial.phase) not in self.behind and self.stale.get((trial.campaign, trial.phase)) != "replan"]
+                 and trial[:3] not in self.behind and self.stale.get(trial[:3]) != "replan"]
         groups = {flag: [trial for trial, state in avail if state["started"] is flag] for flag in (True, False)}
         return groups[True] + groups[False] if started is None else groups[started]
 
@@ -253,20 +254,20 @@ class View(NamedTuple):
         return [(trial, state) for trial, state in self.trials if state is not None and state["status"] == "owned"]
 
     def due(self) -> list[tuple[int, str, str]]:
-        """The phase transitions waiting on a planner (plan.advance), (campaign index, phase, 'finalize' | 'replan'
+        """The phase transitions waiting on a planner (plan.advance), (study index, phase, 'finalize' | 'replan'
         | 'publish'): a published phase whose trials have all ended (complete or failed) and that isn't closed out
         yet; a published phase whose plan is stale, once the phases before it are closed out complete under current
         plans -- and, where the new plan is waiting on dropped trials, once none of those is owned (or unknown);
-        and each campaign's next phase once every phase before it is closed out complete under a current plan."""
-        ended, held = {}, set()  # (campaign, phase) -> every trial of it is complete or failed; those with a dropped trial still in an owner's hands
+        and each study's next phase once every phase before it is closed out complete under a current plan."""
+        ended, held = {}, set()  # (campaign, study, phase) -> every trial of it is complete or failed; those with a dropped trial still in an owner's hands
         for trial, state in self.trials:
-            key = (trial.campaign, trial.phase)
+            key = trial[:3]
             ended[key] = ended.get(key, True) and state is not None and state["status"] in ("complete", "failed")
             if state is None or (state["dropped"] and state["status"] == "owned"):
                 held.add(key)
         finalize, replan, unfinished = [], [], set()
-        for idx, campaign, phase, final in self.phases:
-            key = (campaign, phase)
+        for idx, camp_name, study_name, phase, final in self.phases:
+            key = (camp_name, study_name, phase)
             if key in self.stale:
                 if key not in self.behind and (self.stale[key] == "replan" or key not in held):
                     replan.append((idx, phase, "replan"))
@@ -275,17 +276,17 @@ class View(NamedTuple):
             if final != "complete" or key in self.stale:
                 unfinished.add(idx)
         nxt = {}
-        for idx, phase in self.blocked:  # in campaign order: a campaign's first unpublished phase is its next
+        for idx, phase in self.blocked:  # in study order: a study's first unpublished phase is its next
             nxt.setdefault(idx, phase)
         return finalize + replan + [(idx, phase, "publish") for idx, phase in nxt.items() if idx not in unfinished]
 
     def outlook(self) -> str:
         """What a worker that found nothing claimable is looking at: 'complete' -- every phase of every started
-        campaign is published and closed out complete under a current plan: nothing is left of them; 'covered' --
+        study is published and closed out complete under a current plan: nothing is left of them; 'covered' --
         unfinished work exists but is in hand (owned by others, of unknown state, available again by now, or a
         transition a planner is about to make); 'stuck' -- neither: what remains is failed trials (or what is
         blocked behind them), which no worker can advance."""
-        if not self.blocked and not self.stale and all(final == "complete" for _, _, _, final in self.phases):
+        if not self.blocked and not self.stale and all(final == "complete" for *_, final in self.phases):
             return "complete"
         if self.due() or self.claimable() or any(state is None or state["status"] == "owned" for _, state in self.trials):
             return "covered"
@@ -301,13 +302,13 @@ def view(pool: Pool, seen: dict | None = None) -> View:
     if seen is not None and seen["rev"] != q["rev"]:
         seen["rev"], seen["complete"] = q["rev"], set()
     trials, phases, blocked, stale, behind = [], [], [], {}, set()
-    for idx, entry in enumerate(q["campaigns"]):
-        current = True  # every phase of the campaign so far is closed out complete, under a current plan
+    for idx, entry in enumerate(q["studies"]):
+        current = True  # every phase of the study so far is closed out complete, under a current plan
         for phase, published in entry["phases"].items():
             if published is None:
                 blocked.append((idx, phase))
                 continue
-            key = (entry["campaign"], phase)
+            key = (entry["campaign"], entry["study"], phase)
             phases.append((idx, *key, published["final"]))
             if published["stale"] is not None:
                 stale[key] = published["stale"]
@@ -315,7 +316,7 @@ def view(pool: Pool, seen: dict | None = None) -> View:
                 behind.add(key)
             current = current and published["final"] == "complete" and published["stale"] is None
             for dataset, arm, coord, n in published["trials"]:
-                trial = Trial(entry["campaign"], phase, dataset, arm, coord, n)
+                trial = Trial(*key, dataset, arm, coord, n)
                 if seen is not None and trial.key in seen["complete"]:
                     state = {"status": "complete", "owner": None, "dropped": False}
                 else:

@@ -1,3 +1,5 @@
+active: true  # {true, false}
+
 datasets: [cub]
 
 n_trials_screen: 2
@@ -13,5 +15,3 @@ ablation_arms:
 hpo_coords:
   - - {lr.init: [6.0e-5, 6.0e-4]}
   - - {loss.logits.scale.init: [10, 30]}
-
-suffix: null  # {null, [str]}; no suffix if set to null

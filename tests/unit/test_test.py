@@ -8,7 +8,7 @@ from utils.config import group_path
 
 def _write_trainval(dpath_trainval, metadata) -> None:
     dpath_trainval.mkdir(parents=True)
-    (dpath_trainval / "cfg_baseline.json").write_text(json.dumps({"train": {}}))
+    (dpath_trainval.parents[3] / "cfg_baseline.json").write_text(json.dumps({"train": {}}))  # the campaign's: CAMP/_study/STUDY/_phase/trainval
     (dpath_trainval / "phase_metadata.json").write_text(json.dumps(metadata))
 
 
@@ -16,10 +16,10 @@ def test_plan_requires_trainval_phase(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(test_script, "paths", {"artifacts": tmp_path})
 
     with pytest.raises(FileNotFoundError, match="trainval"):
-        test_script._plan("camp")
+        test_script._plan("camp", "study")
 
 
-def test_plan_combos_follow_the_matrix_in_campaign_order(tmp_path, monkeypatch) -> None:
+def test_plan_combos_follow_the_matrix_in_study_order(tmp_path, monkeypatch) -> None:
     # datasets-major, then arms, then each arm's picked coord(s), all in the matrix's order -- the same
     # (dataset, arm, coord) sequence the trainval phase ran
     monkeypatch.setattr(test_script, "paths", {"artifacts": tmp_path})
@@ -27,14 +27,30 @@ def test_plan_combos_follow_the_matrix_in_campaign_order(tmp_path, monkeypatch) 
         "seeds": [42, 43],
         "matrix": {"cub": {"a1": ["c1"], "a2": ["c2"]}, "leps": {"a1": ["c1", "c3"], "a2": ["c2"]}},
     }
-    _write_trainval(tmp_path / "camp" / "_phase" / "trainval", metadata)
+    _write_trainval(tmp_path / "camp" / "_study" / "study" / "_phase" / "trainval", metadata)
 
-    cfg_snapshot, metadata_out, combos = test_script._plan("camp")
+    cfg_snapshot, metadata_out, combos = test_script._plan("camp", "study")
 
     assert cfg_snapshot == {"train": {}}
     assert metadata_out["seeds"] == [42, 43]
     assert combos == [("cub", "a1", "c1"), ("cub", "a2", "c2"),
                       ("leps", "a1", "c1"), ("leps", "a1", "c3"), ("leps", "a2", "c2")]
+
+
+def test_study_names_are_the_campaigns_studies_with_a_trainval_phase(tmp_path, monkeypatch) -> None:
+    # CAMP: every study of the campaign with a trainval phase on disk, in name order -- one that stopped short of it
+    # (or has no such phase) is passed over; with none at all there is nothing to test
+    monkeypatch.setattr(test_script, "paths", {"artifacts": tmp_path})
+    for study_name in ("b", "a"):
+        (tmp_path / "camp" / "_study" / study_name / "_phase" / "trainval").mkdir(parents=True)
+    (tmp_path / "camp" / "_study" / "no_trainval" / "_phase" / "refine").mkdir(parents=True)
+    (tmp_path / "other" / "_study" / "c" / "_phase" / "screen").mkdir(parents=True)
+
+    assert test_script._study_names("camp") == ["a", "b"]
+    with pytest.raises(FileNotFoundError, match="trainval"):
+        test_script._study_names("other")
+    with pytest.raises(FileNotFoundError, match="trainval"):
+        test_script._study_names("nope")
 
 
 def test_pending_skips_fully_scored_trials(tmp_path) -> None:
@@ -68,7 +84,6 @@ def test_seed_test_tree_copies_metadata_and_coord_configs(tmp_path) -> None:
     }
     dpath_coord_tv = test_script._dpath_coord(dpath_trainval, "cub", "a1", "c1")
     dpath_coord_tv.mkdir(parents=True)
-    (dpath_trainval / "cfg_baseline.json").write_text(json.dumps({"manifold_viz": {"n_seeds": 1}}))
     (dpath_coord_tv / "config.json").write_text(json.dumps({"loss1": {"targ": "sp"}}))
     (dpath_coord_tv / "overrides.json").write_text(json.dumps({"arm": {}, "coord": {}}))
 
@@ -76,7 +91,6 @@ def test_seed_test_tree_copies_metadata_and_coord_configs(tmp_path) -> None:
 
     written = json.loads((dpath_test / "phase_metadata.json").read_text())
     assert written == {"seeds": [42], "matrix": {"cub": {"a1": ["c1"]}}}
-    assert json.loads((dpath_test / "cfg_baseline.json").read_text()) == {"manifold_viz": {"n_seeds": 1}}
     dpath_coord_test = test_script._dpath_coord(dpath_test, "cub", "a1", "c1")
     assert json.loads((dpath_coord_test / "config.json").read_text()) == {"loss1": {"targ": "sp"}}
     assert json.loads((dpath_coord_test / "overrides.json").read_text()) == {"arm": {}, "coord": {}}

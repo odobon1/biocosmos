@@ -15,7 +15,7 @@ import pytest
 if sys.platform == "win32":
     pytest.skip("POSIX-only: flock, process groups", allow_module_level=True)
 
-from tests.unit.job_chain_fakes import FakeSlurm, Sandbox, events, ident, magic, make_cfg, make_pool, run_cluster, set_state
+from tests.unit.job_chain_fakes import CAMP, FakeSlurm, Sandbox, events, ident, magic, make_cfg, make_pool, run_cluster, set_state
 from utils.job_chain import queue
 from utils.job_chain.queue import Trial
 from utils.job_chain.sched import Scheduler
@@ -28,7 +28,7 @@ _TRIALS = [("cub", "sp", f"c{i}", 1) for i in range(12)]
 
 
 def _trial(i: int) -> Trial:
-    return Trial("camp", "screen", *_TRIALS[i])
+    return Trial(CAMP, "camp", "screen", *_TRIALS[i])
 
 
 @pytest.fixture
@@ -497,7 +497,7 @@ def sandbox(tmp_path, slurm) -> Sandbox:
 
 
 def test_replenishment_runs_at_startup_and_on_the_timer_never_between_trials(sandbox, slurm) -> None:
-    sandbox.campaign("camp", n_trials_screen=3)  # six quick trials for one worker
+    sandbox.study("camp", n_trials_screen=3)  # six quick trials for one worker
     sandbox.configure(max_jobs=1, REPLENISH_INTERVAL_S=3600.0)
     pool = sandbox.prepare("p1", "camp")
     job = slurm.add(pool.job_name)
@@ -509,7 +509,7 @@ def test_replenishment_runs_at_startup_and_on_the_timer_never_between_trials(san
     assert slurm.ledger("sbatch") == []  # (and at its target of one session, it submitted nothing)
 
 def test_a_worker_cut_off_at_the_job_cap_requeues_itself_and_resumes_as_a_new_execution(sandbox, slurm) -> None:
-    sandbox.campaign("camp")
+    sandbox.study("camp")
     sandbox.configure(max_jobs=1, WARNING_MARGIN_S=6.0, HEARTBEAT_STALE_S=600.0, IDLE_EXIT_S=30.0)
     sandbox.script(camp_screen_cub_sp_base_1=["stop"])  # the first attempt trains until told to stop
     pool = sandbox.prepare("p1", "camp")
@@ -523,8 +523,8 @@ def test_a_worker_cut_off_at_the_job_cap_requeues_itself_and_resumes_as_a_new_ex
     refused = [rec for rec in events(pool, job, "successor")]
     assert [rec["outcome"] for rec in refused] == ["cap"]  # the successor was tried first, and confirmed refused
     first, resumed, other = sandbox.attempts()
-    assert (first["trial"], first["do"], first["restart"], first["progress"]) == ("camp/screen/cub/sp/base/1", "stop", 0, 100)
-    assert (resumed["trial"], resumed["restart"], resumed["progress"]) == ("camp/screen/cub/sp/base/1", 1, 200)  # resumed, not restarted
+    assert (first["trial"], first["do"], first["restart"], first["progress"]) == (f"{CAMP}/camp/screen/cub/sp/base/1", "stop", 0, 100)
+    assert (resumed["trial"], resumed["restart"], resumed["progress"]) == (f"{CAMP}/camp/screen/cub/sp/base/1", 1, 200)  # resumed, not restarted
     assert resumed["stop_file"] != first["stop_file"]  # a fresh execution identity and stop path after the restart
     # the trial was released before the requeue was issued: execution 1 claimed it like any resumable trial
     released, requeued = events(pool, job, "released")[0], events(pool, job, "requeue")[0]
@@ -532,10 +532,10 @@ def test_a_worker_cut_off_at_the_job_cap_requeues_itself_and_resumes_as_a_new_ex
     assert events(pool, job, "recovered") == [] and queue.view(pool).outlook() == "complete"
 
 def test_one_command_starts_a_chain_that_drains_the_campaign_queue_and_winds_down(sandbox, slurm) -> None:
-    sandbox.campaign("camp", n_trials_screen=4, n_trials_refine=5)  # 8 screening trials, then 2 refine top-ups
+    sandbox.study("camp", n_trials_screen=4, n_trials_refine=5)  # 8 screening trials, then 2 refine top-ups
     sandbox.configure(max_jobs=3, spawn_size=2, REPLENISH_INTERVAL_S=3.0, IDLE_EXIT_S=3.0, SNAPSHOT_MIN_INTERVAL_S=1.0)
     sandbox.script(default={"do": "complete", "sleep": 2.5})
-    sandbox.queue("camp")
+    sandbox.queue(CAMP)
     first = slurm.add("camp-h200")  # the allocation `python -m job_chain_runner` is run in by hand
 
     proc = sandbox.start(first)
@@ -553,7 +553,7 @@ def test_one_command_starts_a_chain_that_drains_the_campaign_queue_and_winds_dow
     spans = sorted((rec["start"], rec["end"], rec["trial"]) for rec in attempts)
     assert all(a[2] != b[2] or a[1] <= b[0] for a in spans for b in spans if a < b)
     view = queue.view(pool)
-    assert view.outlook() == "complete" and view.phases == [(0, "camp", "screen", "complete"), (0, "camp", "refine", "complete")]
+    assert view.outlook() == "complete" and view.phases == [(0, CAMP, "camp", "screen", "complete"), (0, CAMP, "camp", "refine", "complete")]
     # the chain grew to its target -- the session it was started in, and two it submitted -- and no further, and is
     # quiet now: nothing pending, nothing running
     assert 2 <= len(slurm.ledger("sbatch")) <= 6 and slurm.jobs(pool.job_name) == {}

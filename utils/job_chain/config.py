@@ -1,7 +1,7 @@
 """The job chain's settings and its MAGIC params.
 
 Settings: config/job_chain.yaml (PoolConfig; see the file for what each one means). Read live by the workers, never
-frozen into a campaign or a pool. Everything else the chain runs on is a MAGIC param: fixed below, not a setting."""
+frozen into a study or a pool. Everything else the chain runs on is a MAGIC param: fixed below, not a setting."""
 
 from dataclasses import dataclass
 import yaml

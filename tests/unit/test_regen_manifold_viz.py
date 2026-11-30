@@ -1,4 +1,7 @@
 import json
+import sys
+
+import pytest
 
 from tools import regen_manifold_viz as rmv
 
@@ -134,7 +137,7 @@ def test_render_trial_full_render_drops_the_embeddings_when_not_stored(tmp_path,
 
 def test_render_test_trial_renders_the_lone_eval_and_rebuilds_the_mirror(tmp_path, monkeypatch) -> None:
     # a test trial's one eval (eval/sel/) gets its UMAP fit and its stills drawn in place -- the context off the
-    # path + the phase's config snapshot (split; the coord's config.json copy prunes it) + the coord's config.json
+    # path + the study's config snapshot (split; the coord's config.json copy prunes it) + the coord's config.json
     # copy (chkpt_stop names the eval in the titles), the partition tier 'test' -- then the arm's test best_coord/
     # mirror, which copies the stills, is rebuilt
     calls = []
@@ -142,9 +145,10 @@ def test_render_test_trial_renders_the_lone_eval_and_rebuilds_the_mirror(tmp_pat
     monkeypatch.setattr(rmv, "render_test_eval", lambda *a: calls.append(("render", *a)))
     monkeypatch.setattr(rmv, "update_test_best_coord",
                         lambda dataset, arm: calls.append(("mirror", rmv.ArtifactManager.dpath_phase, dataset, arm)))
-    dpath_trial = tmp_path / "camp" / "_phase" / "test" / "_dataset" / "cub" / "_arm" / "hp" / "_coord" / "c0" / "_trial" / "1"
+    dpath_trial = (tmp_path / "camp" / "_study" / "study" / "_phase" / "test" / "_dataset" / "cub" / "_arm" / "hp" / "_coord" / "c0"
+                   / "_trial" / "1")
     dpath_trial.mkdir(parents=True)
-    (dpath_trial.parents[7] / "cfg_baseline.json").write_text(json.dumps({"train": {"split": {"split": "s1"}}}))
+    (dpath_trial.parents[11] / "cfg_baseline.json").write_text(json.dumps({"train": {"split": {"split": "s1"}}}))  # the campaign's
     (dpath_trial.parents[1] / "config.json").write_text(json.dumps({"split": {"train_pt": "trainval"}, "chkpt_stop": 3}))
     cfg = {"umap": {"n_neighbors": 15}, "pooled": {"enabled": True}, "store_cache": True}
 
@@ -154,7 +158,7 @@ def test_render_test_trial_renders_the_lone_eval_and_rebuilds_the_mirror(tmp_pat
     viz_context = rmv.VizContext(arm="hp", coord="c0", dataset="cub", split="s1", eval_pt="test")
     assert calls == [("umap", dpath_eval, cfg["umap"]),
                      ("render", dpath_eval, cfg, viz_context, "Chkpt 3"),
-                     ("mirror", tmp_path / "camp" / "_phase" / "test", "cub", "hp")]
+                     ("mirror", tmp_path / "camp" / "_study" / "study" / "_phase" / "test", "cub", "hp")]
 
 
 def test_render_test_trial_drops_the_embeddings_when_not_stored(tmp_path, monkeypatch) -> None:
@@ -163,12 +167,13 @@ def test_render_test_trial_drops_the_embeddings_when_not_stored(tmp_path, monkey
     for fn in ("compute_umap_eval", "render_test_eval"):
         monkeypatch.setattr(rmv, fn, lambda *a: None)
     monkeypatch.setattr(rmv, "update_test_best_coord", lambda dataset, arm: None)
-    dpath_trial = tmp_path / "camp" / "_phase" / "test" / "_dataset" / "cub" / "_arm" / "hp" / "_coord" / "c0" / "_trial" / "1"
+    dpath_trial = (tmp_path / "camp" / "_study" / "study" / "_phase" / "test" / "_dataset" / "cub" / "_arm" / "hp" / "_coord" / "c0"
+                   / "_trial" / "1")
     dpath_cache = dpath_trial / "eval" / "sel" / "viz" / "cache"
     dpath_cache.mkdir(parents=True)
     for name in ("projections.npz", "embs.npz"):
         (dpath_cache / name).write_text("x")
-    (dpath_trial.parents[7] / "cfg_baseline.json").write_text(json.dumps({"train": {"split": {"split": "s1"}}}))
+    (dpath_trial.parents[11] / "cfg_baseline.json").write_text(json.dumps({"train": {"split": {"split": "s1"}}}))  # the campaign's
     (dpath_trial.parents[1] / "config.json").write_text(json.dumps({"chkpt_stop": 3}))
 
     rmv.render_test_trial(dpath_trial, {"umap": {}, "store_cache": False})
@@ -177,16 +182,16 @@ def test_render_test_trial_drops_the_embeddings_when_not_stored(tmp_path, monkey
     assert (dpath_cache / "projections.npz").exists()
 
 
-def test_render_campaign_sweeps_the_test_tree_too(tmp_path, monkeypatch) -> None:
-    # the campaign sweep covers test/ after screen/ and refine/: its trials render as test trials, those not scored
+def test_render_study_sweeps_the_test_tree_too(tmp_path, monkeypatch) -> None:
+    # the study sweep covers test/ after screen/ and refine/: its trials render as test trials, those not scored
     # yet (no eval/sel/viz/cache/) skipped -- and all of them under evo_only, having no evolving GIFs
     monkeypatch.setattr(rmv, "paths", {"artifacts": tmp_path})
     calls = []
     monkeypatch.setattr(rmv, "render_trial", lambda dpath_trial, *a: calls.append(("train", dpath_trial)))
     monkeypatch.setattr(rmv, "render_test_trial", lambda dpath_trial, cfg: calls.append(("test", dpath_trial)))
     metadata = json.dumps({"matrix": {"cub": {"hp": ["c0"]}}, "seeds": [42, 43]})
-    dpath_screen = tmp_path / "camp" / "_phase" / "screen"
-    dpath_test = tmp_path / "camp" / "_phase" / "test"
+    dpath_screen = tmp_path / "camp" / "_study" / "study" / "_phase" / "screen"
+    dpath_test = tmp_path / "camp" / "_study" / "study" / "_phase" / "test"
     for dpath_phase in (dpath_screen, dpath_test):
         dpath_phase.mkdir(parents=True)
         (dpath_phase / "phase_metadata.json").write_text(metadata)
@@ -198,9 +203,70 @@ def test_render_campaign_sweeps_the_test_tree_too(tmp_path, monkeypatch) -> None
         fpath.parent.mkdir(parents=True, exist_ok=True)
         fpath.write_text("x")
 
-    rmv.render_campaign("camp")
+    rmv.render_study("camp", "study")
     assert calls == [("train", trials["screen"] / "1"), ("test", trials["test"] / "2")]
 
     calls.clear()
-    rmv.render_campaign("camp", evo_only=True)
+    rmv.render_study("camp", "study", evo_only=True)
     assert calls == [("train", trials["screen"] / "1")]
+
+
+_TRIAL_REL = "_dataset/cub/_arm/hp/_coord/c0/_trial/1"
+
+def _stub_main(tmp_path, monkeypatch) -> list:
+    """main() over a campaign with two launched studies, `study` and `study2`, under the campaign's one frozen
+    manifold_viz snapshot; the renders recorded instead of run."""
+    monkeypatch.setattr(rmv, "paths", {"artifacts": tmp_path})
+    monkeypatch.setattr(rmv, "load_manifold_viz_render_config_dict", lambda: {"dpi": 1})
+    calls = []
+    monkeypatch.setattr(rmv, "render_study", lambda camp_name, study_name, evo_only, skip_evo, cfg:
+                        calls.append(("study", (camp_name, study_name), cfg)))
+    monkeypatch.setattr(rmv, "render_trial", lambda dpath_trial, evo_only, skip_evo, cfg: calls.append(("trial", dpath_trial, cfg)))
+    monkeypatch.setattr(rmv, "render_test_trial", lambda dpath_trial, cfg: calls.append(("test", dpath_trial, cfg)))
+    for study_name in ("study", "study2"):
+        (tmp_path / "camp" / "_study" / study_name).mkdir(parents=True)
+    (tmp_path / "camp" / "cfg_baseline.json").write_text(json.dumps({"manifold_viz": {"stills": "all"}}))
+    return calls
+
+
+def test_main_renders_every_launched_study_of_a_campaign(tmp_path, monkeypatch) -> None:
+    # CAMP: every study with an artifacts dir, in name order -- under `snapshot`, with the campaign's frozen config
+    # (CAMP/cfg_baseline.json), the live render half laid over it
+    calls = _stub_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["regen_manifold_viz", "camp", "snapshot"])
+
+    rmv.main()
+
+    assert calls == [("study", ("camp", "study"), {"stills": "all", "dpi": 1}),
+                     ("study", ("camp", "study2"), {"stills": "all", "dpi": 1})]
+
+
+@pytest.mark.parametrize("phase, expected", [("screen", "trial"), ("test", "test")])
+def test_main_renders_one_trial_by_its_path(tmp_path, monkeypatch, phase, expected) -> None:
+    # a trial's path under artifacts/: that trial alone, under its campaign's snapshot
+    calls = _stub_main(tmp_path, monkeypatch)
+    target = f"camp/_study/study2/_phase/{phase}/{_TRIAL_REL}"
+    monkeypatch.setattr(sys, "argv", ["regen_manifold_viz", target, "snapshot"])
+
+    rmv.main()
+
+    assert calls == [(expected, tmp_path / target, {"stills": "all", "dpi": 1})]
+
+
+@pytest.mark.parametrize("argv", [[], ["camp/study"], ["camp/_study/study/_phase/screen"], ["camp", "camp2"]])
+def test_main_takes_a_campaign_or_a_trial_path_only(tmp_path, monkeypatch, argv) -> None:
+    calls = _stub_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["regen_manifold_viz", *argv])
+
+    with pytest.raises(SystemExit, match="usage"):
+        rmv.main()
+    assert calls == []
+
+
+def test_main_exits_on_an_unknown_campaign(tmp_path, monkeypatch) -> None:
+    calls = _stub_main(tmp_path, monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["regen_manifold_viz", "nope"])
+
+    with pytest.raises(SystemExit, match="no such campaign"):
+        rmv.main()
+    assert calls == []

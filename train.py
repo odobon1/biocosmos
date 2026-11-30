@@ -159,7 +159,7 @@ class TrainPipeline:
         self.eval_enabled = self.cfg.split["train_pt"] != "trainval"
         # manifold viz runs for a window of each arm/coord/dataset group's seed sweep: the manifold_viz.n_seeds
         # seeds starting at manifold_viz.n_seeds_offset. A window the sweep hasn't reached selects nothing (no
-        # error, no warning) -- raising the campaign's seed count later pulls those trials into it.
+        # error, no warning) -- raising the study's seed count later pulls those trials into it.
         # Viz is derived from eval embeddings, so the no-eval trainval phase never runs it (pooled included).
         seed_off = self.cfg.manifold_viz["n_seeds_offset"]
         self._manifold_viz = self.eval_enabled and seed_off <= self.cfg.idx_seed < seed_off + self.cfg.manifold_viz["n_seeds"]
@@ -439,7 +439,7 @@ class TrainPipeline:
 
     def _viz_eval(self, eval_bundles, idx_eval):
         """Compute + cache this eval's manifold projections (COLLECTIVE -- every rank must enter) under
-        eval/all/<idx_eval>/viz/cache/. Rendering from the cache is done off-process post-trial by the campaign render
+        eval/all/<idx_eval>/viz/cache/. Rendering from the cache is done off-process post-trial by the study render
         worker (tools/regen_manifold_viz.py), so no rank blocks in a collective while rank 0 renders."""
         self._compute_projections_timed(eval_bundles, dpath_viz_cache(dpath_eval_seq(ArtifactManager.dpath_trial) / str(idx_eval)))
 
@@ -470,7 +470,7 @@ class TrainPipeline:
             self.eval_pipe,
             eval_groups(self.cfg.reporting),
             header=header,
-            banner_suffix=f"[{self.cfg.idx_trial}/{self.cfg.n_trials_total}] ({self.cfg.campaign}/{self.cfg.phase}/{self.cfg.dataset}/{self.cfg.arm}/{self.cfg.coord}/{self.cfg.idx_seed + 1})",
+            banner_suffix=f"[{self.cfg.idx_trial}/{self.cfg.n_trials_total}] ({self.cfg.campaign}/{self.cfg.study}/{self.cfg.phase}/{self.cfg.dataset}/{self.cfg.arm}/{self.cfg.coord}/{self.cfg.idx_seed + 1})",
             n_samps_seen=self.n_samps_seen,
             time_eval=self.data.time_eval,
             time_eval_avg=self.time_tracker.mean("eval"),
@@ -512,7 +512,7 @@ class TrainPipeline:
     @rank0
     def _checkpoint_commit(self, mem):
         ArtifactManager.commit_checkpoint(self._chkpt_gen, dist.get_world_size(), self.n_samps_seen)
-        # the trial's and the campaign's metadata follow the commit: the progress trial_metadata.json records is
+        # the trial's and the study's metadata follow the commit: the progress trial_metadata.json records is
         # then always a committed checkpoint's, which ArtifactManager.set_paths holds a checkpoint-less trial dir to
         ArtifactManager.save_metadata_trial(self.data, self.idx_epoch, self.time_tracker, self.n_samps_seen // self.cfg.samps_per_epoch, self.cfg.n_epochs, self.cfg.n_chkpts, self.n_samps_seen, mem, self._killed)
         ArtifactManager.update_campaign_time()
@@ -610,7 +610,7 @@ class TrainPipeline:
             if self._resume_state is None and self.eval_enabled:
                 with _rng_untouched():  # computed or cached, the base eval leaves the training stream where it was
                     cached = ArtifactManager.load_base_eval_cache(self.cfg, require_projections=self._manifold_viz, require_embs=self._manifold_viz)  # @rank0; None elsewhere
-                    # single-source the hit/miss decision: a concurrent campaign's cache write landing between
+                    # single-source the hit/miss decision: a concurrent study's cache write landing between
                     # independent per-rank reads would split the branch, and the miss branch enters collective
                     # ops (evaluate / sharded t-SNE) that every rank must join. On a hit rank 0 also runs the
                     # loss-side pass over the entry's cached base embeddings (collective-free) -- the base eval's
@@ -931,8 +931,8 @@ def run_training(cfg):
         # so there is nothing to select or aggregate
         ArtifactManager.save_model(train_pipe.modelw)
     else:
-        cfg_stats = get_config_stats()  # stats.yaml is render-time only: read live, not frozen into the campaign
-        groups = eval_groups(cfg.reporting)  # the eval groups the campaign has in play (frozen)
+        cfg_stats = get_config_stats()  # stats.yaml is render-time only: read live, not frozen into the study
+        groups = eval_groups(cfg.reporting)  # the eval groups the study has in play (frozen)
         # one trial's aggregation at a time, phase-wide (the updates are rank 0's alone, and so is the lock)
         with report_lock(ArtifactManager.dpath_phase) if dist.get_rank() == 0 else nullcontext():
             # reselects this coord/dataset's checkpoint over ALL its completed trials (this one included) and

@@ -1,5 +1,5 @@
 """
-A trial's resume checkpoints, <trial>/chkpts/in_progress/, as GENERATIONS: every checkpoint is written into a
+A trial's resume checkpoints, TRIAL_IDX/chkpts/in_progress/, as GENERATIONS: every checkpoint is written into a
 directory of its own beside the last one and becomes the resume point only when a manifest is published into it.
 
     chkpts/in_progress/

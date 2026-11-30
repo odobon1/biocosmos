@@ -8,7 +8,7 @@ the driver's exit code, as what they are -- and that the worker then does the ri
 trial is released resumable and uncounted, a storage failure ends the worker, a finished trial is completed.
 
 The orchestration around it (ownership, retries, replenishment) is tests/unit/test_job_chain_*.py's, on a stand-in
-driver; here the worker's campaign is still stubbed (tests/unit/job_chain_fakes.py), the launch path is not.
+driver; here the worker's study is still stubbed (tests/unit/job_chain_fakes.py), the launch path is not.
 """
 
 import json
@@ -20,7 +20,7 @@ import pytest
 if sys.platform == "win32":
     pytest.skip("POSIX-only: flock, process groups, SIGUSR1", allow_module_level=True)
 
-from tests.unit.job_chain_fakes import FakeSlurm, Sandbox, events
+from tests.unit.job_chain_fakes import CAMP, FakeSlurm, Sandbox, events
 from utils import chkpt
 from utils.job_chain import queue
 from utils.job_chain.queue import Trial
@@ -43,11 +43,11 @@ def main():
     parser = ArgumentParser()
     parser.add_argument("--cfg-json", required=True)
     cfg = json.loads(parser.parse_args().cfg_json)
-    key = "/".join(str(v) for v in (cfg["campaign"], cfg["phase"], cfg["dataset"], cfg["arm"], cfg["coord"], cfg["idx_seed"] + 1))
+    key = "/".join(str(v) for v in (cfg["campaign"], cfg["study"], cfg["phase"], cfg["dataset"], cfg["arm"], cfg["coord"], cfg["idx_seed"] + 1))
     mode = json.loads(Path("modes.json").read_text()).get(key, "complete")
     rank0 = os.environ.get("LOCAL_RANK", "0") == "0"
-    dpath_trial = (Path("artifacts") / cfg["campaign"] / "_phase" / cfg["phase"] / "_dataset" / cfg["dataset"] / "_arm" / cfg["arm"]
-                   / "_coord" / cfg["coord"] / "_trial" / str(cfg["idx_seed"] + 1))
+    dpath_trial = (Path("artifacts") / cfg["campaign"] / "_study" / cfg["study"] / "_phase" / cfg["phase"] / "_dataset" / cfg["dataset"]
+                   / "_arm" / cfg["arm"] / "_coord" / cfg["coord"] / "_trial" / str(cfg["idx_seed"] + 1))
     dpath_chkpt = dpath_trial / "chkpts" / "in_progress"
 
     def commit():  # a checkpoint generation, published by its manifest (utils.chkpt's layout), 100 samples on
@@ -92,17 +92,17 @@ if __name__ == "__main__":
     main()
 '''
 
-SP, HP = Trial("camp", "screen", "cub", "sp", "base", 1), Trial("camp", "screen", "cub", "hp", "base", 1)
+SP, HP = Trial(CAMP, "camp", "screen", "cub", "sp", "base", 1), Trial(CAMP, "camp", "screen", "cub", "hp", "base", 1)
 
 
 def test_worker_tells_a_checkpointed_stop_a_full_disk_and_a_completion_apart_through_the_real_launcher(tmp_path, monkeypatch) -> None:
     slurm = FakeSlurm(tmp_path / "slurm", monkeypatch)
     sandbox = Sandbox(tmp_path / "sandbox", slurm, max_jobs=0)  # this is about the launch path: no sessions added
-    sandbox.campaign("camp")  # two trials: arms sp, hp
+    sandbox.study("camp")  # two trials: arms sp, hp
     (sandbox.dpath / "campaign_trial_runner.py").write_text(_TRIAL)
     modes = sandbox.dpath / "modes.json"
     pool = sandbox.prepare("p1", "camp")
-    dpath_chkpt = (sandbox.dpath / "artifacts" / "camp" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "base"
+    dpath_chkpt = (sandbox.dpath / "artifacts" / CAMP / "_study" / "camp" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "base"
                    / "_trial" / "1" / "chkpts" / "in_progress")
     job_a, job_b, job_c = (slurm.add("vs-tunnel") for _ in range(3))
 

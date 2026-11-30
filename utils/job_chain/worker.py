@@ -5,7 +5,7 @@ Every worker is the same -- there is no leader --
 and the chain's first session, started by hand (python -m job_chain_runner), is no different from one a worker
 submitted.
 
-Two threads. The MAIN thread works: does the planning that is due (plan.advance: an edited campaign yaml taken
+Two threads. The MAIN thread works: does the planning that is due (plan.advance: an edited study yaml taken
 up, phase transitions, the campaign queue's next entry), claims a trial
 (resumable ones first, then a dead owner's, then new ones), launches the trial's driver process
 (utils.job_chain.driver) and waits on it, and accounts for how the attempt ended. The SUPERVISOR thread runs
@@ -26,7 +26,7 @@ How an attempt ends, and what the worker does about it:
                     other worker is told: each finds out for itself, and the continuation budget bounds them all
     crashed         retried with resume, as the campaign runner does -- but the count of consecutive attempts that
                     did not advance the committed checkpoint lives in the trial's pool state, so it survives the
-                    worker, the session and the job. Past the campaign's hardware.max_retries the trial is failed
+                    worker, the session and the job. Past the study's hardware.max_retries the trial is failed
                     (error.log, status 'failed'). An attempt that died with its owner without advancing counts too
 
 Leaving. A worker starts leaving once -- on its allocation's warning margin (SLURM_JOB_END_TIME less
@@ -285,7 +285,7 @@ class Worker:
         return None
 
     def _hold(self, trial, token, prev):
-        dpath_chkpt = (cr._dpath_coord(cr._dpath_phase(trial.campaign, trial.phase), *trial[2:5]) / "_trial" / str(trial.n)
+        dpath_chkpt = (cr._dpath_coord(cr._dpath_phase(*trial[:3]), *trial[3:6]) / "_trial" / str(trial.n)
                        / "chkpts/in_progress")
         with self._lock:
             self.owned[trial] = token
@@ -325,7 +325,7 @@ class Worker:
                 # not (verifiably) this worker's: not launched -- and handed back, in case it is this worker's on record
                 self.journal.write("claim-unconfirmed", trial=trial.key)
                 return self._release(trial, token, launch, "available", record)
-            plan.write_manifest(self.pool, trial.campaign, trial.phase)
+            plan.write_manifest(self.pool, *trial[:3])
             self.journal.write("launch", trial=trial.key, progress=progress, stalled=stalled)
             self.scheduler.charge()
             outcome, kind, stderr = self._attempt(launch)
@@ -438,11 +438,11 @@ class Worker:
             if self._stop.wait(min(1.0, config.HEARTBEAT_INTERVAL_S)):
                 self._release(trial, token, launch, "available", {"started": True})  # its render is still owed: whoever claims it next runs it
                 return 0
-        proc = cr._spawn_render(trial.campaign, trial.phase, (trial.dataset, trial.arm, trial.coord, launch.cfg_dict["seed"]))
+        proc = cr._spawn_render(*trial[:3], (trial.dataset, trial.arm, trial.coord, launch.cfg_dict["seed"]))
         queue.fenced(self.pool, trial, token, lambda state: state["owner"].update(stage="render"))
         with self._lock:
             self.render = (proc, trial, token)
-        plan.write_manifest(self.pool, trial.campaign, trial.phase)
+        plan.write_manifest(self.pool, *trial[:3])
         self.journal.write("trained", trial=trial.key, render=proc.pid)
         return None
 
@@ -458,7 +458,7 @@ class Worker:
             if released is not None:
                 self.owned.pop(trial, None)
             self.current = None
-        plan.write_manifest(self.pool, trial.campaign, trial.phase)
+        plan.write_manifest(self.pool, *trial[:3])
         self.journal.write("released", trial=trial.key, status=status, applied=released, **record)
 
     def _leave(self, supervisor: threading.Thread) -> None:

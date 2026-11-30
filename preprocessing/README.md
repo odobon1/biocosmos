@@ -18,7 +18,7 @@ checklists' evidence for names the release does not resolve: see [Catalogue of L
 ground truth](#catalogue-of-life-as-ground-truth).
 
 Each step is implemented in `preprocessing/common/` and invoked by a thin
-per-dataset entry point under `preprocessing/<dataset>/` that supplies
+per-dataset entry point under `preprocessing/DATASET/` that supplies
 dataset-specific parameters and helpers (e.g. `species_ids.py`,
 `split_gen_utils.py`). The sections below are organized by step; dataset-specific
 nuances are called out within each section.
@@ -822,8 +822,8 @@ just declares which ranks to encode.
 | `leps`  | `python -m preprocessing.leps.rank_encs`  | `family`, `genus`, `species`       |
 | `cub`   | `python -m preprocessing.cub.rank_encs`   | `order`, `family`, `genus`, `species` |
 
-- **Requires:** `metadata/<dataset>/class_data.pkl`
-- **Produces:** `metadata/<dataset>/rank_encs.pkl`
+- **Requires:** `metadata/DATASET/class_data.pkl`
+- **Produces:** `metadata/DATASET/rank_encs.pkl`
 
 
 # split_gen
@@ -846,15 +846,15 @@ stratified samplers, `generate_splits`)
 
 Each dataset is invoked the same way and produces the same outputs:
 ```
-python -m preprocessing.<dataset>.split_gen
+python -m preprocessing.DATASET.split_gen
 ```
-- **Requires:** `metadata/<dataset>/class_data.pkl`; dataset image data on HiPerGator;
+- **Requires:** `metadata/DATASET/class_data.pkl`; dataset image data on HiPerGator;
   for `leps`, `data/leps/col_names.csv` and
   `data/leps/record_adjustments.csv` (an image is indexed under the class
   its name is in the Catalogue of Life)
 - **Produces:**
-  - `metadata/<dataset>/splits/<split>/split.pkl` + `figures/*`
-  - `metadata/<dataset>/splits/dev/split.pkl`
+  - `metadata/DATASET/splits/<split>/split.pkl` + `figures/*`
+  - `metadata/DATASET/splits/dev/split.pkl`
 
 A `split.pkl` bundles the per-partition data indexes (`train`, `val.id`,
 `val.ood`, `trainval`, `test.id`, `test.ood`), the class-ID↔encoding map, n-shot

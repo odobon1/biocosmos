@@ -1,5 +1,5 @@
 """
-The job chain (PACE ICE only): config/campaign_queue.yaml's campaigns run by a pool of Slurm sessions -- single- or
+The job chain (PACE ICE only): the studies of config/campaign_queue.yaml's campaigns run by a pool of Slurm sessions -- single- or
 multi-GPU, and not necessarily all on the same number of GPUs -- that share the work through files, add sessions up
 to the configured target, and replace themselves when their allocations end -- instead of by one
 `python -m campaign_runner` in one allocation (README: "Job chain"; utils/job_chain/). One command, run inside a GPU
@@ -10,14 +10,15 @@ allocation, as campaign_runner is:
 It starts a chain: a new pool, pool-<YYYYmmdd-HHMMSS>, over the campaign queue, with this process as its first
 session. Every later session is a job the chain submits itself (utils/job_chain/worker.sbatch), which runs
 `python -m job_chain_runner --pool <id>` to join that pool: --pool is the chain's own flag, not an operator's.
-The queue and the campaigns' yamls are read as campaign_runner reads them -- live: campaigns are run in queue
-order, entries added to the queue while the chain runs are picked up, and a campaign's yaml can be edited while it
-runs (utils/job_chain/plan.py).
+The queue, the queued campaigns' config dirs and the studies' yamls are read as campaign_runner reads them --
+live: studies are run in queue order (a campaign's, in name order), entries added while the chain runs are
+picked up -- a campaign queued, a study's yaml added to a queued campaign's dir, a study switched on --
+and a study's yaml can be edited while it runs, or switch it off (utils/job_chain/plan.py).
 
 There is nothing else to operate. A chain ends when its work does, or when it can't go on (a full disk, a spent
 continuation budget); `scancel -u $USER` takes it down; and the next launch starts a new pool that picks up whatever
-the campaigns' artifacts show unfinished, as a relaunch of campaign_runner does with its own campaigns. The two do
-not share campaigns: one started by either is refused by the other. One chain at a time. Settings:
+the studies' artifacts show unfinished, as a relaunch of campaign_runner does with its own studies. The two do
+not share studies: one started by either is refused by the other. One chain at a time. Settings:
 config/job_chain.yaml.
 """
 
@@ -35,23 +36,25 @@ from utils.job_chain.config import load_pool_config
 from utils.job_chain.store import Pool, pool_root
 from utils.job_chain.worker import Worker
 from utils.paths import cluster, paths
+from utils.utils import TZ_CENTRAL
 
 
 def _start() -> Pool:
-    """(the session started by hand) A new pool over config/campaign_queue.yaml, its first campaign started: the
+    """(the session started by hand) A new pool over config/campaign_queue.yaml, its first study started: the
     entries are all validated here, as campaign_runner validates them at its launch; the later ones are started by
     the chain as it gets to them, off the queue as it reads then."""
     if int(os.environ.get("SLURM_RESTART_COUNT") or 0) > 0:
         raise SystemExit("this job has been requeued: a chain is started by hand, once -- started again here, it would "
                          "be a second pool beside whatever the first left running.")
-    names = cr._load_queue()
-    for name in names:
-        cr._load_campaign_config(name)
-    if not names:
-        raise SystemExit("no campaigns: list them in config/campaign_queue.yaml")
-    pool = plan.prepare(datetime.now().strftime("pool-%Y%m%d-%H%M%S"), names[0],
+    entries = cr._queue_entries()
+    for entry in entries:
+        cr._load_study_config(*entry)
+    if not entries:
+        raise SystemExit("no studies to run: list campaigns in config/campaign_queue.yaml, each with a study "
+                         "switched on (active: true) under config/campaigns/CAMP/")
+    pool = plan.prepare(datetime.now(TZ_CENTRAL).strftime("pool-%Y%m%d-%H%M%S"), *entries[0],
                         load_pool_config().continuation_budget, os.environ["SLURM_JOB_ID"])
-    print(f"job_chain: pool '{pool.pool_id}', started with '{names[0]}': {pool.dpath}", flush=True)
+    print(f"job_chain: pool '{pool.pool_id}', started with '{cr._entry_name(*entries[0])}': {pool.dpath}", flush=True)
     return pool
 
 def _join(pool_id: str) -> Pool:

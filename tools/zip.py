@@ -1,14 +1,15 @@
 """
-python -m tools.zip [<campaign> ...]
+python -m tools.zip [CAMP | CAMP/STUDY ...]
 
 Bundle a snapshot of the source tree -- every git-tracked file (per the index, so staged adds count and a `git rm`
 drops out; a tracked file deleted from disk without staging is skipped too), plus the untracked files
-config/render/zip.yaml lists -- and, optionally, whole campaigns
-(artifacts/<campaign>/, every phase incl. test/, per-dataset results only for the datasets in DATASETS) into one zip
+config/render/zip.yaml lists -- and, optionally, whole campaigns (CAMP: artifacts/CAMP/, every study of it) or
+single studies (CAMP/STUDY: artifacts/CAMP/_study/STUDY/, with the campaign's cfg_baseline.json) -- every phase incl. test/, per-dataset results
+only for the datasets in DATASETS -- into one zip
 under temp/:
-temp/biocosmos_<YYYYMMDD-HHMMSS>[_<campaign>...].zip, laid out as a checkout (everything under a top-level
-biocosmos/ dir, campaigns at biocosmos/artifacts/<campaign>/). Which of a campaign's bulky contents ship is
-governed by config/render/zip.yaml's toggles (weights, manifold_viz, manifold_viz_cache, batch_logs); the rest of a campaign --
+temp/biocosmos_<YYYYMMDD-HHMMSS>[_CAMP | _CAMP_STUDY ...].zip, laid out as a checkout (everything under a top-level
+biocosmos/ dir, studies at biocosmos/artifacts/CAMP/_study/STUDY/). Which of a study's bulky contents ship is
+governed by config/render/zip.yaml's toggles (weights, manifold_viz, manifold_viz_cache, batch_logs); the rest of a study --
 metrics, metadata, stats tables and plots, learning curves, the epoch/eval/init logs -- is always included.
 .pkl files are never included.
 """
@@ -16,11 +17,12 @@ metrics, metadata, stats tables and plots, learning curves, the epoch/eval/init 
 from pathlib import Path
 import subprocess
 import sys
-import time
+from datetime import datetime
 import zipfile
 
 from utils.config import load_zip_config_dict
 from utils.paths import paths
+from utils.utils import TZ_CENTRAL
 
 
 MANIF_VIZ_CACHE = ("embs.npz", "projections.npz", "projections_pooled.npz", "orient_ref.pkl")
@@ -28,8 +30,8 @@ MANIF_VIZ_CACHE = ("embs.npz", "projections.npz", "projections_pooled.npz", "ori
 DATASETS = ("cub",)
 
 def _bulky_toggle(rel):
-    """The zip.yaml toggle governing a campaign file at campaign-relative path `rel`, or None for a file that is
-    always included. Bulky contents all live inside trial dirs (.../_trial/<n>/) or their arm_summary/best_coord/<n>/
+    """The zip.yaml toggle governing a study file at path `rel` (relative to its bundled dir), or None for a file that is
+    always included. Bulky contents all live inside trial dirs (.../_trial/TRIAL_IDX/) or their arm_summary/best_coord/TRIAL_IDX/
     mirrors, so the match is on the trial-relative path."""
     parts = rel.parts
     roots = [i for i, part in enumerate(parts) if part in ("_trial", "best_coord")]
@@ -38,9 +40,9 @@ def _bulky_toggle(rel):
     sub = parts[roots[0] + 2:]  # trial-relative
     if sub[0] in ("model.pt", "chkpts"):  # trainval product weights; in-progress resume state (model + optimizer)
         return "weights"
-    if sub[0] == "eval" and sub[-2:-1] == ("cache",) and sub[-1] in MANIF_VIZ_CACHE:  # eval/all/<k>/viz/cache/, a test trial's eval/sel/viz/cache/ (the eval/{sel,best}/viz/ copies + mirrors carry no cache/)
+    if sub[0] == "eval" and sub[-2:-1] == ("cache",) and sub[-1] in MANIF_VIZ_CACHE:  # eval/all/EVAL_IDX/viz/cache/, a test trial's eval/sel/viz/cache/ (the eval/{sel,best}/viz/ copies + mirrors carry no cache/)
         return "manifold_viz_cache"
-    if "viz" in sub[:-1] or sub[0] == "viz_dyn":  # per-eval plots (eval/all/<k>/viz/{vanilla,pooled}/, a test trial's eval/sel/viz/vanilla/, their eval/{sel,best}/viz/ copies + best_coord/ mirrors of those) + evolving GIFs (<trial>/viz_dyn/{vanilla,pooled}/)
+    if "viz" in sub[:-1] or sub[0] == "viz_dyn":  # per-eval plots (eval/all/EVAL_IDX/viz/{vanilla,pooled}/, a test trial's eval/sel/viz/vanilla/, their eval/{sel,best}/viz/ copies + best_coord/ mirrors of those) + evolving GIFs (TRIAL_IDX/viz_dyn/{vanilla,pooled}/)
         return "manifold_viz"
     if sub[:2] == ("logs", "batch"):
         return "batch_logs"
@@ -58,12 +60,15 @@ def source_files(cfg_zip):
         files += [q.relative_to(paths["root"]) for q in ([p] if p.is_file() else sorted(p.rglob("*"))) if q.is_file()]
     return files
 
-def campaign_files(campaign, cfg_zip):
-    """Root-relative paths of a campaign's contents, minus the bulky categories zip.yaml switches off and the
-    _dataset/ results of datasets not in DATASETS."""
-    dpath = paths["artifacts"] / campaign
+def campaign_files(target, cfg_zip):
+    """Root-relative paths of the contents of a campaign (`target` CAMP: every study of it, with its
+    camp_metadata.json, manifest and frozen config) or of one study (CAMP/STUDY: its own dir, and its campaign's
+    cfg_baseline.json -- the frozen config its trials ran under), minus the bulky categories zip.yaml switches off
+    and the _dataset/ results of datasets not in DATASETS."""
+    camp_name, *study_name = target.split("/")
+    dpath = paths["artifacts"].joinpath(camp_name, *(["_study", *study_name] if study_name else []))
     if not dpath.is_dir():
-        sys.exit(f"no such campaign: {dpath}")
+        sys.exit(f"no such campaign / study: {dpath}")
     files = []
     for f in sorted(dpath.rglob("*")):
         if f.is_file():
@@ -73,17 +78,19 @@ def campaign_files(campaign, cfg_zip):
             toggle = _bulky_toggle(rel)
             if toggle is None or cfg_zip[toggle]:
                 files.append(f.relative_to(paths["root"]))
+    if study_name:
+        files.append((paths["artifacts"] / camp_name / "cfg_baseline.json").relative_to(paths["root"]))
     return files
 
-def zip_snapshot(campaigns):
+def zip_snapshot(targets):
     cfg_zip = load_zip_config_dict()
     files = source_files(cfg_zip)
-    for campaign in campaigns:
-        files += campaign_files(campaign, cfg_zip)
+    for target in targets:
+        files += campaign_files(target, cfg_zip)
     files = [f for f in files if f.suffix != ".pkl"]
     dpath_out = paths["root"] / "temp"
     dpath_out.mkdir(exist_ok=True)
-    fpath_zip = dpath_out / ("_".join(["biocosmos", time.strftime("%Y%m%d-%H%M%S"), *campaigns]) + ".zip")
+    fpath_zip = dpath_out / ("_".join(["biocosmos", datetime.now(TZ_CENTRAL).strftime("%Y%m%d-%H%M%S"), *(t.replace("/", "_") for t in targets)]) + ".zip")
     with zipfile.ZipFile(fpath_zip, "w", zipfile.ZIP_DEFLATED) as zf:
         for rel in files:
             zf.write(paths["root"] / rel, f"biocosmos/{rel.as_posix()}")

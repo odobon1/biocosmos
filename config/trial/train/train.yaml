@@ -1,4 +1,4 @@
-# FROZEN at campaign launch, into artifacts/<campaign>/_phase/screen/cfg_baseline.json --
+# FROZEN at campaign launch, into artifacts/CAMP/cfg_baseline.json --
 # edits never reach an existing campaign; every trial of it, original or added later, reads this snapshot.
 
 n_epochs: null  # {null, [int]} > 0; Trial duration in train-set epochs (sample volume = n_epochs * epoch size, where
@@ -23,7 +23,7 @@ aug: openclip  # {openclip, custom}; Image augmentation; (openclip) OpenCLIP's d
 img_norm: base  # {base, dataset}; Image normalization stats, applied to every image the model sees (training and
 # every eval, the base eval and the test eval included); (base) The base model's own, as released with it;
 # (dataset) The dataset's per-channel RGB mean / std over the partition trained on (split.train_pt), computed at
-# split generation (preprocessing/<dataset>/split_gen.py) and read from split.pkl
+# split generation (preprocessing/DATASET/split_gen.py) and read from split.pkl
 
 text_template:
   train: train

@@ -1,29 +1,35 @@
 """
-Planning under the pool: which campaigns it runs (prepare, and the campaign queue's later entries), their phase
+Planning under the pool: which studies it runs (prepare, and the campaign queue's later entries), their phase
 plans and the transitions between them (advance), and a trial's launch config (launch). All of it goes through
-campaign_runner's own planning and config helpers, over the campaigns' own artifacts, so a chained campaign plans
+campaign_runner's own planning and config helpers, over the studies' own artifacts, so a chained study plans
 the same phases, picks and trial configs as one run by `python -m campaign_runner` -- and a chain picks up where an
 earlier chain left off: a trial complete on disk is never run again, anything else is run or resumed. The two
-runners do not share campaigns: one started by either is refused by the other (campaign_runner._campaign_metadata).
+runners do not share studies: one started by either is refused by the other (campaign_runner._study_metadata).
 
 What differs is who plans. Every worker comes by here between its trials (worker.Worker._work), and whatever is due
 is done by ONE of them at a time, under the pool's plan lock, and published in queue.json -- from which every
 worker takes it, never deriving a plan of its own. What can be due (advance):
 
-  - A started campaign's yaml (config/campaigns/<name>.yaml) reads differently from the read in force. It is
+  - A started study's yaml (config/campaigns/CAMP/STUDY.yaml) reads differently from the read in force. It is
     edited while it runs as under campaign_runner, which re-reads it before every trial: the new read is validated
     -- every arm x coord's config constructed, on that worker's allocation -- and taken up, or reported and set
     aside until the file changes again (a file caught mid-edit never takes the chain down: the last good read
-    stays in force). Taken up, it makes every published plan of the campaign stale.
-  - A phase is to be published (its campaign's phases before it are complete: the dependency campaign_runner
+    stays in force). Taken up, it makes every published plan of the study stale. A read that switches the
+    study off (`active: false`) names no phase at all (_phases): its published phases are seen out like any
+    phase an edit switches off -- nobody claims a trial of them any more, those in an owner's hands run to their
+    release, the tree is left as it is -- and a read that switches it back on has them planned again, over what
+    is on disk.
+  - A phase is to be published (its study's phases before it are complete: the dependency campaign_runner
     enforces -- refine picks need every screening trial, trainval stops every refine trial), planned again (its
     plan is stale: the yaml changed, or an earlier phase was planned again and its results are in), or closed out
     (its trials have all ended: its tables re-rendered from disk over everything that is in, as the runner does
     at a phase's end). A plan is applied to the tree (_apply) and every trial's control dir is created before it
     is published, so a planner that dies anywhere is simply redone by the next.
-  - The queue's next campaign is to be started (_start_next): config/campaign_queue.yaml is read as it is now, so
-    entries can be added while the chain runs, and the first one not started yet is started once nothing of the
-    started campaigns is left for a session to take -- an earlier campaign's work always goes first (queue.View),
+  - The queue's next study is to be started (_start_next): config/campaign_queue.yaml and the queued campaigns'
+    config dirs are read as they are now (campaign_runner._queue_entries), so entries can be added while the chain
+    runs -- a campaign queued, a study's yaml added to a queued campaign's dir, a study switched on --
+    and the first one not started yet is started once nothing of the
+    started studies is left for a session to take -- an earlier study's work always goes first (queue.View),
     a later one only fills what would be idle time.
 
 A plan that changes under running trials (_replan). Trials the new plan drops -- an arm, coord, dataset or seed taken
@@ -32,12 +38,12 @@ more, and the new plan waits, the old one in force, until none of them is in an 
 about to be deleted, and campaign_runner too finishes its running trial before it applies an edit (a dropped
 trial's render it kills rather than waits out: campaign_runner._reconcile_render). What a plan adds needs no such
 wait. A phase planned again is reopened, and the phases after it are held until it is complete again and they have
-been planned again over its results -- as an edit under campaign_runner sends a campaign back to its screening phase.
+been planned again over its results -- as an edit under campaign_runner sends a study back to its screening phase.
 
-    queue.json    {"rev", "rejected", "campaigns": [{"name", "campaign", "text", "rejected", "phases": {phase: None |
-                  {"plan", "trials", "final", "stale"}}}]}
-                  campaigns: those started, in that order. text: the campaign's yaml as last read and taken up;
-                  rejected: the read set aside as invalid since, if any. phases: the campaign's phases in order;
+    queue.json    {"rev", "rejected", "studies": [{"campaign", "study", "text", "rejected", "phases":
+                  {phase: None | {"plan", "trials", "final", "stale"}}}]}
+                  studies: those started, in that order. text: the study's yaml as last read and taken up;
+                  rejected: the read set aside as invalid since, if any. phases: the study's phases in order;
                   None until published. plan: the phase's _Plan; trials: its (dataset, arm, coord, n) in launch
                   order, n the seed's 1-based index in plan's seeds (queue.Trial); final: None | 'complete' |
                   'incomplete'; stale: None | 'replan' | 'dropping' (queue.View). rev: moved on whenever a plan is
@@ -52,7 +58,7 @@ import yaml
 import campaign_runner as cr
 import utils.hardware
 from utils import chkpt
-from utils.config import CampaignConfig, eval_groups
+from utils.config import StudyConfig, eval_groups
 from utils.log import PrintLog
 from utils.job_chain import queue
 from utils.job_chain.queue import Trial
@@ -61,87 +67,89 @@ from utils.train import report_lock
 from utils.utils import dir_lock, load_json, save_json, save_pickle
 
 
-# what a campaign's yaml, or a campaign's start, fails with when it is not (yet) one to run: a file mid-edit, an
-# invalid field, a duplicate name, a bad or inert override, a campaign that is not a chain's to take
+# what a study's yaml, or a study's start, fails with when it is not (yet) one to run: a file mid-edit, an
+# invalid field, a duplicate name, a bad or inert override, a study that is not a chain's to take
 _INVALID = (SystemExit, yaml.YAMLError, TypeError, ValueError)
 
 
-def prepare(pool_id: str, name: str, budget: int, job: str) -> Pool:
-    """Create the pool `pool_id` and start its first campaign, config/campaigns/<name>.yaml -- the campaign queue's
+def prepare(pool_id: str, camp_name: str, study_name: str, budget: int, job: str) -> Pool:
+    """Create the pool `pool_id` and start its first study, config/campaigns/CAMP/STUDY.yaml -- the campaign queue's
     first entry (_kickoff); the queue's later entries are started by the workers, as they get to them
-    (_start_next). Nothing is planned and no trial dir is touched here; the workers do that. A campaign that can't
+    (_start_next). Nothing is planned and no trial dir is touched here; the workers do that. A study that can't
     be started raises, and no pool is made. `job`: the Slurm job this is done in -- the chain's first session
     (store.Pool.create)."""
     dpath_root = pool_root(cr.paths["root"])
     dpath_root.mkdir(parents=True, exist_ok=True)
     pool = Pool(dpath_root / pool_id)
-    pool.create([_kickoff(name, _read_text(name), set(), clear=True)], budget, job)
+    pool.create([_kickoff(camp_name, study_name, _read_text(camp_name, study_name), clear=True)], budget, job)
     return pool
 
-def _read_text(name: str) -> str | None:
-    """config/campaigns/<name>.yaml as it reads now: '' when there is no such file (an invalid read), None when it
+def _read_text(camp_name: str, study_name: str) -> str | None:
+    """config/campaigns/CAMP/STUDY.yaml as it reads now: '' when there is no such file (an invalid read), None when it
     can't be read just now (unknown: looked at again at the next pass)."""
     try:
-        return (cr.paths["config"] / "campaigns" / f"{name}.yaml").read_text()
+        return cr._fpath_study_yaml(camp_name, study_name).read_text()
     except FileNotFoundError:
         return ""
     except OSError:
         return None
 
 @lru_cache(maxsize=None)
-def _defn(text: str, campaign: str) -> tuple:
-    """(CampaignConfig, arms, coords, cfg_snapshot) of a campaign under one read of its yaml (`text`): the read
-    expanded over the campaign's own frozen config snapshot, which never changes."""
-    cfg = CampaignConfig(**yaml.safe_load(text))
-    cfg_snapshot = cr._load_or_create_campaign_config(campaign)
+def _defn(text: str, camp_name: str, study_name: str) -> tuple:
+    """(StudyConfig, arms, coords, cfg_snapshot) of a study under one read of its yaml (`text`): the read
+    expanded over its campaign's frozen config snapshot, which never changes."""
+    cfg = StudyConfig(**yaml.safe_load(text))
+    cfg_snapshot = cr._load_or_create_campaign_config(camp_name)
     arms, coords = cr._expand_matrix(cfg.ablation_arms, cfg.hpo_coords, cfg_snapshot["aliases"], cfg.baseline_overrides)
     return cfg, arms, coords, cfg_snapshot
 
-def _phases(cfg: CampaignConfig) -> list[str]:
+def _phases(cfg: StudyConfig) -> list[str]:
+    """The phases a read of a study's yaml names, in order: none when it switches the study off
+    (`active: false`)."""
+    if not cfg.active:
+        return []
     return ["screen"] + (["refine"] if cfg.n_trials_refine is not None else []) + (["trainval"] if cfg.trainval else [])
 
-def _check(name: str, campaign: str, text: str) -> None:
-    """Validate a read of a campaign's yaml as campaign_runner validates one (_Camp.read): it parses, its matrix
+def _check(camp_name: str, study_name: str, text: str) -> None:
+    """Validate a read of a study's yaml as campaign_runner validates one (_Study.read): it parses, its matrix
     expands, and every arm x coord's effective config is constructed for every dataset -- on THIS session's
     allocation: a session the chain runs on a different number of GPUs (config/job_chain.yaml: slurm.n_gpus) is not
     checked for. Raises (_INVALID)."""
-    cfg, arms, coords, cfg_snapshot = _defn(text, campaign)
+    cfg, arms, coords, cfg_snapshot = _defn(text, camp_name, study_name)
     # every config construction asks for this allocation (utils.config -> get_slurm_alloc -> scontrol): asked once
     # per process and answered from that from then on, instead of one scheduler request per arm x coord x dataset
     alloc = utils.hardware.get_slurm_alloc()
     utils.hardware.get_slurm_alloc = lambda: alloc
-    cr._Camp(campaign, name, cfg_snapshot)._check(cfg, arms, coords)
+    cr._Study(camp_name, study_name, cfg_snapshot)._check(cfg, arms, coords)
 
-def _kickoff(name: str, text: str, started: set, clear: bool) -> dict:
-    """Start a campaign as a launch of campaign_runner does (run_campaign, up to its first phase), from `text`, its
-    yaml as read: the matrix validated before any side effect, the frozen config snapshot (created on a first
-    launch, reloaded on a later one), campaign_metadata.json (a campaign that campaign_runner started is refused
-    there) -- written only once the snapshot is known to be one a chain can run, so a campaign refused for it is
-    still campaign_runner's to take -- base_eval_cache/ cleared for a new campaign whose snapshot says so (`clear`
-    off: left as it is, because trials of the chain's other campaigns are running, and read it), and every
-    arm x coord's effective config constructed for every dataset. `started`: the campaigns (artifacts dirs) the
-    pool runs already -- none is started twice. Raises (_INVALID) for a campaign that can't be started. Returns
-    the campaign's queue.json entry."""
-    campaign = cr._resolve_campaign(name)
-    if campaign in started:
-        raise SystemExit(f"config/campaign_queue.yaml: '{name}' is campaign '{campaign}', which this chain runs already")
-    cfg = CampaignConfig(**yaml.safe_load(text))
+def _kickoff(camp_name: str, study_name: str, text: str, clear: bool) -> dict:
+    """Start a study as a launch of campaign_runner does (run_study, up to its first phase), from `text`, its
+    yaml as read: the matrix validated before any side effect, its campaign's frozen config snapshot (created on the
+    campaign's first launch, reloaded from then on), study_metadata.json and its campaign's camp_metadata.json (a study
+    that campaign_runner started is refused there) -- written only once the snapshot is known to be one a chain can run, so a study refused for it is
+    still campaign_runner's to take -- base_eval_cache/ cleared for a new campaign whose snapshot says
+    so (`clear` off: left as it is, because trials of the chain's other campaigns are running, and read it), and every
+    arm x coord's effective config constructed for every dataset. Raises (_INVALID) for a study that can't be
+    started. Returns the study's queue.json entry."""
+    cfg = StudyConfig(**yaml.safe_load(text))
     cr._expand_matrix(cfg.ablation_arms, cfg.hpo_coords, baseline_overrides=cfg.baseline_overrides)
-    first_launch = not (cr._dpath_phase(campaign, "screen") / "phase_metadata.json").exists()
-    cfg_snapshot = cr._load_or_create_campaign_config(campaign)
+    cr._check_commit(camp_name)  # before anything of the study is written: a campaign is not resumed under another commit
+    new_campaign = not (cr._dpath_campaign(camp_name) / "camp_metadata.json").exists()
+    cfg_snapshot = cr._load_or_create_campaign_config(camp_name)
     del_base_eval_cache = cfg_snapshot["train"]["operational"]["del_base_eval_cache"]
     if del_base_eval_cache == "trial":
-        raise SystemExit(f"campaign '{campaign}' is frozen with operational.del_base_eval_cache: trial, which a job chain "
+        raise SystemExit(f"campaign '{camp_name}' is frozen with operational.del_base_eval_cache: trial, which a job chain "
                          f"can't honor -- its concurrent trials share base_eval_cache/. Run it with python -m campaign_runner.")
-    cr._campaign_metadata(campaign, "job_chain_runner")
-    if first_launch and del_base_eval_cache == "campaign":
+    cr._study_metadata(camp_name, study_name, "job_chain_runner")
+    if new_campaign and del_base_eval_cache == "campaign":
         if clear:
             cr._del_base_eval_cache()
         else:
-            print(f"job_chain: '{campaign}': base_eval_cache/ is not cleared (del_base_eval_cache: campaign) -- trials of "
+            print(f"job_chain: '{camp_name}': base_eval_cache/ is not cleared (del_base_eval_cache: campaign) -- trials of "
                   f"the chain's other campaigns are running, and read it", flush=True)
-    _check(name, campaign, text)
-    return {"name": name, "campaign": campaign, "text": text, "rejected": None, "phases": {phase: None for phase in _phases(cfg)}}
+    _check(camp_name, study_name, text)
+    return {"campaign": camp_name, "study": study_name, "text": text, "rejected": None,
+            "phases": {phase: None for phase in _phases(cfg)}}
 
 def _plan(published: dict) -> cr._Plan:
     plan = published["plan"]
@@ -149,19 +157,26 @@ def _plan(published: dict) -> cr._Plan:
     return cr._Plan([tuple(arm) for arm in plan["arms"]], [tuple(coord) for coord in plan["coords"]], plan["datasets"],
                     plan["seeds"], plan["matrix"], None if stops is None else {tuple(key): idx for *key, idx in stops})
 
-def write_manifest(pool: Pool, campaign: str, phase: str, published: dict | None = None) -> None:
-    """Rewrite the phase's manifest.log over its published plan (`published`; default: as queue.json has it now --
-    nothing, if the phase is planned no longer), its In Progress bucket the trials some worker owns right now."""
+def _entry(q: dict, camp_name: str, study_name: str) -> dict:
+    """A started study's queue.json entry."""
+    return next(e for e in q["studies"] if (e["campaign"], e["study"]) == (camp_name, study_name))
+
+def write_manifest(pool: Pool, camp_name: str, study_name: str, phase: str, published: dict | None = None) -> None:
+    """Rewrite the phase's phase_manifest.log over its published plan (`published`; default: as queue.json has it now --
+    nothing, if the phase is planned no longer), its In Progress bucket the trials some worker owns right now -- and
+    with it the summary manifests (study_manifest.log, camp_manifest.log) of every campaign the pool has started a
+    study of, as their studies' yamls read now (campaign_runner._write_manifests)."""
     if published is None:
-        entry = next(e for e in load_json(pool.fpath_queue)["campaigns"] if e["campaign"] == campaign)
-        published = entry["phases"].get(phase)
+        published = _entry(load_json(pool.fpath_queue), camp_name, study_name)["phases"].get(phase)
         if published is None:
             return
     seeds = published["plan"]["seeds"]
     trials = [(dataset, arm, coord, seeds[n - 1]) for dataset, arm, coord, n in published["trials"]]
     owned = [trial for trial, listed in zip(trials, published["trials"])
-             if (state := queue.read_state(pool, Trial(campaign, phase, *listed))) is not None and state["status"] == "owned"]
-    PrintLog.manifest(cr._dpath_phase(campaign, phase), trials, seeds, in_progress=owned)
+             if (state := queue.read_state(pool, Trial(camp_name, study_name, phase, *listed))) is not None
+             and state["status"] == "owned"]
+    PrintLog.manifest(cr._dpath_phase(camp_name, study_name, phase), trials, seeds, in_progress=owned)
+    cr._write_manifests(entry["campaign"] for entry in load_json(pool.fpath_queue)["studies"])
 
 def advance(pool: Pool, view: queue.View) -> bool:
     """Do the planning that is due (module docstring), one planner at a time pool-wide: the plan lock is tried once,
@@ -169,7 +184,7 @@ def advance(pool: Pool, view: queue.View) -> bool:
     on it. Everything is re-read under the lock, and every step is published to queue.json as soon as it is made.
     Returns whether this call made any."""
     q = load_json(pool.fpath_queue)
-    if not (view.due() or _edited(q) or (not view.claimable() and _next_entry(q) is not None)):
+    if not (view.due() or _edited(q) or _to_start(q, view) is not None):
         return False
     try:
         with flock(pool.dpath / ".plan.lock", timeout=0):
@@ -184,32 +199,34 @@ def advance(pool: Pool, view: queue.View) -> bool:
         return False
 
 def _edited(q: dict) -> bool:
-    """Whether a started campaign's yaml reads differently from the read in force, and from the one last set aside."""
-    return any((text := _read_text(entry["name"])) is not None and text not in (entry["text"], entry["rejected"])
-               for entry in q["campaigns"])
+    """Whether a started study's yaml reads differently from the read in force, and from the one last set aside."""
+    return any((text := _read_text(entry["campaign"], entry["study"])) is not None
+               and text not in (entry["text"], entry["rejected"]) for entry in q["studies"])
 
 def _take_up(q: dict) -> bool:
-    """Take up the first started campaign's yaml that reads differently from the read in force (_edited): validated
-    (_check), it becomes the read in force -- the campaign's phases those it names (one it switches on waits its
+    """Take up the first started study's yaml that reads differently from the read in force (_edited): validated
+    (_check), it becomes the read in force -- the study's phases those it names (one it switches on waits its
     turn to be published; one it switches off stays until _replan has seen its trials out), every published plan
     stale -- or it is reported and set aside until the file changes again. Returns whether queue.json changed."""
-    for entry in q["campaigns"]:
-        name, campaign, text = entry["name"], entry["campaign"], _read_text(entry["name"])
+    for entry in q["studies"]:
+        camp_name, study_name = entry["campaign"], entry["study"]
+        text = _read_text(camp_name, study_name)
         if text is None or text in (entry["text"], entry["rejected"]):
             continue
         try:
-            _check(name, campaign, text)
+            _check(camp_name, study_name, text)
         except _INVALID as e:
             entry["rejected"] = text
-            print(f"job_chain: campaign '{name}': config invalid -- keeping the last good read until it is fixed: {e}", flush=True)
+            print(f"job_chain: study '{camp_name}/{study_name}': config invalid -- keeping the last good read until it "
+                  f"is fixed: {e}", flush=True)
             return True
-        named, published = _phases(_defn(text, campaign)[0]), entry["phases"]
+        named, published = _phases(_defn(text, camp_name, study_name)[0]), entry["phases"]
         entry.update(text=text, rejected=None, phases={phase: published.get(phase) for phase in cr._PHASES
                                                         if phase in named or published.get(phase) is not None})
         for record in entry["phases"].values():
             if record is not None:
                 record["stale"] = "replan"
-        print(f"job_chain: campaign '{name}': edit taken up", flush=True)
+        print(f"job_chain: study '{camp_name}/{study_name}': edit taken up", flush=True)
         return True
     return False
 
@@ -217,7 +234,7 @@ def _transition(pool: Pool, q: dict) -> bool:
     """Make the first phase transition that is due (queue.View.due) and can be made now. Returns whether one was."""
     view = queue.view(pool)
     for idx, phase, what in view.due():
-        entry = q["campaigns"][idx]
+        entry = q["studies"][idx]
         if what == "finalize":
             entry["phases"][phase]["final"] = _finalize(pool, entry, phase, view)
         elif what == "publish":
@@ -228,18 +245,19 @@ def _transition(pool: Pool, q: dict) -> bool:
     return False
 
 def _derive(entry: dict, phase: str) -> cr._Plan:
-    """The phase's plan under the campaign's yaml as read and the earlier phases' results as they are on disk."""
-    cfg, arms, coords, _ = _defn(entry["text"], entry["campaign"])
-    plans = cr._plan_phases(entry["campaign"], phase, cfg, arms, coords)
+    """The phase's plan under the study's yaml as read and the earlier phases' results as they are on disk."""
+    camp_name, study_name = entry["campaign"], entry["study"]
+    cfg, arms, coords, _ = _defn(entry["text"], camp_name, study_name)
+    plans = cr._plan_phases(camp_name, study_name, phase, cfg, arms, coords)
     if plans is None:
-        raise RuntimeError(f"'{entry['campaign']}' {phase} is due, but a trial of an earlier phase is not complete on disk")
+        raise RuntimeError(f"'{camp_name}/{study_name}' {phase} is due, but a trial of an earlier phase is not complete on disk")
     return plans[-1]
 
 def _publish(pool: Pool, entry: dict, phase: str) -> dict:
     """Plan a phase for the first time under this pool, as campaign_runner._run_phase does at a phase's entry: the
     phase clock, then the plan applied (_apply). Returns the phase's queue.json record; the caller publishes it,
     and until then no worker knows of these trials."""
-    dpath_phase = cr._dpath_phase(entry["campaign"], phase)
+    dpath_phase = cr._dpath_phase(entry["campaign"], entry["study"], phase)
     dpath_phase.mkdir(parents=True, exist_ok=True)
     with dir_lock(dpath_phase):
         save_pickle({"last_updated": time.time(), "elapsed": 0.0}, dpath_phase / "time.pkl")
@@ -247,17 +265,17 @@ def _publish(pool: Pool, entry: dict, phase: str) -> dict:
 
 def _apply(pool: Pool, entry: dict, phase: str, plan: cr._Plan) -> dict:
     """Bring the phase's tree in line with `plan` as campaign_runner does (_apply_plan -- less its GPU-count check:
-    a pool's sessions, and whoever ran the campaign before it, need not have the same number; under the phase's
+    a pool's sessions, and whoever ran the study before it, need not have the same number; under the phase's
     report lock: trials of the phase may be finishing on other workers, and their end-of-trial aggregation reads
     the matrix this rewrites and the dirs it prunes), then create every planned trial's control dir -- complete
-    already where the trial is (run before the pool had the campaign, or a refine pick's copied screening trials)
+    already where the trial is (run before the pool had the study, or a refine pick's copied screening trials)
     and its post-trial render with it (one whose render was cut off is left to be claimed: whoever takes it runs
     the render), and on record at the checkpoint an earlier chain left it with, so that taking it up there is not
     progress. Returns the phase's queue.json record."""
-    name, campaign = entry["name"], entry["campaign"]
-    dpath_phase = cr._dpath_phase(campaign, phase)
+    camp_name, study_name = entry["campaign"], entry["study"]
+    dpath_phase = cr._dpath_phase(camp_name, study_name, phase)
     with report_lock(dpath_phase):
-        cr._apply_plan(campaign, name, phase, _defn(entry["text"], campaign)[3], plan, same_gpus=False)
+        cr._apply_plan(camp_name, study_name, phase, _defn(entry["text"], camp_name, study_name)[3], plan, same_gpus=False)
     listed = []
     for dataset, arm, coord, seed in plan.trials():
         dpath_trial = cr._dpath_trial(dpath_phase, dataset, arm, coord, seed)
@@ -265,7 +283,7 @@ def _apply(pool: Pool, entry: dict, phase: str, plan: cr._Plan) -> dict:
         if complete:
             cr._remove_chkpts(dpath_trial)  # still there if whoever completed it never got to them
         listed.append([dataset, arm, coord, plan.seeds.index(seed) + 1])
-        queue.init_trial(pool, Trial(campaign, phase, *listed[-1]), complete and not cr._render_owed(dpath_trial),
+        queue.init_trial(pool, Trial(camp_name, study_name, phase, *listed[-1]), complete and not cr._render_owed(dpath_trial),
                          started=dpath_trial.exists(), progress=chkpt.progress(dpath_trial / "chkpts/in_progress"))
     stops = None if plan.chkpt_stops is None else [[*key, idx] for key, idx in plan.chkpt_stops.items()]
     return {"plan": {"arms": plan.arms, "coords": plan.coords, "datasets": plan.datasets, "seeds": plan.seeds,
@@ -273,19 +291,19 @@ def _apply(pool: Pool, entry: dict, phase: str, plan: cr._Plan) -> dict:
             "trials": listed, "final": None, "stale": None}
 
 def _replan(pool: Pool, q: dict, entry: dict, phase: str) -> bool:
-    """Derive a published phase's plan again -- its campaign's yaml, or an earlier phase's results, changed since it
+    """Derive a published phase's plan again -- its study's yaml, or an earlier phase's results, changed since it
     was planned -- and bring the phase in line with it (module docstring). The trials the new plan drops are marked
     (queue.mark), and while one of them is in an owner's hands the rest waits ('dropping'). After that: a plan that
     comes out as it was is current again as it stands; a changed one is applied (_apply: what it drops pruned, what
-    it adds recorded), the phase reopened, and the campaign's later phases made stale -- their plans follow from this
-    one's results; a phase the yaml has switched off is planned no longer, its tree left as it is (as a campaign
+    it adds recorded), the phase reopened, and the study's later phases made stale -- their plans follow from this
+    one's results; a phase the yaml has switched off is planned no longer, its tree left as it is (as a study
     run by campaign_runner leaves it). Returns whether queue.json changed."""
-    campaign, published = entry["campaign"], entry["phases"][phase]
-    plan = _derive(entry, phase) if phase in _phases(_defn(entry["text"], campaign)[0]) else None
+    camp_name, study_name, published = entry["campaign"], entry["study"], entry["phases"][phase]
+    plan = _derive(entry, phase) if phase in _phases(_defn(entry["text"], camp_name, study_name)[0]) else None
     kept = set() if plan is None else {(dataset, arm, coord, plan.seeds.index(seed) + 1) for dataset, arm, coord, seed in plan.trials()}
     waiting = False
     for listed in published["trials"]:
-        state = queue.mark(pool, Trial(campaign, phase, *listed), dropped=tuple(listed) not in kept)
+        state = queue.mark(pool, Trial(camp_name, study_name, phase, *listed), dropped=tuple(listed) not in kept)
         waiting |= tuple(listed) not in kept and (state is None or state["status"] == "owned")
     if waiting:
         changed = published["stale"] != "dropping"
@@ -298,7 +316,7 @@ def _replan(pool: Pool, q: dict, entry: dict, phase: str) -> bool:
         del entry["phases"][phase]
     else:
         entry["phases"][phase] = _apply(pool, entry, phase, plan)
-        write_manifest(pool, campaign, phase, entry["phases"][phase])
+        write_manifest(pool, camp_name, study_name, phase, entry["phases"][phase])
         for later in cr._PHASES[cr._PHASES.index(phase) + 1:]:
             if entry["phases"].get(later) is not None:
                 entry["phases"][later]["stale"] = "replan"
@@ -308,61 +326,81 @@ def _replan(pool: Pool, q: dict, entry: dict, phase: str) -> bool:
 def _finalize(pool: Pool, entry: dict, phase: str, view: queue.View) -> str:
     """Close out a phase whose trials have all ended (per `view`, the reading that made this due): re-render its
     cross-coord tables and workbooks from disk (under the phase's report lock, like every other writer of them)
-    and its manifest. 'complete', or 'incomplete' when a trial failed for good -- the campaign's later phases are
+    and its manifest. 'complete', or 'incomplete' when a trial failed for good -- the study's later phases are
     then never published."""
-    campaign, published = entry["campaign"], entry["phases"][phase]
-    cfg_snapshot = _defn(entry["text"], campaign)[3]
-    dpath_phase = cr._dpath_phase(campaign, phase)
+    camp_name, study_name, published = entry["campaign"], entry["study"], entry["phases"][phase]
+    cfg_snapshot = _defn(entry["text"], camp_name, study_name)[3]
+    dpath_phase = cr._dpath_phase(camp_name, study_name, phase)
     with report_lock(dpath_phase):
-        cr._render_phase_tables(campaign, phase, eval_groups(cfg_snapshot["reporting"]))
-    write_manifest(pool, campaign, phase, published)
-    states = [state for trial, state in view.trials if (trial.campaign, trial.phase) == (campaign, phase)]
+        cr._render_phase_tables(camp_name, study_name, phase, eval_groups(cfg_snapshot["reporting"]))
+    write_manifest(pool, camp_name, study_name, phase, published)
+    states = [state for trial, state in view.trials if trial[:3] == (camp_name, study_name, phase)]
     return "complete" if all(state["status"] == "complete" for state in states) else "incomplete"
 
-def _next_entry(q: dict) -> tuple[str, str] | None:
-    """(entry, its campaign's yaml as it reads now) for the first entry of config/campaign_queue.yaml, as that reads
-    now, whose campaign the pool has not started. None when there is none, when the queue or that yaml can't be
-    read just now (looked at again at the next pass), and when the entry is the one already found unstartable as
-    it reads (q['rejected'])."""
+def _next_entry(q: dict) -> tuple[str, str | None, str, set] | None:
+    """(campaign, study, the study's yaml as it reads now, the started studies behind it in the queue) for the first
+    entry the campaign queue calls for, as it reads now (campaign_runner._queue_entries: studies switched off are not
+    entries), that the pool has not started -- (campaign, None, '', ...) for a queued campaign with no config dir. None
+    when there is none, when the queue or that yaml can't be read just now (looked at again at the next pass), and
+    when the entry is the one already found unstartable as it reads (q['rejected'])."""
     try:
-        names = cr._load_queue()
+        entries = cr._queue_entries()
     except (OSError, yaml.YAMLError, TypeError, KeyError):
         return None
-    started = {entry["name"] for entry in q["campaigns"]}
-    for name in map(str, names):
-        if name not in started:
-            text = _read_text(name)
-            return None if text is None or [name, text] == q["rejected"] else (name, text)
+    started = {(entry["campaign"], entry["study"]) for entry in q["studies"]}
+    for i, (camp_name, study_name) in enumerate(entries):
+        if (camp_name, study_name) not in started:
+            text = "" if study_name is None else _read_text(camp_name, study_name)
+            nxt = [camp_name, study_name, text]
+            # behind it: the started studies the queue first names after it (one named again further down -- a
+            # campaign queued twice -- is where its first naming puts it)
+            return None if text is None or nxt == q["rejected"] else (*nxt, started & (set(entries[i + 1:]) - set(entries[:i])))
     return None
 
+def _to_start(q: dict, view: queue.View) -> tuple | None:
+    """The campaign queue's next entry (_next_entry), if it is to be started now: nothing of the started studies is
+    left for a session to take -- or it comes before, in the queue's order, a started study that still has trials to
+    run. That second case is a study switched on, or added to a campaign's dir, ahead of the one under way: it is
+    started at once and put in front of it (_start_next), so the next new trial goes to the earliest study in the
+    queue with one to run, as under campaign_runner."""
+    nxt = _next_entry(q)
+    if nxt is None:
+        return None
+    unfinished = {trial[:2] for trial, state in view.trials if state is None or state["status"] in ("available", "owned")}
+    return nxt if not view.claimable() or nxt[3] & unfinished else None
+
 def _start_next(pool: Pool, q: dict) -> bool:
-    """Start the campaign queue's next entry (_next_entry) once nothing of the started campaigns is left for a
+    """Start the campaign queue's next entry (_to_start) once nothing of the started studies is left for a
     session to take: they are done, or what remains of them is in other sessions' hands or waiting on those (a
-    phase's last trials, which its next phase can't be planned before). So campaigns run in queue order as under
+    phase's last trials, which its next phase can't be planned before). So studies run in queue order as under
     campaign_runner, except that a session with nothing to do in the earlier ones goes on to the next instead of
     sitting idle -- and comes back as soon as an earlier one has work again (queue.View.claimable's order). An
-    entry that can't be started is reported and left until it, or its campaign's yaml, reads differently; nothing
+    entry ahead of a started study that still has trials to run doesn't wait for that: it is started at once, and
+    takes its place in front of that study in queue.json -- the order trials are claimed in. An
+    entry that can't be started is reported and left until it, or its study's yaml, reads differently; nothing
     behind it is started meanwhile. Returns whether queue.json changed."""
     view = queue.view(pool)
-    if view.claimable() or (nxt := _next_entry(q)) is None:
+    if (nxt := _to_start(q, view)) is None:
         return False
-    name, text = nxt
+    camp_name, study_name, text, behind = nxt
     try:
-        cr._load_campaign_config(name)
-        entry = _kickoff(name, text, {e["campaign"] for e in q["campaigns"]}, clear=not view.owned())
+        cr._load_study_config(camp_name, study_name)
+        entry = _kickoff(camp_name, study_name, text, clear=not view.owned())
     except _INVALID as e:
-        q["rejected"] = [name, text]
-        print(f"job_chain: campaign queue entry '{name}' can't be started -- left until it reads differently: {e}", flush=True)
+        q["rejected"] = [camp_name, study_name, text]
+        print(f"job_chain: campaign queue entry '{cr._entry_name(camp_name, study_name)}' can't be started -- left until it "
+              f"reads differently: {e}", flush=True)
         return True
-    q["campaigns"].append(entry)
+    started = [(e["campaign"], e["study"]) for e in q["studies"]]
+    q["studies"].insert(next((i for i, e in enumerate(started) if e in behind), len(started)), entry)
     q["rejected"] = None
-    print(f"job_chain: started '{name}'", flush=True)
+    print(f"job_chain: started '{camp_name}/{study_name}'", flush=True)
     return True
 
 
 class Launch(NamedTuple):
     """What a worker needs to run one trial: its effective config dict, where it lives, its place in the phase's
-    launch order (for the logs), and the campaign's no-progress retry allowance."""
+    launch order (for the logs), and the study's no-progress retry allowance."""
     cfg_dict: dict
     dpath_trial: object
     idx_trial: int
@@ -371,20 +409,20 @@ class Launch(NamedTuple):
 
 def launch(pool: Pool, trial: Trial) -> Launch:
     """Build a claimed trial's launch, exactly as campaign_runner._run_phase does for the same trial of the same
-    plan: the coord's overrides.json written, and the config dict laid over the campaign's frozen snapshot. A
+    plan: the coord's overrides.json written, and the config dict laid over its campaign's frozen snapshot. A
     claimed trial is in the published plan: a plan that drops it waits for its owner (_replan)."""
-    entry = next(e for e in load_json(pool.fpath_queue)["campaigns"] if e["campaign"] == trial.campaign)
-    plan = _plan(entry["phases"][trial.phase])
-    cfg, _, _, cfg_snapshot = _defn(entry["text"], trial.campaign)
-    _, phase, dataset, arm, coord, n = trial
+    camp_name, study_name, phase, dataset, arm, coord, n = trial
+    entry = _entry(load_json(pool.fpath_queue), camp_name, study_name)
+    plan = _plan(entry["phases"][phase])
+    cfg, _, _, cfg_snapshot = _defn(entry["text"], camp_name, study_name)
     seed = plan.seeds[n - 1]
     trials = plan.trials()
     arm_payload, coord_payload = dict(plan.arms)[arm], dict(plan.coords)[coord]
-    dpath_phase = cr._dpath_phase(trial.campaign, phase)
+    dpath_phase = cr._dpath_phase(camp_name, study_name, phase)
     cr._write_overrides(cr._dpath_coord(dpath_phase, dataset, arm, coord), arm_payload, coord_payload, cfg.baseline_overrides)
     idx_trial = trials.index((dataset, arm, coord, seed)) + 1
     chkpt_stop = plan.chkpt_stops[(dataset, arm, coord)] if plan.chkpt_stops is not None else None
-    cfg_dict = cr._build_trial_cfg_dict(cfg_snapshot, trial.campaign, phase, arm, coord,
+    cfg_dict = cr._build_trial_cfg_dict(cfg_snapshot, camp_name, study_name, phase, arm, coord,
                                         {**cfg.baseline_overrides, **arm_payload, **coord_payload},
                                         seed, dataset, n - 1, idx_trial, len(trials), chkpt_stop=chkpt_stop)
     return Launch(cfg_dict, cr._dpath_trial(dpath_phase, dataset, arm, coord, seed), idx_trial, len(trials),

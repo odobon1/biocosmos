@@ -51,16 +51,18 @@ class PrintLog:
 
     @staticmethod
     def manifest(dpath_phase: Path, trials: List[tuple], seeds: List[int], in_progress: List[tuple]) -> None:
-        """Write <dpath_phase>/manifest.log: a human-readable snapshot bucketing every planned trial
-        into Failed / Completed / In Progress / Queued. Regenerated at campaign kickoff and at each trial's
+        """Write <dpath_phase>/phase_manifest.log: a human-readable snapshot bucketing every planned trial
+        into Failed / Completed / Post-Render / In Progress / Queued. Regenerated at study kickoff and at each trial's
         start and finish so it tracks progress. `trials` is the full planned set of (dataset, arm, coord, seed)
-        tuples in launch order, `seeds` the phase's seed sweep (a trial's dir is _trial/<n>, n its seed's 1-based index
-        there, and its trial_id here dataset/arm/coord/<n>); `in_progress` are the trials currently running (the campaign runner's one, or every trial a pool
+        tuples in launch order, `seeds` the phase's seed sweep (a trial's dir is _trial/TRIAL_IDX, n its seed's 1-based index
+        there, and its trial_id here dataset/arm/coord/TRIAL_IDX); `in_progress` are the trials currently running (the campaign runner's one, or every trial a pool
         worker owns; empty when nothing is). A trial
-        is Completed if its metadata says so, In Progress if it's the running one, Failed if it left an
-        error.log behind, else Queued. Completed and Failed entries carry the trial's recorded wall-clock
-        as 'trial_id --- D-HH:MM:SS', dash-aligned per section; a Completed trial that kill_thresh cut
-        short additionally carries ' --- ABANDON SHIP' (metadata's killed flag); Failed entries additionally carry sample
+        is Completed if its metadata says so -- Post-Render instead for as long as its post-trial manifold-viz render
+        is still owed (metadata's render_owed: the render is in flight, waiting its turn, or was cut off and is to be
+        redone; a trial with nothing to render goes straight to Completed) -- In Progress if it's the running one, Failed
+        if it left an error.log behind, else Queued. Completed, Post-Render and Failed entries carry the trial's recorded
+        wall-clock as 'trial_id --- D-HH:MM:SS', dash-aligned per section; a Completed / Post-Render trial that kill_thresh
+        cut short additionally carries ' --- ABANDON SHIP' (metadata's killed flag); Failed entries additionally carry sample
         progress as ' --- E/N' (epoch index / n_epochs) and the failure type as
         ' --- RAM|VRAM|Other|Mixed' (the aggregate cause over the fatal retry loop's crashes, parsed
         from error.log's 'failure=' marker written by campaign_runner._log_trial_error). A trial that
@@ -78,7 +80,7 @@ class PrintLog:
             progress = metadata_trial["progress"]
             return f"{progress['epoch']}/{progress['n_epochs']}"
 
-        buckets: Dict[str, List[Any]] = {"Failed": [], "Completed": [], "In Progress": [], "Queued": []}
+        buckets: Dict[str, List[Any]] = {"Failed": [], "Completed": [], "Post-Render": [], "In Progress": [], "Queued": []}
         for trial in trials:
             dataset, arm, coord, seed = trial
             dpath_trial = dpath_phase / "_dataset" / dataset / "_arm" / arm / "_coord" / coord / "_trial" / str(seeds.index(seed) + 1)
@@ -87,7 +89,8 @@ class PrintLog:
             metadata_trial = load_json(fpath_metadata_trial) if fpath_metadata_trial.exists() else None
             if metadata_trial is not None and metadata_trial["complete"]:
                 killed = metadata_trial["killed"]
-                buckets["Completed"].append((trial_id, fmt_trial_time(metadata_trial) + (" --- ABANDON SHIP" if killed else "")))
+                bucket = "Post-Render" if metadata_trial["render_owed"] else "Completed"
+                buckets[bucket].append((trial_id, fmt_trial_time(metadata_trial) + (" --- ABANDON SHIP" if killed else "")))
             elif trial in in_progress:
                 buckets["In Progress"].append(trial_id)
             elif (dpath_trial / "error.log").exists():
@@ -99,18 +102,47 @@ class PrintLog:
             else:
                 buckets["Queued"].append(trial_id)
 
-        section_emojis = {"Failed": "❌", "Completed": "✅", "In Progress": "🏃", "Queued": "⏳"}
+        section_emojis = {"Failed": "❌", "Completed": "✅", "Post-Render": "🎨", "In Progress": "🏃", "Queued": "⏳"}
         lines: List[str] = []
-        for title in ("Failed", "Completed", "In Progress", "Queued"):
+        for title in ("Failed", "Completed", "Post-Render", "In Progress", "Queued"):  # a trial moves up the list as it goes
             lines.append(f"{section_emojis[title]} {title}:")
-            if title in ("Failed", "Completed"):
+            if title in ("Failed", "Completed", "Post-Render"):
                 if buckets[title]:
                     lines.append(PrintLog._dash_aligned_lines(buckets[title]))
             else:
                 lines.extend(buckets[title])
             lines.append("")
-        with atomic_write(dpath_phase / "manifest.log", "w", encoding="utf-8") as f:  # a reader never sees it half-rewritten
+        with atomic_write(dpath_phase / "phase_manifest.log", "w", encoding="utf-8") as f:  # a reader never sees it half-rewritten
             f.write("\n".join(lines).rstrip() + "\n")
+
+    @staticmethod
+    def study_manifest(dpath_study: Path, progress: Optional[Dict[str, tuple]], active: bool) -> None:
+        """Write <dpath_study>/study_manifest.log: the study's name -- with ' --- INACTIVE' behind it while the study is
+        switched off (`active: false`) -- over one dash-aligned line per phase its yaml names, 'Screen' / 'Refine' /
+        'TrainVal --- [complete/planned]': the phase's trial completion progress. `progress` is {phase: (n complete,
+        n planned)} in phase order (campaign_runner._study_progress); None, for a yaml that doesn't load, leaves the
+        header alone."""
+        labels = {"screen": "Screen", "refine": "Refine", "trainval": "TrainVal"}
+        lines = [dpath_study.name + ("" if active else " --- INACTIVE")]
+        if progress is not None:
+            lines += ["", PrintLog._dash_aligned_lines([(labels[phase], f"[{n}/{n_planned}]") for phase, (n, n_planned) in progress.items()])]
+        with atomic_write(dpath_study / "study_manifest.log", "w", encoding="utf-8") as f:  # a reader never sees it half-rewritten
+            f.write("\n".join(lines) + "\n")
+
+    @staticmethod
+    def camp_manifest(dpath_campaign: Path, studies: List[tuple]) -> None:
+        """Write <dpath_campaign>/camp_manifest.log: the campaign's name over one dash-aligned line per study in its
+        config dir, 'STUDY --- [complete/planned]' -- the study's trial completion progress across its phases, a trial
+        the refine phase copies from screening counted once -- with ' --- INACTIVE' behind it for a study switched off.
+        `studies`: (study name, (n complete, n planned) | None, active) in name order (campaign_runner._write_manifests);
+        None, for a yaml that doesn't load, reads '[n/a]'."""
+        lines = [dpath_campaign.name]
+        if studies:
+            lines += ["", PrintLog._dash_aligned_lines([
+                (study_name, ("[n/a]" if progress is None else f"[{progress[0]}/{progress[1]}]") + ("" if active else " --- INACTIVE"))
+                for study_name, progress, active in studies])]
+        with atomic_write(dpath_campaign / "camp_manifest.log", "w", encoding="utf-8") as f:  # a reader never sees it half-rewritten
+            f.write("\n".join(lines) + "\n")
 
     @staticmethod
     @rank0
@@ -398,6 +430,7 @@ class PrintLog:
             "",
             PrintLog._dash_aligned_lines((
                 ("Campaign", cfg_train.campaign),
+                ("Study",    cfg_train.study),
                 ("Phase",    cfg_train.phase),
                 ("Arm",      cfg_train.arm),
                 ("Coord",    cfg_train.coord),

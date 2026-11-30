@@ -1,9 +1,9 @@
 """
 python -m preprocessing.common.plot_phylo_trees
 
-Renders a circular phylogeny diagram for each dataset's trees into metadata/<dataset>/tree_plots/:
-prepoly.png (preprocessing/<dataset>/intermediaries/tree_prepoly.pkl, before polytomies are applied)
-and poly.png (metadata/<dataset>/tree.pkl, after); trees not on disk are skipped with a message.
+Renders a circular phylogeny diagram for each dataset's trees into metadata/DATASET/tree_plots/:
+prepoly.png (preprocessing/DATASET/intermediaries/tree_prepoly.pkl, before polytomies are applied)
+and poly.png (metadata/DATASET/tree.pkl, after); trees not on disk are skipped with a message.
 
 For leps trees, non-Nymphalidae species are collapsed to one representative
 tip per genus (Nymphalidae tips are all kept).

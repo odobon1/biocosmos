@@ -308,6 +308,13 @@ class TrainConfig:
                     f"without a decimal point (e.g. 1e-6) as a string; write 1.0e-6"
                 )
 
+        for key, val in (
+            ("opt.wd-excl.text-vocab", self.opt["wd-excl"]["text-vocab"]),
+            ("opt.wd-excl.siglip.pooling-query", self.opt["wd-excl"]["siglip"]["pooling-query"]),
+        ):
+            if not isinstance(val, bool):
+                raise ValueError(f"{key} must be a bool, got {val!r}")
+
         lr_warmup = self.lr["warmup"]
         if not 0.0 <= lr_warmup < 1.0:
             raise ValueError(
@@ -509,9 +516,9 @@ def targ_dependent_loss(loss: dict) -> bool:
     )
 
 def inert_params(cfg: TrainConfig) -> dict[str, str]:
-    """The params the effective config never reads -- config/trial/train/train.yaml's 'Inert iff' annotations -- as
-    {dot-path prefix: the setting that makes it so}; a prefix covers its whole subtree. A prefix two rules
-    render inert keeps the first-listed reason."""
+    """The params the effective config never reads -- the 'Inert iff' annotations of config/trial/train/'s
+    model.yaml, optimizer.yaml, loss.yaml and htargs.yaml -- as {dot-path prefix: the setting that makes it so};
+    a prefix covers its whole subtree. A prefix two rules render inert keeps the first-listed reason."""
     is_siglip = "siglip" in cfg.model["arch"]["model-type"].lower()
     lambda_ = cfg.loss["blend"]["lambda"]
     crit = cfg.loss["crit"]
@@ -524,6 +531,8 @@ def inert_params(cfg: TrainConfig) -> dict[str, str]:
         ("model.arch.siglip", not is_siglip, "model.arch.model-type is a CLIP model"),
         ("model.dropout.siglip", not is_siglip, "model.arch.model-type is a CLIP model"),
         ("model.dropout.siglip.proj-head", cfg.model["arch"]["siglip"]["vis-proj-head"] is None, "model.arch.siglip.vis-proj-head is null"),
+        ("opt.wd-excl", cfg.opt["wd"] == 0.0, "opt.wd is 0.0"),
+        ("opt.wd-excl.siglip", not is_siglip, "model.arch.model-type is a CLIP model"),
         ("htarg", "phylo" not in live_targs, "no live target is phylo"),
         ("htarg.exp", cfg.htarg["kernel"] == "bm", "htarg.kernel is bm"),
         ("loss.loss1", lambda_ == 1.0, "loss.blend.lambda is 1.0"),

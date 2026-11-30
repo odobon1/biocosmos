@@ -489,6 +489,11 @@ class PrintLog:
                 ("β2", cfg_train.opt['beta2']),
                 ("ε",  cfg_train.opt['eps']),
             ]),
+            "Weight Decay Exclusion",
+            PrintLog._dash_aligned_lines([
+                ("- Text Vocab",           cfg_train.opt["wd-excl"]["text-vocab"]),
+                ("- SigLIP Pooling Query", cfg_train.opt["wd-excl"]["siglip"]["pooling-query"]),
+            ]),
             "",
         ])
 

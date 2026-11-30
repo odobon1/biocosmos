@@ -2,6 +2,11 @@
 # edits never reach an existing campaign; every trial of it, original or added later, reads this snapshot.
 
 wd: null  # {null, [float]}; Weight Decay; (null) Resolved from model-specific default hyperparam config
+wd-excl:  # Embeddings kept out of weight decay (true) or decayed with the weight matrices (false); Inert iff (opt.wd: 0.0);
+  # Biases, norm affine params, positional embeddings, the CLS token and the logit scalars are never decayed
+  text-vocab: true  # {true, false}; Text vocabulary embeddings
+  siglip:  # SigLIP-specific; Inert iff (model.arch.model-type: clip-*, bioclip*)
+    pooling-query: true  # {true, false}; Learned pooling query/probe of the vision tower's attention pool
 beta1: 0.9  # CLIP paper recommends 0.9
 beta2: null  # {null, [float]}; (null) Resolved from model-specific default hyperparam config
 eps: 1.0e-6  # CLIP paper recommends 1.0e-6 (ViT)

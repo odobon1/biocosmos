@@ -214,6 +214,18 @@ class TrainPipeline:
         # logit scalars (scale/bias) train at lr * loss.logits.scalar-lr-factor, decay-decoupled
         scalar_factor = self.cfg.loss["logits"]["scalar-lr-factor"]
 
+        # embeddings kept out of weight decay, by name suffix (all but the CLS token are >= 2-D, so the 1-D rule below misses them)
+        embed_suffixes = (
+            "positional_embedding",  # open_clip towers: CLIP vision & text, SigLIP text
+            "pos_embed",             # timm trunk: SigLIP vision
+            "class_embedding",       # open_clip tower: CLIP vision's CLS token
+        )
+        wd_excl = self.cfg.opt["wd-excl"]
+        if wd_excl["text-vocab"]:
+            embed_suffixes += ("token_embedding.weight",)  # text vocabulary table
+        if wd_excl["siglip"]["pooling-query"]:
+            embed_suffixes += ("attn_pool.latent",)  # timm trunk: SigLIP's attention-pool probe
+
         params_decay, params_no_decay, params_scalar = [], [], []
         for name, param in self.modelw.model.named_parameters():
             if not param.requires_grad:
@@ -221,8 +233,8 @@ class TrainPipeline:
             leaf = name.split(".")[-1]  # DDP prefixes names with "module."
             if leaf in ("logit_scale", "logit_bias", "logit_scale2", "logit_bias2"):
                 params_scalar.append(param)
-            # decoupled weight decay ~ decoupling biases & affine params
-            elif name.endswith(".bias") or param.ndim == 1 or "norm" in name.lower():
+            # decoupled weight decay ~ decoupling biases & affine params, and the embeddings
+            elif name.endswith(".bias") or param.ndim == 1 or "norm" in name.lower() or name.endswith(embed_suffixes):
                 params_no_decay.append(param)
             else:
                 params_decay.append(param)

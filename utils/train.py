@@ -522,6 +522,14 @@ class ArtifactManager:
                 del model["arch"]["siglip"]
                 del model["dropout"]["siglip"]
 
+            # opt.wd-excl: a weight decay of 0.0 decays nothing, whichever params it would reach; and the
+            # pooling query is the SigLIP vision tower's (the two rules utils.config.inert_params carries)
+            opt = metadata["opt"]
+            if opt["wd"] == 0.0:
+                del opt["wd-excl"]
+            elif not is_siglip:
+                del opt["wd-excl"]["siglip"]
+
             # target specs: loss2 carries weight lambda, loss1 weight 1 - lambda (utils.loss.targ_specs)
             lambda_ = metadata["loss"]["blend"]["lambda"]
             if lambda_ == 0.0:

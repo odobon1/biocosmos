@@ -52,6 +52,7 @@ def make_train_config_dummy(**overrides):
         "lr": {"init": 1.0e-5, "decay-factor": 1.0e-3, "warmup": 0.02},
         "opt": {
             "wd": 0.0,
+            "wd-excl": {"text-vocab": True, "siglip": {"pooling-query": True}},
             "beta1": 0.9,
             "beta2": 0.95,
             "eps": 1.0e-6,
@@ -990,6 +991,19 @@ def test_train_config_rejects_invalid_blend_type_and_unitless(monkeypatch: pytes
     assert (cfg.loss["blend"]["type"], cfg.loss["unitless"]) == ("loss", True)
 
 
+@pytest.mark.parametrize("key, wd_excl", [
+    ("opt.wd-excl.text-vocab", {"text-vocab": "flase", "siglip": {"pooling-query": True}}),
+    ("opt.wd-excl.siglip.pooling-query", {"text-vocab": True, "siglip": {"pooling-query": 0}}),
+])
+def test_train_config_rejects_non_bool_wd_excl(monkeypatch: pytest.MonkeyPatch, key, wd_excl) -> None:
+    # a misspelled toggle parses as a string, which the optimizer grouping would read as true
+    patch_hw(monkeypatch)
+
+    opt = {"wd": 0.2, "wd-excl": wd_excl, "beta1": 0.9, "beta2": 0.98, "eps": 1.0e-6}
+    with pytest.raises(ValueError, match=f"{key} must be a bool"):
+        TrainConfig(**field_kwargs(make_train_config_dummy(opt=opt)))
+
+
 def test_train_config_rejects_sim_center_with_geo_under_chunking(monkeypatch: pytest.MonkeyPatch) -> None:
     # center: sim under the tiled loss needs the cos mean factorization for an exact global sim mean
     patch_hw(monkeypatch)
@@ -1136,6 +1150,37 @@ def test_inert_params_siglip_infonce_blend(monkeypatch: pytest.MonkeyPatch) -> N
         "loss.loss1.xnce.tsm.sm-scale": "pinned1", "loss.wting.cls-imb.inv-freq.gamma": 1.0, "loss.wting.cls-imb.norm": True,
         "loss.loss2.targ": "mp", "loss.loss2.xnce.tsm.type": "softmax", "loss.wting.cls-imb.type": None,
     })
+
+
+def test_inert_params_wd_excl_needs_a_weight_decay_and_its_pooling_query_a_siglip_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    patch_hw(monkeypatch)
+
+    def cfg(model_type, wd):
+        return TrainConfig(**field_kwargs(make_train_config_dummy(
+            arch={"model-type": model_type, "clip": {"non-causal": False}, "siglip": {"vis-proj-head": None}},
+            opt={"wd": wd, "wd-excl": {"text-vocab": True, "siglip": {"pooling-query": True}}, "beta1": 0.9, "beta2": 0.98, "eps": 1.0e-6},
+            loss=_full_loss_cfg(), loss1=_full_targ_cfg(), loss2=_full_targ_cfg(),
+        )))
+
+    # a SigLIP model under a weight decay reads both toggles
+    siglip = cfg("siglip-vitb16", 0.2)
+    assert not {"opt.wd-excl", "opt.wd-excl.siglip"} & inert_params(siglip).keys()
+    _check_overrides_live(siglip, {"opt.wd-excl.text-vocab": False, "opt.wd-excl.siglip.pooling-query": False})
+
+    # a CLIP model has no pooling query
+    clip = cfg("clip-vitb16", 0.2)
+    inert = inert_params(clip)
+    assert "opt.wd-excl" not in inert and inert["opt.wd-excl.siglip"] == "model.arch.model-type is a CLIP model"
+    _check_overrides_live(clip, {"opt.wd-excl.text-vocab": False})
+    with pytest.raises(ValueError, match=r"opt.wd-excl.siglip.pooling-query \(model.arch.model-type is a CLIP model\)"):
+        _check_overrides_live(clip, {"opt.wd-excl.siglip.pooling-query": False})
+
+    # no weight decay: the whole block is never read, and that is the cause reported for either toggle
+    off = cfg("siglip-vitb16", 0.0)
+    assert inert_params(off)["opt.wd-excl"] == "opt.wd is 0.0"
+    for key in ("opt.wd-excl.text-vocab", "optimizer.wd-excl.siglip.pooling-query"):
+        with pytest.raises(ValueError, match=rf"{key} \(opt.wd is 0.0\)"):
+            _check_overrides_live(off, {key: False})
 
 
 @pytest.mark.parametrize("targ, reason", [("sp", "every live target is sp (row mass already 1)"), ("mp", None)])

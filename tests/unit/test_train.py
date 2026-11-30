@@ -9,12 +9,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import open_clip
 import pytest
 import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
 
 import train
+from models import CLIP_MODELS, SIGLIP_MODELS
 from train import TrainPipeline, _deliver_base_model, kill_chkpt, pass_epoch_span, samps_stop
 from tests.unit.test_chunked_loss_ddp import _free_port
 from utils import chkpt, stop
@@ -78,7 +80,7 @@ class _FakeCoordCfg:
         "dropout": {"patch-dropout": 0.0, "siglip": {"proj-head": 0.0, "stoch-depth": None}},
     })
     loss: dict = field(default_factory=_full_loss_cfg)
-    opt: dict = field(default_factory=dict)
+    opt: dict = field(default_factory=lambda: {"wd": 0.0, "wd-excl": {"text-vocab": True, "siglip": {"pooling-query": True}}})
     lr: dict = field(default_factory=lambda: {"warmup": 0.04})
     hw: dict = field(default_factory=dict)
 
@@ -154,12 +156,23 @@ def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
     assert "class-bal" not in cls_imb and cls_imb["inv-freq"] == {"gamma": 0.5}  # type inv-freq
     assert cls_imb["norm"] is True
     assert "freeze" in config["loss"]["logits"]["bce"]["bias"]  # SigLIP logit_bias is a real Parameter
+    assert config["opt"] == {"wd": 0.0}  # no weight decay: nothing for wd-excl to keep out of it
+
+    # SigLIP under a weight decay: both wd-excl toggles are read
+    (tmp_path / "s9").mkdir()
+    monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path / "s9")
+    cfg = _FakeCoordCfg()
+    cfg.opt["wd"] = 0.2
+    ArtifactManager.save_metadata_coord(cfg)
+    config = json.loads((tmp_path / "s9" / "config.json").read_text())
+    assert config["opt"]["wd-excl"] == {"text-vocab": True, "siglip": {"pooling-query": True}}
 
     # CLIP + InfoNCE + class-bal: the 1D path reads none of the BCE-only machinery
     (tmp_path / "s2").mkdir()
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path / "s2")
     cfg = _FakeCoordCfg()
     cfg.model["arch"] = {"model-type": "clip-vitb16", "clip": {"non-causal": True}, "siglip": {"vis-proj-head": None}}
+    cfg.opt["wd"] = 0.2
     cfg.loss = _full_loss_cfg(crit="xnce")
     cfg.loss["wting"]["cls-imb"]["type"] = "class-bal"
     cfg.loss["wting"]["cls-imb"]["norm"] = False
@@ -174,6 +187,7 @@ def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
         "type": "class-bal", "class-bal": {"beta": 0.9999}, "norm": False,
     }
     assert "bias" not in config["loss"]["logits"]["bce"]  # InfoNCE carries no logit bias, whichever the family
+    assert config["opt"]["wd-excl"] == {"text-vocab": True}  # a CLIP model has no pooling query
 
     # bif-bce: 1D per-anchor weighting, and the BCE-family blocks stay live
     (tmp_path / "s4").mkdir()
@@ -698,6 +712,76 @@ def test_lr_warmup_hands_the_full_base_lrs_to_the_cosine(lr_warmup) -> None:
             frac = (1 + math.cos(math.pi * (k - n_warmup) / t_max)) / 2
         assert lr == pytest.approx(lr_init * frac, rel=1e-9)
         assert lr_scalar == pytest.approx(lr_init * factor * frac, rel=1e-9)
+
+
+# every model the trainer can be pointed at, bar the two whose config is fetched from the hub: bioclip / bioclip2
+# are open_clip's ViT-B-16 / ViT-L-14, the architectures of clip-vitb16 / clip-vitl14
+_LOCAL_ARCHS = {k: v for k, v in {**CLIP_MODELS, **SIGLIP_MODELS}.items() if not v[0].startswith("hf-hub:")}
+
+
+def _meta_model(model_type):
+    """model_type's real architecture, built on the meta device: parameter names and shapes, no weights."""
+    model_name, _, quick_gelu = _LOCAL_ARCHS[model_type]
+    with torch.device("meta"):
+        return open_clip.create_model(model_name, pretrained=None, load_weights=False, force_quick_gelu=quick_gelu, device="meta")
+
+
+def _opt_groups(model, text_vocab=True, pooling_query=True):
+    """The parameter names in each of the optimizer's groups -- (decay, no_decay, scalar) -- as the trainer
+    builds them over `model`, under the given opt.wd-excl toggles."""
+    ddp = torch.nn.Module()
+    ddp.module = model  # the trainer's parameter names carry DDP's "module." prefix
+    opt = {"wd": 0.2, "wd-excl": {"text-vocab": text_vocab, "siglip": {"pooling-query": pooling_query}},
+           "beta1": 0.9, "beta2": 0.98, "eps": 1.0e-6}
+    cfg = SimpleNamespace(loss={"logits": {"scalar-lr-factor": 10.0}}, lr={"init": 1.0e-4, "decay-factor": None},
+                          opt=opt, sample_volume=10_000, batch_size=1_000)
+    pipe = SimpleNamespace(cfg=cfg, modelw=SimpleNamespace(model=ddp), lr_warmup=0)
+
+    TrainPipeline.init_opt_and_lr_sched(pipe)
+
+    names = {id(p): n for n, p in model.named_parameters()}
+    assert [pg["weight_decay"] for pg in pipe.opt.param_groups] == [0.2, 0.0, 0.0]
+    groups = [{names[id(p)] for p in pg["params"]} for pg in pipe.opt.param_groups]
+    assert sum(len(g) for g in groups) == len(names)  # every parameter, in exactly one group
+    return groups
+
+
+@pytest.mark.parametrize("model_type", _LOCAL_ARCHS)
+def test_weight_decay_reaches_only_the_weight_matrices(model_type) -> None:
+    # the optimizer's groups under the shipped opt.wd-excl (both toggles on): weight decay reaches the weight
+    # matrices alone -- linear / conv / attention weights and CLIP's two bare projection matrices. Everything
+    # else trains undecayed: every bias and norm affine param, CLIP's class embedding, the embeddings
+    # (positional, vocabulary, SigLIP's pooling probe), and the logit scalars in a group of their own
+    model = _meta_model(model_type)
+    decay, no_decay, scalar = _opt_groups(model)
+
+    names = {id(p): n for n, p in model.named_parameters()}
+    weights = {f"{mn}.weight" for mn, m in model.named_modules() if isinstance(m, (torch.nn.Linear, torch.nn.Conv2d))}
+    weights |= {n for n in names.values() if n.endswith("in_proj_weight")}
+    weights |= {"visual.proj", "text_projection"} & set(names.values())
+    assert decay == weights
+
+    embeds = {n for n, p in model.named_parameters() if p.ndim >= 2} & no_decay
+    if model_type in CLIP_MODELS:
+        assert embeds == {"visual.positional_embedding", "positional_embedding", "token_embedding.weight"}
+        assert "visual.class_embedding" in no_decay
+    else:
+        assert embeds == {"visual.trunk.pos_embed", "visual.trunk.attn_pool.latent", "text.positional_embedding", "text.token_embedding.weight"}
+    assert scalar == {"logit_scale", "logit_bias"} & set(names.values())
+
+
+@pytest.mark.parametrize("model_type", ["clip-vitb16", "siglip-vitb16"])
+def test_wd_excl_toggles_put_their_embedding_under_weight_decay(model_type) -> None:
+    # opt.wd-excl's two toggles, each switched off on its own: its embedding moves into the decay group and
+    # nothing else moves (siglip.pooling-query on a CLIP model, which has no probe: nothing at all)
+    model = _meta_model(model_type)
+    decay, no_decay, scalar = _opt_groups(model)
+    is_clip = model_type in CLIP_MODELS
+    vocab = {"token_embedding.weight" if is_clip else "text.token_embedding.weight"}
+    probe = set() if is_clip else {"visual.trunk.attn_pool.latent"}
+
+    assert _opt_groups(model, text_vocab=False) == [decay | vocab, no_decay - vocab, scalar]
+    assert _opt_groups(model, pooling_query=False) == [decay | probe, no_decay - probe, scalar]
 
 
 # ---- checkpoint generations, resume and the requested stop (utils.chkpt / utils.stop), through the trainer's own

@@ -54,7 +54,6 @@ from utils.config import (
     load_model_specific_config_dict, 
     load_dataset_specific_config_dict, 
     load_hardware_config_dict, 
-    load_augmentation_config_dict, 
     load_reporting_config_dict, 
     load_dev_config_dict, 
     load_htargs_config_dict
@@ -276,23 +275,22 @@ def _is_dirty(camp_name: str, study_name: str) -> bool:
 def _load_or_create_campaign_config(camp_name: str) -> dict:
     """Load the campaign's frozen config snapshot, creating it on the campaign's first launch.
 
-    A campaign's config is frozen once, when the first of its studies is launched: nine config sources are bundled
+    A campaign's config is frozen once, when the first of its studies is launched: eight config sources are bundled
     into a single `artifacts/CAMP/cfg_baseline.json`, shared by every study of the campaign and every phase of each,
-    under the keys `train`, `hardware`, `manifold_viz`, `model_specific`, `dataset_specific`, `augmentation`,
+    under the keys `train`, `hardware`, `manifold_viz`, `model_specific`, `dataset_specific`,
     `reporting`, `dev`, `htargs`. The `train` snapshot is derived from `config/trial/train/train.yaml` (with `config/trial/train/dev.yaml`'s
-    overrides folded in when `dev` is on); the other eight are `config/trial/hardware.yaml`, `config/{trial,render}/manifold_viz.yaml`,
-    `config/trial/train/model_specific.yaml`, `config/trial/train/dataset_specific.yaml`, `config/trial/train/augmentation.yaml`,
+    overrides folded in when `dev` is on); the other seven are `config/trial/hardware.yaml`, `config/{trial,render}/manifold_viz.yaml`,
+    `config/trial/train/model_specific.yaml`, `config/trial/train/dataset_specific.yaml`,
     `config/trial/reporting.yaml`, `config/trial/train/dev.yaml` and `config/trial/train/htargs.yaml` verbatim. Every trial
     starts from the `train` snapshot and has the sibling snapshots injected per trial (as `hw`, `manifold-viz`,
-    `model-specific`, `dataset-specific`, `augmentation`, `reporting`, `dev-overrides`, `htarg`). `htarg` is injected
+    `model-specific`, `dataset-specific`, `reporting`, `dev-overrides`, `htarg`). `htarg` is injected
     before the arm / coord overrides are applied, since `htarg.*` is a swept dimension. Re-applying the frozen
     `dev` overrides per trial is idempotent -- they are already folded into `train` -- but keeps a later
     `config/trial/train/dev.yaml` edit out of the campaign.
     Model-family `opt` defaults are left unresolved in `train` (kept `null`) and filled per trial from the
     `model_specific` snapshot, so a per-arm/coord `model.arch.model-type` override still picks up the matching
     family's defaults; a null `n-epochs` / `n-chkpts` is likewise left unresolved and filled per trial from the
-    `dataset_specific` snapshot as per the trial's dataset. The `augmentation` snapshot is read only by a trial
-    whose `aug` is `custom`. Every later launch -- a relaunch (resume or matrix extension), another study of the
+    `dataset_specific` snapshot as per the trial's dataset. Every later launch -- a relaunch (resume or matrix extension), another study of the
     campaign, a study added to it since -- reloads that
     snapshot rather than re-reading the YAML, so edits to any config file after a campaign's first launch
     never alter that campaign -- all of its studies' trials, original or added later, train against the same
@@ -312,7 +310,6 @@ def _load_or_create_campaign_config(camp_name: str) -> dict:
         "manifold_viz": load_manifold_viz_trial_config_dict(),
         "model_specific": load_model_specific_config_dict(),
         "dataset_specific": load_dataset_specific_config_dict(),
-        "augmentation": load_augmentation_config_dict(),
         "reporting": load_reporting_config_dict(),
         "dev": cfg_dev,
         "htargs": load_htargs_config_dict(),

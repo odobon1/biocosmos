@@ -99,7 +99,6 @@ def _setup_completing_study(tmp_path, monkeypatch) -> list:
         "hardware": {"max-retries": 2, "use-img-cache": False},
         "manifold_viz": {"gif": {"frame-dur": {"short": 1500, "long": 3000}}},
         "model_specific": {},
-        "augmentation": {},
         "reporting": {"eval": _EVAL_TOGGLES},
         "dev": {},
         "htargs": {"kernel": "bm", "exp": {"beta": 1.0}, "shuffle": False},
@@ -129,7 +128,6 @@ def test_load_or_create_campaign_config_reuses_existing_file(tmp_path, monkeypat
     mviz_a = {"tsne": {"perplexity": 30, "n-iter": 1000}}
     ms_a = {"siglip": {"wd": 0.0, "beta2": 0.95}, "clip": {"wd": 0.2, "beta2": 0.98}}
     ds_a = {"cub": {"n-epochs": 100}, "leps": {"n-epochs": 20}}
-    aug_a = {"hflip": False}
     rep_a = {"logging": True}
     dev_a = {"n-epochs": 1}
     ht_a = {"kernel": "bm"}
@@ -144,7 +142,6 @@ def test_load_or_create_campaign_config_reuses_existing_file(tmp_path, monkeypat
     mviz_b = {"tsne": {"perplexity": 5, "n-iter": 250}}
     ms_b = {"siglip": {"wd": 0.1, "beta2": 0.5}, "clip": {"wd": 0.3, "beta2": 0.7}}
     ds_b = {"cub": {"n-epochs": 5}, "leps": {"n-epochs": 2}}
-    aug_b = {"hflip": True}
     rep_b = {"logging": False}
     dev_b = {"n-epochs": 2}
     ht_b = {"kernel": "ou"}
@@ -155,7 +152,6 @@ def test_load_or_create_campaign_config_reuses_existing_file(tmp_path, monkeypat
     monkeypatch.setattr(cr, "load_manifold_viz_trial_config_dict", lambda: mviz_a)
     monkeypatch.setattr(cr, "load_model_specific_config_dict", lambda: ms_a)
     monkeypatch.setattr(cr, "load_dataset_specific_config_dict", lambda: ds_a)
-    monkeypatch.setattr(cr, "load_augmentation_config_dict", lambda: aug_a)
     monkeypatch.setattr(cr, "load_reporting_config_dict", lambda: rep_a)
     monkeypatch.setattr(cr, "load_dev_config_dict", lambda: dev_a)
     monkeypatch.setattr(cr, "load_htargs_config_dict", lambda: ht_a)
@@ -167,16 +163,15 @@ def test_load_or_create_campaign_config_reuses_existing_file(tmp_path, monkeypat
     monkeypatch.setattr(cr, "load_manifold_viz_trial_config_dict", lambda: mviz_b)
     monkeypatch.setattr(cr, "load_model_specific_config_dict", lambda: ms_b)
     monkeypatch.setattr(cr, "load_dataset_specific_config_dict", lambda: ds_b)
-    monkeypatch.setattr(cr, "load_augmentation_config_dict", lambda: aug_b)
     monkeypatch.setattr(cr, "load_reporting_config_dict", lambda: rep_b)
     monkeypatch.setattr(cr, "load_dev_config_dict", lambda: dev_b)
     monkeypatch.setattr(cr, "load_htargs_config_dict", lambda: ht_b)
     monkeypatch.setattr(cr, "load_aliases_config_dict", lambda: al_b)
     out_second = cr._load_or_create_campaign_config(_CAMP)
 
-    # the nine sources are bundled into one snapshot and frozen on first launch
+    # the eight sources are bundled into one snapshot and frozen on first launch
     expected = {"train": train_a, "hardware": hw_a, "manifold_viz": mviz_a, "model_specific": ms_a, "dataset_specific": ds_a,
-                "augmentation": aug_a, "reporting": rep_a, "dev": dev_a,
+                "reporting": rep_a, "dev": dev_a,
                 "htargs": ht_a, "aliases": al_a}
     assert out_first == expected
     assert out_second == expected
@@ -201,7 +196,6 @@ def test_load_or_create_campaign_config_keeps_unresolved_nulls(tmp_path, monkeyp
     monkeypatch.setattr(cr, "load_manifold_viz_trial_config_dict", lambda: {})
     monkeypatch.setattr(cr, "load_model_specific_config_dict", lambda: {"siglip": {"wd": 0.0, "beta2": 0.95}})
     monkeypatch.setattr(cr, "load_dataset_specific_config_dict", lambda: {"cub": {"n-epochs": 100, "n-chkpts": 50}})
-    monkeypatch.setattr(cr, "load_augmentation_config_dict", lambda: {})
     monkeypatch.setattr(cr, "load_reporting_config_dict", lambda: {})
     monkeypatch.setattr(cr, "load_dev_config_dict", lambda: {})
     monkeypatch.setattr(cr, "load_htargs_config_dict", lambda: {})
@@ -237,7 +231,6 @@ def _stub_campaign_config(monkeypatch, hardware=None, manifold_viz=None, train_e
         "hardware": hardware or {"max-retries": 2, "use-img-cache": False},
         "manifold_viz": manifold_viz or {"gif": {"frame-dur": {"short": 1500, "long": 3000}}},
         "model_specific": {},
-        "augmentation": {},
         "reporting": {"eval": _EVAL_TOGGLES},
         "dev": {},
         "htargs": {"kernel": "bm", "exp": {"beta": 1.0}, "shuffle": False},
@@ -806,7 +799,7 @@ def test_run_study_freezes_the_config_once_per_campaign(tmp_path, monkeypatch) -
         monkeypatch.setattr(cr, "load_train_config_dict", lambda: {**live["train"], "n-epochs": n_epochs})
         for key, loader in (("hardware", "load_hardware_config_dict"), ("manifold_viz", "load_manifold_viz_trial_config_dict"),
                             ("model_specific", "load_model_specific_config_dict"), ("dataset_specific", "load_dataset_specific_config_dict"),
-                            ("augmentation", "load_augmentation_config_dict"), ("reporting", "load_reporting_config_dict"),
+                            ("reporting", "load_reporting_config_dict"),
                             ("dev", "load_dev_config_dict"), ("htargs", "load_htargs_config_dict"), ("aliases", "load_aliases_config_dict")):
             monkeypatch.setattr(cr, loader, lambda key=key: live[key])
 
@@ -2610,7 +2603,6 @@ def _stub_img_cache_study(tmp_path, monkeypatch, use_img_cache: bool) -> None:
         "hardware": {"max-retries": 2, "use-img-cache": use_img_cache},
         "manifold_viz": {},
         "model_specific": {},
-        "augmentation": {},
         "reporting": {"eval": _EVAL_TOGGLES},
         "dev": {},
         "htargs": {"kernel": "bm", "exp": {"beta": 1.0}, "shuffle": False},

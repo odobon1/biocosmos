@@ -337,6 +337,26 @@ def test_train_config_rejects_unknown_img_norm(monkeypatch: pytest.MonkeyPatch) 
         TrainConfig(**field_kwargs(make_train_config_dummy(img_norm="default")))
 
 
+def test_train_config_aug_type_selects_the_augmentation_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    # each `aug-type` value resolves to its own preset, and a block whose prob is 0.0 is inert and dropped
+    patch_hw(monkeypatch)
+
+    def preset(scale_min: float) -> dict:
+        return {
+            "rrcrop": {"scale-min": scale_min},
+            "hflip": False,
+            "cjit": {"brightness": 0.1, "contrast": 0.2, "saturation": 0.1, "hue": 0.01, "prob": 0.8},
+            "sharpness": {"factor": 1.333, "prob": 0.0},
+            "gblur": {"kernel-size": 3, "sigma": {"min": 0.0, "max": 1.0}, "prob": 0.0},
+        }
+
+    monkeypatch.setattr("utils.config._aug_cfg_openclip", lambda: preset(0.1))
+    monkeypatch.setattr("utils.config._aug_cfg_light", lambda: preset(0.2))
+    for aug_type, scale_min in (("openclip", 0.1), ("light", 0.2)):
+        cfg = TrainConfig(**field_kwargs(make_train_config_dummy(aug_type=aug_type)))
+        assert cfg.aug_cfg == {"rrcrop": {"scale-min": scale_min}, "hflip": False, "cjit": preset(scale_min)["cjit"]}
+
+
 def test_train_config_img_norm_dataset_reads_the_trained_on_partitions_stats(monkeypatch: pytest.MonkeyPatch) -> None:
     patch_hw(monkeypatch)
     norm_stats = {pt: {"mean": (0.1 * i,) * 3, "std": (0.2 * i,) * 3} for i, pt in enumerate(("train", "trainval", "whole"), 1)}
@@ -1124,7 +1144,7 @@ def test_inert_params_clip_lone_bce_loss(monkeypatch: pytest.MonkeyPatch) -> Non
     _check_overrides_live(cfg, {
         "model.arch.clip.non-causal": True, "model.dropout.patch-dropout": 0.1, "loss.blend.lambda": 0.0, "loss.loss1.targ": "sp",
         "loss.wting.cls-imb.type": None, "loss.wting.focal.gamma": 0.0, "loss.wting.bce.dsmr": False,
-        "loss.logits.bce.center": None, "loss.logits.bce.bias.init": None, "aug": "custom",
+        "loss.logits.bce.center": None, "loss.logits.bce.bias.init": None, "aug-type": "light",
     })
 
 
@@ -1348,14 +1368,14 @@ def test_study_config_baseline_overrides_take_one_value_per_entry() -> None:
     for bad in ({"loss": {"crit": "bce"}}, {"batch-size": [512, 1_024]}):
         with pytest.raises(ValueError, match="baseline-overrides takes scalar values"):
             StudyConfig(**field_kwargs(_make_study_config_dummy(baseline_overrides=[bad])))
-    for bad in ([{"batch-size": 1_024, "aug": "custom"}], [[{"batch-size": 1_024}]], [{}], {"batch-size": 1_024}):
+    for bad in ([{"batch-size": 1_024, "aug-type": "light"}], [[{"batch-size": 1_024}]], [{}], {"batch-size": 1_024}):
         with pytest.raises(ValueError, match="each baseline-overrides entry must be ONE override key"):
             StudyConfig(**field_kwargs(_make_study_config_dummy(baseline_overrides=bad)))
     with pytest.raises(ValueError, match=r"baseline-overrides lists \['hw.mixed-prec'\] more than once"):
         StudyConfig(**field_kwargs(_make_study_config_dummy(baseline_overrides=[{"hw.mixed-prec": True}, {"hardware.mixed-prec": False}])))
     assert StudyConfig(**field_kwargs(_make_study_config_dummy(baseline_overrides=[]))).baseline_overrides == {}
-    cfg = StudyConfig(**field_kwargs(_make_study_config_dummy(baseline_overrides=[{"batch-size": 1_024}, {"aug": "custom"}, {"opt.wd": None}])))
-    assert list(cfg.baseline_overrides.items()) == [("batch-size", 1_024), ("aug", "custom"), ("opt.wd", None)]
+    cfg = StudyConfig(**field_kwargs(_make_study_config_dummy(baseline_overrides=[{"batch-size": 1_024}, {"aug-type": "light"}, {"opt.wd": None}])))
+    assert list(cfg.baseline_overrides.items()) == [("batch-size", 1_024), ("aug-type", "light"), ("opt.wd", None)]
 
 
 def test_study_config_hpo_coords_take_one_variable_per_entry() -> None:

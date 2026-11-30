@@ -86,3 +86,10 @@ When developing in an environment without GPUs:
 - Never strip, weaken, or CPU-shim GPU/DDP functionality to make code run or tests pass locally: no `cuda` → `cpu` fallbacks in production paths, no `is_available()` guards, no loosened tolerances, no gutted assertions, no inverted or added skips.
 - GPU-dependent tests skipping locally is the expected outcome, not a failure to fix. Leave them skipped.
 - Verification is deliberately less stringent CPU-side: run what runs, and report what couldn't be exercised as unverified-pending-GPU — don't force it green. The full suite (incl. `test_chunked_loss_ddp`) runs later on the multi-GPU nodes.
+
+## 7. Tests Check Behavior
+
+**Test what the code does — not which constants it holds, and not what it used to be called.**
+
+- Don't assert the literal values of hardcoded presets or defaults. Substitute a stand-in and test the mechanism (what gets selected, dropped, transformed), so tuning a value never breaks a test.
+- After a rename or removal, don't add tests that reference the retired name (e.g. asserting the old spelling is rejected). Test the current schema only — see §4.

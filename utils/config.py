@@ -150,21 +150,47 @@ def inject_snapshots(cfg_dict: dict, cfg_snapshot: dict) -> None:
     cfg_dict["manifold-viz"] = cfg_snapshot["manifold_viz"]
     cfg_dict["model-specific"] = cfg_snapshot["model_specific"]
     cfg_dict["dataset-specific"] = cfg_snapshot["dataset_specific"]
-    cfg_dict["augmentation"] = cfg_snapshot["augmentation"]
     cfg_dict["reporting"] = cfg_snapshot["reporting"]
     cfg_dict["dev-overrides"] = cfg_snapshot["dev"]
 
 
 # OpenCLIP's default train preprocessor (open_clip.transform.AugmentationCfg: scale (0.9, 1.0), every
-# photometric aug off); the config `aug: openclip` selects it (config/trial/train/train.yaml). OpenAI published no
+# photometric aug off); the config `aug-type: openclip` selects it (config/trial/train/train.yaml). OpenAI published no
 # training-aug config of its own -- only the inference transform, the CLIP paper giving a random square
 # crop as the sole augmentation -- so these concrete values are OpenCLIP's
 def _aug_cfg_openclip() -> dict:
     return {
+        "rrcrop": {  # Random resized crop
+            "scale-min": 0.9,  # Down-scale wrt area, scale randomly picked from [scale-min, 1.0]; OpenCLIP default: [0.9, 1.0]
+        },
+        "hflip": False,  # (True) Horizontal flip w/ 50% probability
+        "cjit": {  # Color jitter
+            "brightness": 0.0,
+            "contrast": 0.0,
+            "saturation": 0.0,
+            "hue": 0.0,
+            "prob": 0.0,
+        },
+        "sharpness": {  # (1.0, inf); Sharpness range = [1.0 / factor, factor]; =1.0 --> no change, <1.0 --> reduces sharpness, >1.0 --> increases sharpness
+            "factor": 1.0, 
+            "prob": 0.0
+        },
+        "gblur": {  # Gaussian blur
+            "kernel-size": 1,  # [odd int]
+            "sigma": {
+                "min": 0.0, 
+                "max": 1.0
+            },
+            "prob": 0.0,
+        },
+    }
+
+def _aug_cfg_light() -> dict:
+    return {
         "rrcrop": {
             "scale-min": 0.9,
         },
-        "hflip": False,
+        "hflip": True,
         "cjit": {
             "brightness": 0.0,
             "contrast": 0.0,
@@ -214,8 +240,7 @@ class TrainConfig:
 
     reporting: dict  # reporting.yaml contents (get_config_train reads it live when not supplied)
 
-    aug: str = "openclip"  # {openclip, custom}; which augmentation config the trial trains under -> self.aug_cfg
-    augmentation: dict | None = None  # augmentation.yaml contents, read by aug: custom; resolved from the yaml when not supplied
+    aug_type: str = "openclip"  # {openclip, light}; which augmentation config the trial trains under -> self.aug_cfg
     manifold_viz: dict | None = None  # manifold_viz.yaml contents; resolved from the yaml when not supplied
     idx_seed: int = 0  # index of this trial's seed within the study seed sweep
     idx_trial: int | None = None  # 1-based position of this trial in the study launch order
@@ -427,14 +452,13 @@ class TrainConfig:
                     "unweighted cross-entropy's"
                 )
 
-        # the augmentation config the `aug` switch selects: OpenCLIP's defaults, or config/trial/train/augmentation.yaml
-        # (study trials inject the frozen snapshot; otherwise it is read live, and only when custom asks for it)
-        if self.aug == "openclip":
+        # the augmentation config the `aug-type` switch selects: OpenCLIP's defaults, or the light preset
+        if self.aug_type == "openclip":
             self.aug_cfg = _aug_cfg_openclip()
-        elif self.aug == "custom":
-            self.aug_cfg = deepcopy(self.augmentation) if self.augmentation is not None else load_augmentation_config_dict()
+        elif self.aug_type == "light":
+            self.aug_cfg = _aug_cfg_light()
         else:
-            raise ValueError(f"Unknown aug: '{self.aug}', must be one of {{openclip, custom}}")
+            raise ValueError(f"Unknown aug-type: '{self.aug_type}', must be one of {{openclip, light}}")
 
         # an aug block whose prob is 0.0 is inert -> dropped from the working config; downstream keys off presence
         if self.aug_cfg["cjit"]["prob"] == 0.0:
@@ -651,10 +675,6 @@ def load_train_config_dict() -> dict:
                   dpath / "optimizer.yaml", dpath / "lr_schedule.yaml", dpath / "loss.yaml"):
         cfg[cfg_key(fpath.stem)] = _load(fpath)
     return cfg
-
-def load_augmentation_config_dict() -> dict:
-    with open(paths["config"] / "trial" / "train" / "augmentation.yaml") as f:
-        return yaml.safe_load(f)
 
 def load_reporting_config_dict() -> dict:
     with open(paths["config"] / "trial" / "reporting.yaml") as f:

@@ -1,14 +1,14 @@
 """
-Equivalence tests for the tiled/chunked global-batch BCE-family loss (hardware.loss_chunk_size.bce; InfoNCE's
+Equivalence tests for the tiled/chunked global-batch BCE-family loss (hardware.loss-chunk-size.bce; InfoNCE's
 tiled loss is covered by test_chunked_infonce.py).
 
 chunked_bce_loss_backward must reproduce the loss and gradients (wrt image/text embeddings and the
 logit scale/bias) of the full-batch path (BCECriterion.__call__ / BifurcatedBCECriterion.__call__ via
 _global_batch_loss), up to floating-point summation order -- across the full BCE-family config space:
 mp/sp/tax/phylo targets and their blends (loss.blend.lambda) under either loss.blend.type, loss.unitless,
-separate logit scalars (loss.logits.shared false: one logits tile per loss term), cls_imb.norm, and
-bif_bce's two-branch tiles
-(half-live logit scalars, row-wise DSMR, targ_mass_neut, per-branch centering).
+separate logit scalars (loss.logits.shared false: one logits tile per loss term), cls-imb.norm, and
+bif-bce's two-branch tiles
+(half-live logit scalars, row-wise DSMR, targ-mass-neut, per-branch centering).
 """
 import importlib
 import math
@@ -56,9 +56,9 @@ def _cfg(crit="bce", lambda_=0.0, dsmr=True, focal_gamma=2.0, sim="cos", cls_imb
     """The loss-level config (train.yaml's `loss` block, as the criterion reads it)."""
     return {
         "crit": crit, "sim": sim, "blend": {"lambda": lambda_, "type": blend_type}, "unitless": unitless,
-        "bce": {"targ_mass_neut": neut},  # read by bif_bce only
+        "bce": {"targ-mass-neut": neut},  # read by bif-bce only
         "wting": {
-            "cls_imb": {"type": "inv_freq", "inv_freq": {"gamma": 0.5}, "class_bal": {"beta": 0.9999},
+            "cls-imb": {"type": "inv-freq", "inv-freq": {"gamma": 0.5}, "class-bal": {"beta": 0.9999},
                         "norm": cls_imb_norm},
             **({"focal": {"gamma": focal_gamma}} if focal_gamma > 0.0 else {}),  # config load prunes the block when gamma = 0.0
             "bce": {"dsmr": dsmr},
@@ -69,11 +69,11 @@ def _cfg(crit="bce", lambda_=0.0, dsmr=True, focal_gamma=2.0, sim="cos", cls_imb
 
 def _targ(targ):
     """A target spec (train.yaml's loss1 / loss2 block); the tsm is read by InfoNCE only."""
-    return {"targ": targ, "xnce": {"tsm": {"type": "linear", "sm_scale": "pinned"}}}
+    return {"targ": targ, "xnce": {"tsm": {"type": "linear", "sm-scale": "pinned"}}}
 
 
-CRIT_CLS = {"bce": L.BCECriterion, "bif_bce": L.BifurcatedBCECriterion}
-HIST_BINS = 20  # the chunked calls' reporting.learning_curves.hist_bins
+CRIT_CLS = {"bce": L.BCECriterion, "bif-bce": L.BifurcatedBCECriterion}
+HIST_BINS = 20  # the chunked calls' reporting.learning-curves.hist-bins
 
 
 def _make_crit(cfg, K, B, targ1="mp", targ2="sp"):
@@ -133,10 +133,10 @@ def _compute_logits_fn(p):
             b = 0.5 * b + 0.5 * b.detach()
         if clamp:
             s = s.clamp(max=math.log(100))
-        if center == "grad_proj":
+        if center == "grad-proj":
             sim = _ZSG.apply(sim) if center_global is None else _ZSGC.apply(sim, center_global)
         sim_scaled = sim * s.exp()
-        if center == "grad_proj2":
+        if center == "grad-proj2":
             sim_scaled = _ZSG.apply(sim_scaled) if center_global is None else _ZSGC.apply(sim_scaled, center_global)
         if center == "sim":
             sim_scaled = sim_scaled - (sim_scaled.mean() if center_global is None else center_global * s.exp())
@@ -186,28 +186,28 @@ CASES = [
     ("bce", "tax",   "sp",    0.0, True,  2.0, False, None, False),
     ("bce", "phylo", "sp",    0.0, True,  2.0, False, None, False),
     ("bce", "mp",    "sp",    0.0, False, 0.0, False, None, False),  # no dsmr, no focal
-    ("bce", "mp",    "sp",    0.0, True,  2.0, True,  None, False),  # cls_imb.norm
+    ("bce", "mp",    "sp",    0.0, True,  2.0, True,  None, False),  # cls-imb.norm
     ("bce", "mp",    "sp",    0.3, True,  2.0, False, None, False),  # blended 0/1 targets
     ("bce", "mp",    "phylo", 0.3, True,  2.0, False, None, False),  # blended with a soft target (dsmr mass: closed form + band sweep)
     ("bce", "tax",   "mp",    0.3, True,  2.0, True,  None, False),  # everything at once
     ("bce", "mp",    "phylo", 1.0, True,  2.0, False, None, False),  # loss2's target alone
     ("bce", "mp",    "sp",    0.0, True,  2.0, False, "sim",        False),  # in-graph global sim mean
-    ("bce", "mp",    "sp",    0.0, True,  2.0, False, "grad_proj",  False),  # constant grad projection
-    ("bce", "mp",    "sp",    0.0, True,  2.0, False, "grad_proj2", False),
-    ("bce", "phylo", "sp",    0.0, True,  2.0, False, "grad_proj",  False),  # soft targets + projection
-    ("bce", "mp",    "phylo", 0.3, True,  2.0, False, "grad_proj2", False),  # blend + projection
+    ("bce", "mp",    "sp",    0.0, True,  2.0, False, "grad-proj",  False),  # constant grad projection
+    ("bce", "mp",    "sp",    0.0, True,  2.0, False, "grad-proj2", False),
+    ("bce", "phylo", "sp",    0.0, True,  2.0, False, "grad-proj",  False),  # soft targets + projection
+    ("bce", "mp",    "phylo", 0.3, True,  2.0, False, "grad-proj2", False),  # blend + projection
     ("bce", "mp",    "phylo", 0.5, True,  2.0, True,  "sim",        False),  # blend + centering + norm
-    # bif_bce: two-branch tiles, 1D per-anchor weighting, half-live logit scalars
-    ("bif_bce", "mp",    "sp",    0.0, False, 0.0, False, None, False),  # bif baseline
-    ("bif_bce", "sp",    "mp",    0.0, False, 2.0, False, None, False),
-    ("bif_bce", "tax",   "sp",    0.0, True,  2.0, False, None, False),  # row-wise dsmr on soft targets
-    ("bif_bce", "phylo", "sp",    0.0, True,  2.0, False, None, True),   # + targ_mass_neut
-    ("bif_bce", "mp",    "sp",    0.0, True,  2.0, True,  None, True),   # cls_imb.norm + dsmr + neut
-    ("bif_bce", "mp",    "sp",    0.0, False, 2.0, False, "sim",        False),  # per-branch in-graph mean
-    ("bif_bce", "mp",    "sp",    0.0, True,  2.0, False, "grad_proj",  True),   # per-branch grad const
-    ("bif_bce", "mp",    "sp",    0.0, False, 2.0, False, "grad_proj2", False),
-    ("bif_bce", "mp",    "sp",    0.3, True,  2.0, False, None, True),   # blended 0/1 targets, row-wise dsmr + neut on the blend
-    ("bif_bce", "mp",    "phylo", 0.5, True,  2.0, True,  "grad_proj",  True),   # blend + everything
+    # bif-bce: two-branch tiles, 1D per-anchor weighting, half-live logit scalars
+    ("bif-bce", "mp",    "sp",    0.0, False, 0.0, False, None, False),  # bif baseline
+    ("bif-bce", "sp",    "mp",    0.0, False, 2.0, False, None, False),
+    ("bif-bce", "tax",   "sp",    0.0, True,  2.0, False, None, False),  # row-wise dsmr on soft targets
+    ("bif-bce", "phylo", "sp",    0.0, True,  2.0, False, None, True),   # + targ-mass-neut
+    ("bif-bce", "mp",    "sp",    0.0, True,  2.0, True,  None, True),   # cls-imb.norm + dsmr + neut
+    ("bif-bce", "mp",    "sp",    0.0, False, 2.0, False, "sim",        False),  # per-branch in-graph mean
+    ("bif-bce", "mp",    "sp",    0.0, True,  2.0, False, "grad-proj",  True),   # per-branch grad const
+    ("bif-bce", "mp",    "sp",    0.0, False, 2.0, False, "grad-proj2", False),
+    ("bif-bce", "mp",    "sp",    0.3, True,  2.0, False, None, True),   # blended 0/1 targets, row-wise dsmr + neut on the blend
+    ("bif-bce", "mp",    "phylo", 0.5, True,  2.0, True,  "grad-proj",  True),   # blend + everything
 ]
 
 
@@ -227,13 +227,13 @@ BLEND_CASES = [
     ("bce", "mp",  "phylo", 0.3, "targ", True,  False, None, False),  # unitless over the target blend's one term
     ("bce", "mp",  "sp",    0.0, "targ", True,  False, None, False),  # unitless lone target
     ("bce", "tax", "mp",    0.3, "loss", True,  True,  "sim",        False),  # centered forward in the pre-sweep
-    ("bce", "mp",  "phylo", 0.3, "loss", True,  False, "grad_proj",  False),  # grad const over the unitless blend
-    ("bce", "mp",  "phylo", 0.3, "loss", False, False, "grad_proj2", False),
-    ("bif_bce", "mp", "sp",    0.3, "loss", False, False, None, True),   # per-term row-wise dsmr + neut
-    ("bif_bce", "mp", "phylo", 0.3, "loss", True,  True,  None, True),   # unitless bif (L/2 normalizers)
-    ("bif_bce", "mp", "phylo", 0.5, "loss", True,  False, "sim",        True),
-    ("bif_bce", "mp", "phylo", 0.5, "loss", True,  True,  "grad_proj",  True),
-    ("bif_bce", "mp", "phylo", 0.5, "targ", True,  False, "grad_proj2", False),
+    ("bce", "mp",  "phylo", 0.3, "loss", True,  False, "grad-proj",  False),  # grad const over the unitless blend
+    ("bce", "mp",  "phylo", 0.3, "loss", False, False, "grad-proj2", False),
+    ("bif-bce", "mp", "sp",    0.3, "loss", False, False, None, True),   # per-term row-wise dsmr + neut
+    ("bif-bce", "mp", "phylo", 0.3, "loss", True,  True,  None, True),   # unitless bif (L/2 normalizers)
+    ("bif-bce", "mp", "phylo", 0.5, "loss", True,  False, "sim",        True),
+    ("bif-bce", "mp", "phylo", 0.5, "loss", True,  True,  "grad-proj",  True),
+    ("bif-bce", "mp", "phylo", 0.5, "targ", True,  False, "grad-proj2", False),
 ]
 
 
@@ -244,7 +244,7 @@ def test_chunked_matches_full_blend_types(crit_name, targ1, targ2, lambda_, blen
                blend_type=blend_type, unitless=unitless)
     loss_c = _assert_chunked_matches_full(cfg, targ1, targ2, C)
     if unitless:  # every term enters at unit magnitude: the loss reads the term weights' sum (bif: x2)
-        assert loss_c.item() == pytest.approx(2.0 if crit_name == "bif_bce" else 1.0, rel=1e-5)
+        assert loss_c.item() == pytest.approx(2.0 if crit_name == "bif-bce" else 1.0, rel=1e-5)
 
 
 SEP_CASES = [
@@ -253,12 +253,12 @@ SEP_CASES = [
     ("bce", "mp",  "sp",    0.3, False, False, None, False),
     ("bce", "mp",  "phylo", 0.3, True,  True,  None, False),          # unitless: per-term pre-swept magnitudes
     ("bce", "tax", "mp",    0.3, False, False, "sim",        False),  # one in-graph sim mean, each pair's own e^t
-    ("bce", "mp",  "phylo", 0.3, True,  False, "grad_proj",  False),  # per-pair grad constants
-    ("bce", "mp",  "phylo", 0.3, False, False, "grad_proj2", False),  # ... each at its own e^t
-    ("bif_bce", "mp", "sp",    0.3, False, False, None, True),
-    ("bif_bce", "mp", "phylo", 0.5, True,  True,  "sim",        True),
-    ("bif_bce", "mp", "phylo", 0.5, True,  False, "grad_proj",  True),   # per-pair, per-branch grad constants
-    ("bif_bce", "mp", "phylo", 0.5, False, False, "grad_proj2", False),
+    ("bce", "mp",  "phylo", 0.3, True,  False, "grad-proj",  False),  # per-pair grad constants
+    ("bce", "mp",  "phylo", 0.3, False, False, "grad-proj2", False),  # ... each at its own e^t
+    ("bif-bce", "mp", "sp",    0.3, False, False, None, True),
+    ("bif-bce", "mp", "phylo", 0.5, True,  True,  "sim",        True),
+    ("bif-bce", "mp", "phylo", 0.5, True,  False, "grad-proj",  True),   # per-pair, per-branch grad constants
+    ("bif-bce", "mp", "phylo", 0.5, False, False, "grad-proj2", False),
 ]
 
 
@@ -354,11 +354,11 @@ def test_stats_min_max_mean_exact():
     assert stats["sim_hist"] == pytest.approx(expected.tolist(), abs=1e-6)
 
 
-@pytest.mark.parametrize("crit_name", ["bce", "bif_bce"])
+@pytest.mark.parametrize("crit_name", ["bce", "bif-bce"])
 @pytest.mark.parametrize("targ1,lambda_", [("mp", 0.0), ("tax", 0.0), ("mp", 0.3)])  # binary, graded, their blend
 def test_stats_margins_match_full_at_any_kappa(crit_name, targ1, lambda_):
     """The hard-pair margins of BOTH anchor directions match the full batch's at every kappa of
-    reporting.learning_curves.hpsm.kappas -- the large ones included, where a text anchor's hardness weights
+    reporting.learning-curves.hpsm.kappas -- the large ones included, where a text anchor's hardness weights
     underflow float64 if streamed per column of the image-anchor tiles under a fixed shift (exp(-kappa (s + 1)):
     the T2I margin read NaN from kappa ~1000). Each direction is read per anchor row, the text anchors' off
     their own tile."""
@@ -417,7 +417,7 @@ def test_batch_diagnostics_off():
     hooks/stats only observe): sim_grad_sums=False returns grad_sum_sim None and sim_targ_stats=False
     returns batch_stats None, each flag independent of the other."""
     B, C, K, D = 48, 16, 20, 16
-    crit = _make_crit(_cfg(crit="bif_bce", lambda_=0.3), K, B, targ1="mp", targ2="sp")
+    crit = _make_crit(_cfg(crit="bif-bce", lambda_=0.3), K, B, targ1="mp", targ2="sp")
     g = torch.Generator().manual_seed(3)
     img0 = torch.nn.functional.normalize(torch.randn(B, D, generator=g), dim=1)
     txt0 = torch.nn.functional.normalize(torch.randn(B, D, generator=g), dim=1)
@@ -447,10 +447,10 @@ def test_batch_diagnostics_off():
             torch.testing.assert_close(p_off[key].grad, p_on[key].grad, rtol=0, atol=0)
 
 
-@pytest.mark.parametrize("center", [None, "grad_proj", "grad_proj2"])
+@pytest.mark.parametrize("center", [None, "grad-proj", "grad-proj2"])
 def test_chunked_matches_full_under_mixed_precision_with_the_real_head(center):
     # the head (VLMWrapper.compute_logits) casts the bf16 sims to float32 BEFORE scaling / biasing / projecting,
-    # so the grad_proj* projection node lives in float32. The chunked path's prepass has to measure its centering
+    # so the grad-proj* projection node lives in float32. The chunked path's prepass has to measure its centering
     # constant at that node: probing from a bf16 sim leaf returns the node's gradient rounded to bf16 through the
     # cast's backward -- the mean of the rounded grads -- and the tiles then subtract a constant the full-batch
     # projection never saw (sum dL/dS off, the towers' gradients with it). Exercised with the ACTUAL head under

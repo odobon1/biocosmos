@@ -168,7 +168,7 @@ def _prepare(camp_name, study_name):
     for (dataset, arm, coord), combo_seeds in pending.items():
         dpath_coord_tv = _dpath_coord(dpath_trainval, dataset, arm, coord)
         overrides = load_json(dpath_coord_tv / "overrides.json")
-        chkpt_stop = load_json(dpath_coord_tv / "config.json")["chkpt_stop"]
+        chkpt_stop = load_json(dpath_coord_tv / "config.json")["chkpt-stop"]
         cfg_dict = _build_trial_cfg_dict(
             cfg_snapshot, camp_name, study_name, "trainval", arm, coord,
             {**overrides["baseline"], **overrides["arm"], **overrides["coord"]},
@@ -206,9 +206,9 @@ def _test_study(camp_name, study_name, prepared, device):
         cfg = cfgs[combo]
         cfg.device = device
         apply_backend_flags(cfg.hw)
-        # the wrapper resolves a pos_prevalence bias init at build (overwritten by the checkpoint below),
+        # the wrapper resolves a pos-prevalence bias init at build (overwritten by the checkpoint below),
         # which under a phylo target needs the run's phylo-target params set, as in train.py
-        configure_phylo_targs(cfg.split["split"], cfg.split["train_pt"], cfg.batch_size,
+        configure_phylo_targs(cfg.split["split"], cfg.split["train-pt"], cfg.batch_size,
                               cfg.htarg["kernel"], cfg.htarg["exp"]["beta"], cfg.htarg["shuffle"], cfg.seed)
         modelw = VLMWrapper.build(cfg, verbose=(dist.get_rank() == 0))
         text_template_eval = get_text_template(cfg.text_template["eval"], dataset=dataset)
@@ -226,7 +226,7 @@ def _test_study(camp_name, study_name, prepared, device):
             dpath_sel = _dpath_coord(dpath_test, dataset, arm, coord) / "_trial" / str(trial_num) / "eval" / "sel"
             torch.cuda.empty_cache()  # return the eval's reserved-but-unallocated pool before the t-SNE's transient buffers allocate
             compute_projections(eval_bundles["id"], eval_bundles["ood"], dpath_viz_cache(dpath_sel), cfg.manifold_viz,
-                                1 << cfg.hw.eval["tsne_chunk_log2"])
+                                1 << cfg.hw.eval["tsne-chunk-log2"])
             _save_test_scores(dpath_sel, eval_metrics)  # last: a scored trial's viz cache is complete
             if dist.get_rank() == 0:
                 score = float(eval_metrics["scores"]["native"]["comp"]["map"]["all"])

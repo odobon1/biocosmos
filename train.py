@@ -96,10 +96,10 @@ def samps_stop(cfg):
     return cfg.chkpt_stop * cfg.chkpt_interval
 
 def kill_chkpt(cfg):
-    """The train-time eval index the kill check runs at (kill_thresh, a fraction of the run, rounded up to
-    the nearest checkpoint: ceil(kill_thresh * n_chkpts)), or None with the check off. An index of n_chkpts
+    """The train-time eval index the kill check runs at (kill-thresh, a fraction of the run, rounded up to
+    the nearest checkpoint: ceil(kill-thresh * n_chkpts)), or None with the check off. An index of n_chkpts
     lands on the final eval, where there is nothing left to cut short, so it never kills."""
-    kill_thresh = cfg.operational["kill_thresh"]
+    kill_thresh = cfg.operational["kill-thresh"]
     if kill_thresh is None:
         return None
     # rounded first so float noise (0.7 * 10 = 7.000000000000001) can't push the ceiling one eval late
@@ -143,7 +143,7 @@ class TrainPipeline:
         self._resume_state = resume_state
         self._local_rank = local_rank
 
-        index_data, _, enc2cid = spawn_partition_data(config=self.cfg, partition=self.cfg.split["train_pt"])
+        index_data, _, enc2cid = spawn_partition_data(config=self.cfg, partition=self.cfg.split["train-pt"])
         text_template_train = get_text_template(self.cfg.text_template["train"], dataset=self.cfg.dataset)
         self.dataloader = spawn_dataloader(
             index_data=index_data,
@@ -156,14 +156,14 @@ class TrainPipeline:
             persistent_workers=self.cfg.hw.persistent_workers["train"],
         )
 
-        self.eval_enabled = self.cfg.split["train_pt"] != "trainval"
-        # manifold viz runs for a window of each arm/coord/dataset group's seed sweep: the manifold_viz.n_seeds
-        # seeds starting at manifold_viz.n_seeds_offset. A window the sweep hasn't reached selects nothing (no
+        self.eval_enabled = self.cfg.split["train-pt"] != "trainval"
+        # manifold viz runs for a window of each arm/coord/dataset group's seed sweep: the manifold-viz.n-seeds
+        # seeds starting at manifold-viz.n-seeds-offset. A window the sweep hasn't reached selects nothing (no
         # error, no warning) -- raising the study's seed count later pulls those trials into it.
         # Viz is derived from eval embeddings, so the no-eval trainval phase never runs it (pooled included).
-        seed_off = self.cfg.manifold_viz["n_seeds_offset"]
-        self._manifold_viz = self.eval_enabled and seed_off <= self.cfg.idx_seed < seed_off + self.cfg.manifold_viz["n_seeds"]
-        # pooled shared-frame viz (manifold_viz.pooled.enabled): fit one pooled projection over all
+        seed_off = self.cfg.manifold_viz["n-seeds-offset"]
+        self._manifold_viz = self.eval_enabled and seed_off <= self.cfg.idx_seed < seed_off + self.cfg.manifold_viz["n-seeds"]
+        # pooled shared-frame viz (manifold-viz.pooled.enabled): fit one pooled projection over all
         # thresholds at end-of-trial (compute_pooled_projections). Every viz trial caches its per-eval
         # embeddings regardless -- the post-trial UMAP fits read them too.
         self._pooled_manifold_viz = self._manifold_viz and self.cfg.manifold_viz["pooled"]["enabled"]
@@ -176,13 +176,13 @@ class TrainPipeline:
         self.lr_warmup = round(self.cfg.lr["warmup"] * self.cfg.sample_volume)  # warmup fraction -> samples
         self.init_opt_and_lr_sched()
         self.n_batches_seen = 0
-        self._block_tally = {"batches": 0, "batches_skipped": 0, "coverage": {}}  # block_res coverage since the last checkpoint (_print_block_coverage)
+        self._block_tally = {"batches": 0, "batches_skipped": 0, "coverage": {}}  # block-res coverage since the last checkpoint (_print_block_coverage)
         self.chkpt_thresh = self.cfg.chkpt_interval
         self.samps_stop = samps_stop(self.cfg)
         self._chkpt_gen = ArtifactManager.resume_gen  # the last checkpoint's generation (utils.chkpt); every rank counts alike
         self._n_batches_chkpt = None  # n_batches_seen at the last checkpoint this run wrote
         self._kill_chkpt = kill_chkpt(self.cfg)
-        self._killed = False  # whether the trial was killed at its kill checkpoint (kill_thresh)
+        self._killed = False  # whether the trial was killed at its kill checkpoint (kill-thresh)
         self.lr_init_nom = self.cfg.lr["init"]
 
         self.n_samps_seen = 0
@@ -192,7 +192,7 @@ class TrainPipeline:
 
         self.data = self._init_trial_data(trial_state)  # TrialData on rank 0; None elsewhere
         self._logit_scalars_tracked = self._tracked_logit_scalars()
-        self._batch_diag = self.cfg.reporting["batch_diagnostics"]
+        self._batch_diag = self.cfg.reporting["batch-diagnostics"]
         self._params_prev = None  # pre-step parameter snapshot, allocated on the first step
 
         if resume_state is not None:
@@ -211,8 +211,8 @@ class TrainPipeline:
 
     def init_opt_and_lr_sched(self):
 
-        # logit scalars (scale/bias) train at lr * loss.logits.scalar_lr_factor, decay-decoupled
-        scalar_factor = self.cfg.loss["logits"]["scalar_lr_factor"]
+        # logit scalars (scale/bias) train at lr * loss.logits.scalar-lr-factor, decay-decoupled
+        scalar_factor = self.cfg.loss["logits"]["scalar-lr-factor"]
 
         params_decay, params_no_decay, params_scalar = [], [], []
         for name, param in self.modelw.model.named_parameters():
@@ -243,7 +243,7 @@ class TrainPipeline:
         )
 
         lr_init = self.opt.param_groups[0]["lr"]
-        decay_factor = self.cfg.lr["decay_factor"]
+        decay_factor = self.cfg.lr["decay-factor"]
         eta_min = 0.0 if decay_factor is None else lr_init * float(decay_factor)
         total_steps = max(1, math.ceil(self.cfg.sample_volume / self.cfg.batch_size) - math.ceil(self.lr_warmup / self.cfg.batch_size))
         self.lr_sched = CosineAnnealingLR(self.opt, T_max=total_steps, eta_min=eta_min)
@@ -257,7 +257,7 @@ class TrainPipeline:
         else:
             frac = min(self.n_samps_seen / self.lr_warmup, 1.0)
             lr = self.lr_init_nom * frac
-            # per-group bases so the logit scalars keep their scalar_lr_factor through warmup
+            # per-group bases so the logit scalars keep their scalar-lr-factor through warmup
             for pg, lr_base in zip(self.opt.param_groups, self.lr_sched.base_lrs):
                 pg["lr"] = lr_base * frac
         return lr
@@ -303,7 +303,7 @@ class TrainPipeline:
               f"pass); exiting unfinished -- the next launch resumes here.", flush=True)
 
     def _kill_verdict(self, eval_metrics):
-        """Whether the trial is killed at this train-time eval (kill_thresh): no eval so far, this one
+        """Whether the trial is killed at this train-time eval (kill-thresh): no eval so far, this one
         included, has beaten the base eval's Composite-All Native mAP. Rank 0 decides from its TrialData eval
         history (the base eval first, then every recorded train-time eval; restored across resumes) and the
         verdict is broadcast so every rank leaves the loop together."""
@@ -334,7 +334,7 @@ class TrainPipeline:
             tracked[f"logit_scale{suffix}"] = f"logit_scale{suffix}"
             if getattr(model, f"logit_scale{suffix}").requires_grad:
                 tracked[f"logit_scale{suffix}_grad"] = f"logit_scale{suffix}"
-            if self.cfg.loss["crit"] in ("bce", "bif_bce") and getattr(model, f"logit_bias{suffix}").requires_grad:
+            if self.cfg.loss["crit"] in ("bce", "bif-bce") and getattr(model, f"logit_bias{suffix}").requires_grad:
                 tracked[f"bias{suffix}"] = f"logit_bias{suffix}"
         return tracked
 
@@ -379,9 +379,9 @@ class TrainPipeline:
                 key: val for key, val in batch_stats.items()
                 if not key.startswith("targ") or key == "targ_hist"
             }
-        # loss.xnce.block_res' record of the batch (utils.loss.InfoNCECriterion.block_stats: the
+        # loss.xnce.block-res' record of the batch (utils.loss.InfoNCECriterion.block_stats: the
         # correction(s) applied and each term's [applied, feasible, skipped] anchor-row coverage), recorded
-        # whether or not the sim_targ_stats diagnostics are on, and tallied for the checkpoint summary
+        # whether or not the sim-targ-stats diagnostics are on, and tallied for the checkpoint summary
         block_stats = self.modelw.crit.block_stats
         if block_stats is not None:
             batch_stats = {**(batch_stats or {}), **block_stats}
@@ -435,7 +435,7 @@ class TrainPipeline:
         torch.cuda.empty_cache()
         with self.time_tracker.measure("viz_compute"):
             compute_projections(eval_bundles["id"], eval_bundles["ood"], dpath_cache, self.cfg.manifold_viz,
-                                1 << self.cfg.hw.eval["tsne_chunk_log2"])
+                                1 << self.cfg.hw.eval["tsne-chunk-log2"])
 
     def _viz_eval(self, eval_bundles, idx_eval):
         """Compute + cache this eval's manifold projections (COLLECTIVE -- every rank must enter) under
@@ -451,7 +451,7 @@ class TrainPipeline:
         budget = self.cfg.manifold_viz["pooled"]["budget"]
         with self.time_tracker.measure("viz_compute"):
             compute_pooled_projections(dpath_eval_seq(ArtifactManager.dpath_trial), self.cfg.manifold_viz, budget,
-                                       1 << self.cfg.hw.eval["tsne_chunk_log2"])
+                                       1 << self.cfg.hw.eval["tsne-chunk-log2"])
 
     def _save_mid_eval(self, threshold_hit, eval_bundles):
         # _viz_eval -> compute_projections runs the sharded t-SNE collectively, so every rank must
@@ -504,9 +504,9 @@ class TrainPipeline:
         self.data.save()
         ArtifactManager.save_train_state(self, idx_batch, self._chkpt_gen)
         ArtifactManager.save_trial_state(self.data, self._chkpt_gen)
-        if not stop and (final or self.cfg.reporting["plot_every"] == "chkpt"):
+        if not stop and (final or self.cfg.reporting["plot-every"] == "chkpt"):
             plot_metrics(self.data, ArtifactManager.dpath_trial, self.eval_pipe.nshot_bucket_names if self.eval_enabled else [], self.cfg.samps_per_epoch,
-                         self.cfg.reporting["learning_curves"]["hpsm"], eval_groups(self.cfg.reporting),
+                         self.cfg.reporting["learning-curves"]["hpsm"], eval_groups(self.cfg.reporting),
                          load_learning_curves_config_dict()["dpi"])
 
     @rank0
@@ -519,7 +519,7 @@ class TrainPipeline:
         ArtifactManager.update_campaign_memory(mem)
 
     def _print_block_coverage(self, header):
-        """One line per checkpoint (rank 0, from _checkpoint_writes) on loss.xnce.block_res' coverage since
+        """One line per checkpoint (rank 0, from _checkpoint_writes) on loss.xnce.block-res' coverage since
         the last: per loss term, the mean anchor-row fractions the correction was applied to / found feasible /
         SKIPPED (utils.loss.infonce_train_resid), and how many batches had a skipped row. A run that skips is a
         PARTIALLY blocked ablation, and this is where that shows -- without a line per batch."""
@@ -531,7 +531,7 @@ class TrainPipeline:
             f"skipped {cov[2] / tally['batches']:.1%}"
             for k, cov in sorted(tally["coverage"].items())
         )
-        print(f"[{header}] block_res coverage over {tally['batches']} batches, {tally['batches_skipped']} with "
+        print(f"[{header}] block-res coverage over {tally['batches']} batches, {tally['batches_skipped']} with "
               f"skipped rows -- {per_term}", flush=True)
         self._block_tally = {"batches": 0, "batches_skipped": 0, "coverage": {}}
 
@@ -555,12 +555,12 @@ class TrainPipeline:
                 imgs_sb, texts_sb, class_encs_sb, targ_data_sb
             )
         loss.backward()
-        if not self._batch_diag["sim_grad_sums"]:  # no grads were retained on the sims
+        if not self._batch_diag["sim-grad-sums"]:  # no grads were retained on the sims
             return loss, loss_raw, embs_img_b, embs_txt_b, logits, batch_stats, None
         with torch.no_grad():
             # .float(): the retained grads are bf16 under mixed_prec, and casting the SUM result back
             # to bf16 quantizes it (~3 significant digits)
-            # aggregate over the branch tuple: one branch non-bifurcated; for bif_bce the two
+            # aggregate over the branch tuple: one branch non-bifurcated; for bif-bce the two
             # un-halved branches each carry the full incoming grad, so the aggregate reads 2x the
             # non-bifurcated sum(dL/dsim) -- consistent with the 2x loss reading. A branch with no
             # retained grad (e.g. the t2i branch under a frozen text tower) contributes nothing.
@@ -579,8 +579,8 @@ class TrainPipeline:
         in opposite directions. Measured against a pre-step snapshot, which is optimizer-agnostic
         (no reliance on AdamW's internals) at the cost of one extra copy of the trainable params;
         the buffers are allocated once and reused, so there's no per-step allocation churn.
-        With reporting.batch_diagnostics.delta_norm_model off the snapshot/delta is skipped entirely (returns None)."""
-        if not self._batch_diag["delta_norm_model"]:
+        With reporting.batch-diagnostics.delta-norm-model off the snapshot/delta is skipped entirely (returns None)."""
+        if not self._batch_diag["delta-norm-model"]:
             self.opt.step()
             return None
         params = [p for p in self.modelw.model.parameters() if p.requires_grad]
@@ -717,7 +717,7 @@ class TrainPipeline:
                         targ_data_sb,
                     )
                     grad_norm_model = None
-                    if self._batch_diag["grad_norm_model"]:
+                    if self._batch_diag["grad-norm-model"]:
                         with torch.no_grad():
                             grad_norm_model = model_grad_l2_norm(self.modelw.model)
                     # the logit scalars are read before the step: batch_stats came out of the forward pass
@@ -768,7 +768,7 @@ class TrainPipeline:
                                     self.time_tracker.add("eval", time_eval)
                                     self._record_eval(eval_metrics, time_eval)
                                     self._save_mid_eval(threshold_hit, eval_bundles)
-                                # KILL CHECK (kill_thresh): a trial that has not beaten its base eval by
+                                # KILL CHECK (kill-thresh): a trial that has not beaten its base eval by
                                 # this checkpoint ends here -- this checkpoint is its final one (plots,
                                 # trial_metadata.json's killed: true) and the final eval below is skipped
                                 if threshold_hit // self.cfg.chkpt_interval == self._kill_chkpt and self._kill_verdict(eval_metrics):
@@ -870,7 +870,7 @@ def _deliver_base_model(cfg, modelw, mem):
     ArtifactManager.save_metadata_trial(data, 0, TimeTracker(), 0, cfg.n_epochs, cfg.n_chkpts, 0, mem, False, init_flag=True,
                                         base_selected=True)
     plot_metrics(data, ArtifactManager.dpath_trial, [], cfg.samps_per_epoch,
-                 cfg.reporting["learning_curves"]["hpsm"], eval_groups(cfg.reporting), load_learning_curves_config_dict()["dpi"])
+                 cfg.reporting["learning-curves"]["hpsm"], eval_groups(cfg.reporting), load_learning_curves_config_dict()["dpi"])
 
 def run_training(cfg):
     local_gpu_rank, device = setup_ddp(cfg.hw.pg_timeout)
@@ -878,7 +878,7 @@ def run_training(cfg):
     cfg.device = device  # set local device
     seed_libs(cfg.seed)
     apply_backend_flags(cfg.hw)
-    configure_phylo_targs(cfg.split["split"], cfg.split["train_pt"], cfg.batch_size,
+    configure_phylo_targs(cfg.split["split"], cfg.split["train-pt"], cfg.batch_size,
                           cfg.htarg["kernel"], cfg.htarg["exp"]["beta"], cfg.htarg["shuffle"], cfg.seed)
 
     ArtifactManager.set_paths(cfg)
@@ -887,8 +887,8 @@ def run_training(cfg):
     dist.barrier()  # ensure rank0 finishes creating dirs before other ranks proceed
     ArtifactManager.save_metadata_coord(cfg)
     if cfg.reporting["logging"]:
-        PrintLog.create_logs(ArtifactManager.dpath_trial / "logs", cfg.split["train_pt"] != "trainval",
-                             cfg.reporting["batch_diagnostics"], cfg.loss["crit"] == "xnce")
+        PrintLog.create_logs(ArtifactManager.dpath_trial / "logs", cfg.split["train-pt"] != "trainval",
+                             cfg.reporting["batch-diagnostics"], cfg.loss["crit"] == "xnce")
     PrintLog.init_train(cfg)
 
     modelw = VLMWrapper.build(cfg, verbose=(dist.get_rank() == 0))
@@ -898,7 +898,7 @@ def run_training(cfg):
         cleanup_ddp()
         return
 
-    modelw.crit = Criterion.build(cfg.loss, cfg.loss["loss1"], cfg.loss["loss2"], cfg.dataset, cfg.split["split"], cfg.split["train_pt"], device, cfg.batch_size)
+    modelw.crit = Criterion.build(cfg.loss, cfg.loss["loss1"], cfg.loss["loss2"], cfg.dataset, cfg.split["split"], cfg.split["train-pt"], device, cfg.batch_size)
 
     resume_state = None
     trial_state = None

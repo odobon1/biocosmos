@@ -2,4 +2,4 @@
 # edits never reach an existing campaign; every trial of it, original or added later, reads this snapshot.
 
 split: main7
-train_pt: train  # {train, trainval}
+train-pt: train  # {train, trainval}

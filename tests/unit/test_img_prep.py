@@ -109,7 +109,7 @@ def test_wrapper_normalizes_with_the_stats_img_norm_selects(monkeypatch, img_nor
     monkeypatch.setattr(models.dist, "get_world_size", lambda: 1)
     stats_dataset = {"mean": (0.48, 0.5, 0.43), "std": (0.23, 0.22, 0.27)}
     config = SimpleNamespace(
-        model={"arch": {"model_type": "clip_vitb16"}}, device=torch.device("cpu"), hw=SimpleNamespace(act_chkpt=False),
+        model={"arch": {"model-type": "clip-vitb16"}}, device=torch.device("cpu"), hw=SimpleNamespace(act_chkpt=False),
         img_norm=img_norm, norm_stats=stats_dataset if img_norm == "dataset" else None,
     )
     modelw = CLIPWrapper(config)

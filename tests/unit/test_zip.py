@@ -9,15 +9,15 @@ from tools import zip as zip_tool
 
 
 STUDY = "artifacts/camp/_study/study"
-TRIAL = f"{STUDY}/_phase/screen/_dataset/cub/_arm/mp/_coord/LR-1e-5/_trial/1"
+TRIAL = f"{STUDY}/_phase/screen/_dataset/cub/_arm/mp/_coord/LR--1e-5/_trial/1"
 BEST = f"{STUDY}/_phase/screen/_dataset/cub/_arm/mp/arm_summary/best_coord/1"  # the arm's mirror of a trial
-TEST = f"{STUDY}/_phase/test/_dataset/cub/_arm/mp/_coord/LR-1e-5/_trial/1"  # a test trial: one eval, eval/sel/
+TEST = f"{STUDY}/_phase/test/_dataset/cub/_arm/mp/_coord/LR--1e-5/_trial/1"  # a test trial: one eval, eval/sel/
 TEST_BEST = f"{STUDY}/_phase/test/_dataset/cub/_arm/mp/arm_summary/best_coord/1"
 CORE = {  # always included, whatever the toggles
     "artifacts/camp/camp_metadata.json",
     f"{STUDY}/study_metadata.json",
     f"{STUDY}/_phase/screen/phase_metadata.json",
-    f"{STUDY}/_phase/screen/_dataset/cub/_arm/mp/_coord/LR-1e-5/config.json",
+    f"{STUDY}/_phase/screen/_dataset/cub/_arm/mp/_coord/LR--1e-5/config.json",
     f"{TRIAL}/trial_metadata.json",
     f"{TRIAL}/eval/all/1/scores.json",
     f"{TRIAL}/eval/sel/scores.json",
@@ -31,7 +31,7 @@ CORE = {  # always included, whatever the toggles
 }
 BULKY = {  # toggle -> the files it governs
     "weights": {f"{TRIAL}/model.pt", f"{TRIAL}/chkpts/in_progress/gen-000003/train_state.pt"},
-    "manifold_viz": {
+    "manifold-viz": {
         f"{TRIAL}/eval/all/1/viz/vanilla/6panel/joint.png",
         f"{TRIAL}/eval/all/1/viz/pooled/6panel/joint.png",
         f"{TRIAL}/eval/sel/viz/vanilla/6panel/joint.png",
@@ -42,16 +42,16 @@ BULKY = {  # toggle -> the files it governs
         f"{TEST}/eval/sel/viz/vanilla/6panel/joint.png",
         f"{TEST_BEST}/eval/sel/viz/vanilla/6panel/joint.png",
     },
-    "manifold_viz_cache": {
+    "manifold-viz-cache": {
         f"{TRIAL}/eval/all/1/viz/cache/embs.npz",
         f"{TRIAL}/eval/all/1/viz/cache/projections.npz",
         f"{TRIAL}/eval/all/1/viz/cache/projections_pooled.npz",
         f"{TEST}/eval/sel/viz/cache/embs.npz",
         f"{TEST}/eval/sel/viz/cache/projections.npz",
     },
-    "batch_logs": {f"{TRIAL}/logs/batch/grad_norm.log", f"{TRIAL}/logs/batch/sim_targ.log"},
+    "batch-logs": {f"{TRIAL}/logs/batch/grad_norm.log", f"{TRIAL}/logs/batch/sim_targ.log"},
 }
-PKL = {  # .pkl files are never included, toggles (manifold_viz_cache incl.) notwithstanding
+PKL = {  # .pkl files are never included, toggles (manifold-viz-cache incl.) notwithstanding
     f"{TRIAL}/data_trial.pkl",
     f"{TRIAL}/eval/all/1/viz/cache/orient_ref.pkl",
     f"{TEST}/eval/sel/viz/cache/orient_ref.pkl",
@@ -64,7 +64,7 @@ def _write(fpath: Path) -> None:
 
 
 def _set_cfg(root: Path, **toggles) -> None:
-    cfg = {"weights": False, "manifold_viz": False, "manifold_viz_cache": False, "batch_logs": False,
+    cfg = {"weights": False, "manifold-viz": False, "manifold-viz-cache": False, "batch-logs": False,
            "untracked": ["tools/readable_tree.txt", "tools/image_aug"], **toggles}
     _write(root / "config" / "render" / "zip.yaml")
     (root / "config" / "render" / "zip.yaml").write_text(yaml.safe_dump(cfg))

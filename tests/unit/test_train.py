@@ -29,13 +29,13 @@ def _full_loss_cfg(crit="bce", lambda_=0.0):
         "sim": "cos",
         "blend": {"lambda": lambda_, "type": "targ"},
         "unitless": False,
-        "xnce": {"block_res": None},
-        "bce": {"targ_mass_neut": False},
+        "xnce": {"block-res": None},
+        "bce": {"targ-mass-neut": False},
         "wting": {
-            "cls_imb": {
-                "type": "inv_freq",
-                "inv_freq": {"gamma": 0.5},
-                "class_bal": {"beta": 0.9999},
+            "cls-imb": {
+                "type": "inv-freq",
+                "inv-freq": {"gamma": 0.5},
+                "class-bal": {"beta": 0.9999},
                 "norm": True,
             },
             "focal": {"gamma": 2.0},
@@ -52,7 +52,7 @@ def _full_loss_cfg(crit="bce", lambda_=0.0):
 
 
 def _targ_cfg(targ):
-    return {"targ": targ, "xnce": {"tsm": {"type": "linear", "sm_scale": "pinned"}}}
+    return {"targ": targ, "xnce": {"tsm": {"type": "linear", "sm-scale": "pinned"}}}
 
 
 @dataclass
@@ -67,19 +67,20 @@ class _FakeCoordCfg:
     idx_trial: int = 1
     n_trials_total: int = 8
     dataset: str = "cub"
-    split: dict = field(default_factory=lambda: {"split": "main7", "train_pt": "train"})
+    split: dict = field(default_factory=lambda: {"split": "main7", "train-pt": "train"})
     n_epochs: int = 5
     n_chkpts: int = 5
     batch_size: int = 1_024
     reporting: dict = field(default_factory=dict)
-    operational: dict = field(default_factory=lambda: {"dev": False, "kill_thresh": None, "del_base_eval_cache": None})
+    operational: dict = field(default_factory=lambda: {"dev": False, "kill-thresh": None, "del-base-eval-cache": None})
     model: dict = field(default_factory=lambda: {
-        "arch": {"model_type": "siglip_vitb16", "clip": {"non_causal": False}, "siglip": {"vis_proj_head": None}},
-        "dropout": {"patch_dropout": 0.0, "siglip": {"proj_head": 0.0, "stoch_depth": None}},
+        "arch": {"model-type": "siglip-vitb16", "clip": {"non-causal": False}, "siglip": {"vis-proj-head": None}},
+        "dropout": {"patch-dropout": 0.0, "siglip": {"proj-head": 0.0, "stoch-depth": None}},
     })
     loss: dict = field(default_factory=_full_loss_cfg)
     opt: dict = field(default_factory=dict)
     lr: dict = field(default_factory=lambda: {"warmup": 0.04})
+    hw: dict = field(default_factory=dict)
 
     def __post_init__(self):
         # derived in TrainConfig.__post_init__, not config fields
@@ -98,8 +99,8 @@ def test_save_metadata_coord_splits_config_and_crash_count(tmp_path, monkeypatch
     ArtifactManager.save_metadata_coord(cfg)
     config = json.loads((tmp_path / "config.json").read_text())
     assert "loss" in config and "loss1" in config["loss"] and "phase" not in config and "arm" not in config and "coord" not in config  # config params kept, identity keys stripped
-    assert config["split"] == {"train_pt": "train"} and "operational" not in config  # the split name and the run-management knobs stripped, the partition kept
-    assert "n_epochs" not in config and "n_chkpts" not in config  # dataset-resolved, not coord params
+    assert config["split"] == {"train-pt": "train"} and "operational" not in config  # the split name and the run-management knobs stripped, the partition kept
+    assert "n-epochs" not in config and "n-chkpts" not in config  # dataset-resolved, not coord params
     assert json.loads((tmp_path / "coord_metadata.json").read_text()) == {
         "n_crashes": {"ram": 0, "vram": 0, "other": 0},
         "horizon": {
@@ -136,60 +137,60 @@ def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
     # absence in config.json is the inert signal (the stats overrides table renders absent params
     # as '-'): every param another param renders inert must be pruned from the saved dict
 
-    # SigLIP + BCE + inv_freq + loss2 off (the fake's defaults)
+    # SigLIP + BCE + inv-freq + loss2 off (the fake's defaults)
     (tmp_path / "s1").mkdir()
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path / "s1")
     ArtifactManager.save_metadata_coord(_FakeCoordCfg())
     config = json.loads((tmp_path / "s1" / "config.json").read_text())
-    assert "clip" not in config["model"]["arch"]  # non_causal is CLIP-only
-    assert "proj_head" not in config["model"]["dropout"]["siglip"]  # arch.siglip.vis_proj_head null -> no head to drop out
-    assert "stoch_depth" in config["model"]["dropout"]["siglip"]
+    assert "clip" not in config["model"]["arch"]  # non-causal is CLIP-only
+    assert "proj-head" not in config["model"]["dropout"]["siglip"]  # arch.siglip.vis-proj-head null -> no head to drop out
+    assert "stoch-depth" in config["model"]["dropout"]["siglip"]
     assert "loss2" not in config["loss"]  # lambda 0.0
     assert "type" not in config["loss"]["blend"] and config["loss"]["unitless"] is False  # a lone target: nothing to blend
     assert "shared" not in config["loss"]["logits"]  # ... and no second term to give its own logit scalars
     assert config["loss"]["loss1"] == {"targ": "mp"}  # the InfoNCE-only tsm sub-block pruned under a BCE crit
-    assert "bce" not in config["loss"]  # targ_mass_neut is bif_bce-only
-    cls_imb = config["loss"]["wting"]["cls_imb"]
-    assert "class_bal" not in cls_imb and cls_imb["inv_freq"] == {"gamma": 0.5}  # type inv_freq
+    assert "bce" not in config["loss"]  # targ-mass-neut is bif-bce-only
+    cls_imb = config["loss"]["wting"]["cls-imb"]
+    assert "class-bal" not in cls_imb and cls_imb["inv-freq"] == {"gamma": 0.5}  # type inv-freq
     assert cls_imb["norm"] is True
     assert "freeze" in config["loss"]["logits"]["bce"]["bias"]  # SigLIP logit_bias is a real Parameter
 
-    # CLIP + InfoNCE + class_bal: the 1D path reads none of the BCE-only machinery
+    # CLIP + InfoNCE + class-bal: the 1D path reads none of the BCE-only machinery
     (tmp_path / "s2").mkdir()
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path / "s2")
     cfg = _FakeCoordCfg()
-    cfg.model["arch"] = {"model_type": "clip_vitb16", "clip": {"non_causal": True}, "siglip": {"vis_proj_head": None}}
+    cfg.model["arch"] = {"model-type": "clip-vitb16", "clip": {"non-causal": True}, "siglip": {"vis-proj-head": None}}
     cfg.loss = _full_loss_cfg(crit="xnce")
-    cfg.loss["wting"]["cls_imb"]["type"] = "class_bal"
-    cfg.loss["wting"]["cls_imb"]["norm"] = False
+    cfg.loss["wting"]["cls-imb"]["type"] = "class-bal"
+    cfg.loss["wting"]["cls-imb"]["norm"] = False
     ArtifactManager.save_metadata_coord(cfg)
     config = json.loads((tmp_path / "s2" / "config.json").read_text())
     assert "siglip" not in config["model"]["arch"] and "siglip" not in config["model"]["dropout"]
-    assert config["model"]["arch"]["clip"] == {"non_causal": True}
-    assert config["loss"]["loss1"]["xnce"] == {"tsm": {"type": "linear", "sm_scale": "pinned"}}  # xnce + mp: block live
+    assert config["model"]["arch"]["clip"] == {"non-causal": True}
+    assert config["loss"]["loss1"]["xnce"] == {"tsm": {"type": "linear", "sm-scale": "pinned"}}  # xnce + mp: block live
     wting = config["loss"]["wting"]
     assert "bce" not in wting  # BCE-only
-    assert wting["cls_imb"] == {  # inv_freq inert (type class_bal)
-        "type": "class_bal", "class_bal": {"beta": 0.9999}, "norm": False,
+    assert wting["cls-imb"] == {  # inv-freq inert (type class-bal)
+        "type": "class-bal", "class-bal": {"beta": 0.9999}, "norm": False,
     }
     assert "bias" not in config["loss"]["logits"]["bce"]  # InfoNCE carries no logit bias, whichever the family
 
-    # bif_bce: 1D per-anchor weighting, and the BCE-family blocks stay live
+    # bif-bce: 1D per-anchor weighting, and the BCE-family blocks stay live
     (tmp_path / "s4").mkdir()
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path / "s4")
     cfg = _FakeCoordCfg()
-    cfg.loss = _full_loss_cfg(crit="bif_bce")
+    cfg.loss = _full_loss_cfg(crit="bif-bce")
     ArtifactManager.save_metadata_coord(cfg)
     config = json.loads((tmp_path / "s4" / "config.json").read_text())
     assert "xnce" not in config["loss"]["loss1"]
-    assert config["loss"]["bce"] == {"targ_mass_neut": False}  # bif_bce reads it
-    assert config["loss"]["wting"]["bce"] == {"dsmr": True}  # dsmr applies to bif_bce too
+    assert config["loss"]["bce"] == {"targ-mass-neut": False}  # bif-bce reads it
+    assert config["loss"]["wting"]["bce"] == {"dsmr": True}  # dsmr applies to bif-bce too
 
     # all weight factors off -> whole wting block inert; a live blend keeps both target specs
     (tmp_path / "s3").mkdir()
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path / "s3")
     cfg = _FakeCoordCfg()
-    cfg.loss["wting"]["cls_imb"]["type"] = None
+    cfg.loss["wting"]["cls-imb"]["type"] = None
     del cfg.loss["wting"]["focal"]  # config load prunes the block when gamma = 0.0
     cfg.loss["wting"]["bce"]["dsmr"] = False
     cfg.loss["blend"]["lambda"] = 0.3
@@ -218,12 +219,12 @@ def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
     ArtifactManager.save_metadata_coord(cfg)
     config = json.loads((tmp_path / "s6" / "config.json").read_text())
     assert config["loss"]["loss1"] == {"targ": "sp"}
-    assert config["loss"]["loss2"]["xnce"] == {"tsm": {"type": "linear", "sm_scale": "pinned"}}
+    assert config["loss"]["loss2"]["xnce"] == {"tsm": {"type": "linear", "sm-scale": "pinned"}}
     assert config["loss"]["blend"]["type"] == "targ"  # a live blend under focal: the blend types differ
     assert "shared" not in config["loss"]["logits"]  # a target blend is one loss on one set of logits
-    assert config["loss"]["xnce"] == {"block_res": None}
+    assert config["loss"]["xnce"] == {"block-res": None}
 
-    # unitless: its rescale cancels cls_imb.norm's per-batch normalizer, and makes a blend's type matter
+    # unitless: its rescale cancels cls-imb.norm's per-batch normalizer, and makes a blend's type matter
     (tmp_path / "s7").mkdir()
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path / "s7")
     cfg = _FakeCoordCfg()
@@ -235,9 +236,9 @@ def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
     config = json.loads((tmp_path / "s7" / "config.json").read_text())
     assert (config["loss"]["blend"]["type"], config["loss"]["unitless"]) == ("loss", True)
     assert config["loss"]["logits"]["shared"] is True  # a live loss blend: its terms could run on separate scalars
-    assert config["loss"]["wting"]["cls_imb"] == {"type": "inv_freq", "inv_freq": {"gamma": 0.5}}
+    assert config["loss"]["wting"]["cls-imb"] == {"type": "inv-freq", "inv-freq": {"gamma": 0.5}}
 
-    # block_res is a target-dependent factor too (each term's residual is its own target's), so a
+    # block-res is a target-dependent factor too (each term's residual is its own target's), so a
     # loss blend under it keeps blend.type -- which that configuration REQUIRES, making a pruned one a
     # recorded config the trial could not be rebuilt from (utils.config.targ_dependent_loss)
     (tmp_path / "s8").mkdir()
@@ -245,14 +246,14 @@ def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
     cfg = _FakeCoordCfg()
     cfg.loss = _full_loss_cfg(crit="xnce", lambda_=0.3)
     cfg.loss["blend"]["type"] = "loss"
-    cfg.loss["xnce"]["block_res"] = "alpha_res"
+    cfg.loss["xnce"]["block-res"] = "alpha-res"
     cfg.loss["loss1"], cfg.loss["loss2"] = _targ_cfg("mp"), _targ_cfg("sp")
     del cfg.loss["wting"]["focal"]
-    cfg.loss["wting"]["cls_imb"]["type"] = None
+    cfg.loss["wting"]["cls-imb"]["type"] = None
     ArtifactManager.save_metadata_coord(cfg)
     config = json.loads((tmp_path / "s8" / "config.json").read_text())
     assert config["loss"]["blend"]["type"] == "loss"
-    assert config["loss"]["xnce"] == {"block_res": "alpha_res"}
+    assert config["loss"]["xnce"] == {"block-res": "alpha-res"}
 
 
 def test_update_campaign_time_stamps_phase_study_and_campaign_last_seen(tmp_path, monkeypatch) -> None:
@@ -300,7 +301,7 @@ def test_update_eval_appends_none_leaves_for_a_partition_without_a_loss_chunk(tm
 
 def _cfg_eval_groups(**toggles):
     """A stub config carrying just reporting.eval -- what load_base_eval_cache reads off it."""
-    eval_cfg = {"native_macro": False, "joint": False, "joint_macro": False, **toggles}
+    eval_cfg = {"native-macro": False, "joint": False, "joint-macro": False, **toggles}
     return SimpleNamespace(reporting={"eval": eval_cfg})
 
 
@@ -336,7 +337,7 @@ def test_load_base_eval_cache_misses_when_entry_lacks_an_eval_group_in_play(tmp_
     # the leaner study still reuses the richer entry
     fpath = tmp_path / "combo.pkl"
     monkeypatch.setattr(ArtifactManager, "base_eval_cache_fpath", lambda cfg: fpath)
-    scores = {"native": {"comp": {"map": {"all": "0.50"}}}, "joint_macro": {"comp": {"map": {"all": "0.40"}}}}
+    scores = {"native": {"comp": {"map": {"all": "0.50"}}}, "joint-macro": {"comp": {"map": {"all": "0.40"}}}}
     entry = {"metrics": {"scores": scores}, "projections": None, "embs": None}
     save_pickle(entry, fpath)
 
@@ -381,37 +382,37 @@ def test_save_base_eval_cache_writes_per_combo_file(tmp_path, monkeypatch) -> No
 
 
 def test_base_eval_key_normalizes_family_inert_components() -> None:
-    # non_causal is CLIP-only, vis_proj_head is SigLIP-only, and seed only enters through the random
-    # init of a linear/mlp vis_proj_head -- inert components read as None so equivalent configs
+    # non-causal is CLIP-only, vis-proj-head is SigLIP-only, and seed only enters through the random
+    # init of a linear/mlp vis-proj-head -- inert components read as None so equivalent configs
     # share one cache entry
     def cfg(model_type, non_causal=False, vis_proj_head=None, img_norm="base", train_pt="train"):
         return SimpleNamespace(
-            model={"arch": {"model_type": model_type, "clip": {"non_causal": non_causal}, "siglip": {"vis_proj_head": vis_proj_head}}},
-            dataset="cub", split={"split": "dev", "train_pt": train_pt}, img_norm=img_norm,
+            model={"arch": {"model-type": model_type, "clip": {"non-causal": non_causal}, "siglip": {"vis-proj-head": vis_proj_head}}},
+            dataset="cub", split={"split": "dev", "train-pt": train_pt}, img_norm=img_norm,
             text_template={"train": "train", "eval": "sci"}, seed=42,
         )
 
-    assert ArtifactManager.base_eval_key(cfg("siglip_vitb16")) == \
-        ("siglip_vitb16", "cub", "dev", "base", None, "sci", None, None)  # headless: seed shared
-    assert ArtifactManager.base_eval_key(cfg("siglip_vitb16", vis_proj_head="mlp")) == \
-        ("siglip_vitb16", "cub", "dev", "base", None, "sci", "mlp", 42)  # random head: seed kept
-    assert ArtifactManager.base_eval_key(cfg("clip_vitb16", non_causal=True)) == \
-        ("clip_vitb16", "cub", "dev", "base", True, "sci", None, None)
-    # non_causal true vs false are two separate cached readings
-    assert ArtifactManager.base_eval_key(cfg("clip_vitb16", non_causal=True)) != \
-        ArtifactManager.base_eval_key(cfg("clip_vitb16", non_causal=False))
+    assert ArtifactManager.base_eval_key(cfg("siglip-vitb16")) == \
+        ("siglip-vitb16", "cub", "dev", "base", None, "sci", None, None)  # headless: seed shared
+    assert ArtifactManager.base_eval_key(cfg("siglip-vitb16", vis_proj_head="mlp")) == \
+        ("siglip-vitb16", "cub", "dev", "base", None, "sci", "mlp", 42)  # random head: seed kept
+    assert ArtifactManager.base_eval_key(cfg("clip-vitb16", non_causal=True)) == \
+        ("clip-vitb16", "cub", "dev", "base", True, "sci", None, None)
+    # non-causal true vs false are two separate cached readings
+    assert ArtifactManager.base_eval_key(cfg("clip-vitb16", non_causal=True)) != \
+        ArtifactManager.base_eval_key(cfg("clip-vitb16", non_causal=False))
     # dataset-wise normalization stats are the trained-on partition's: one reading per partition, and under
     # the base model's own stats the partition does not enter
-    assert ArtifactManager.base_eval_key(cfg("clip_vitb16", img_norm="dataset")) == \
-        ("clip_vitb16", "cub", "dev", "dataset-train", False, "sci", None, None)
-    assert ArtifactManager.base_eval_key(cfg("clip_vitb16", img_norm="dataset", train_pt="trainval")) == \
-        ("clip_vitb16", "cub", "dev", "dataset-trainval", False, "sci", None, None)
-    assert ArtifactManager.base_eval_key(cfg("clip_vitb16", train_pt="trainval")) == \
-        ArtifactManager.base_eval_key(cfg("clip_vitb16"))
+    assert ArtifactManager.base_eval_key(cfg("clip-vitb16", img_norm="dataset")) == \
+        ("clip-vitb16", "cub", "dev", "dataset-train", False, "sci", None, None)
+    assert ArtifactManager.base_eval_key(cfg("clip-vitb16", img_norm="dataset", train_pt="trainval")) == \
+        ("clip-vitb16", "cub", "dev", "dataset-trainval", False, "sci", None, None)
+    assert ArtifactManager.base_eval_key(cfg("clip-vitb16", train_pt="trainval")) == \
+        ArtifactManager.base_eval_key(cfg("clip-vitb16"))
     # the combo key serializes to the flat per-combo cache filename
-    fpath = ArtifactManager.base_eval_cache_fpath(cfg("siglip_vitb16", vis_proj_head="mlp"))
+    fpath = ArtifactManager.base_eval_cache_fpath(cfg("siglip-vitb16", vis_proj_head="mlp"))
     assert fpath.parent.name == "base_eval_cache"
-    assert fpath.name == "siglip_vitb16__cub__dev__base__None__sci__mlp__42.pkl"
+    assert fpath.name == "siglip-vitb16__cub__dev__base__None__sci__mlp__42.pkl"
 
 
 def test_format_and_merge_mem_running_max() -> None:
@@ -445,7 +446,7 @@ def test_tracked_logit_scalars_keep_a_frozen_scale_and_skip_a_frozen_or_inert_bi
     tracked = TrainPipeline._tracked_logit_scalars
 
     assert tracked(_fake_pipe("bce", all_learnable)) == {"scale": "logit_scale", "logit_scale": "logit_scale", "logit_scale_grad": "logit_scale", "bias": "logit_bias"}
-    assert tracked(_fake_pipe("bif_bce", all_learnable)) == {"scale": "logit_scale", "logit_scale": "logit_scale", "logit_scale_grad": "logit_scale", "bias": "logit_bias"}
+    assert tracked(_fake_pipe("bif-bce", all_learnable)) == {"scale": "logit_scale", "logit_scale": "logit_scale", "logit_scale_grad": "logit_scale", "bias": "logit_bias"}
     assert tracked(_fake_pipe("xnce", all_learnable)) == {"scale": "logit_scale", "logit_scale": "logit_scale", "logit_scale_grad": "logit_scale"}
 
     # a frozen scale keeps its two value series -- a flat line, but the alpha its figures' bound lines and
@@ -539,7 +540,7 @@ def test_record_train_batch_curves_the_targ_hist_and_drops_the_targ_point_stats(
 
 
 def _record_pipe(recorded, block_stats):
-    # a pipeline stub for _record_train_batch: the criterion's block_res record and the tally it feeds
+    # a pipeline stub for _record_train_batch: the criterion's block-res record and the tally it feeds
     return SimpleNamespace(
         n_samps_seen=64, data=SimpleNamespace(update_train_batch=lambda n_samps_seen, **series: recorded.update(series)),
         modelw=SimpleNamespace(crit=SimpleNamespace(block_stats=block_stats)),
@@ -548,8 +549,8 @@ def _record_pipe(recorded, block_stats):
 
 
 def test_record_train_batch_records_the_block_res_record_without_the_diagnostics(capsys) -> None:
-    # loss.xnce.block_res' per-batch record (utils.loss.InfoNCECriterion.block_stats) reaches the curve
-    # series whether or not sim_targ_stats put a batch_stats dict on the batch, and its coverage is tallied for
+    # loss.xnce.block-res' per-batch record (utils.loss.InfoNCECriterion.block_stats) reaches the curve
+    # series whether or not sim-targ-stats put a batch_stats dict on the batch, and its coverage is tallied for
     # the checkpoint line (_print_block_coverage), which resets the tally
     recorded = {}
     block = {"dlogscale_correction": 0.25, "block_coverage": [[0.5, 0.25, 0.25], [1.0, 0.0, 0.0]]}
@@ -562,7 +563,7 @@ def test_record_train_batch_records_the_block_res_record_without_the_diagnostics
 
     TrainPipeline._print_block_coverage(pipe, "3/10")
     line = capsys.readouterr().out
-    assert line.startswith("[3/10] block_res coverage over 2 batches, 2 with skipped rows -- ")
+    assert line.startswith("[3/10] block-res coverage over 2 batches, 2 with skipped rows -- ")
     assert "term 0: applied 50.0%, feasible 25.0%, skipped 25.0%; term 1: applied 100.0%, feasible 0.0%, skipped 0.0%" in line
     assert pipe._block_tally == {"batches": 0, "batches_skipped": 0, "coverage": {}}
     TrainPipeline._print_block_coverage(pipe, "4/10")
@@ -581,17 +582,17 @@ def test_samps_stop_is_the_selected_checkpoint_threshold() -> None:
 
 
 def test_kill_chkpt_rounds_the_threshold_up_to_the_nearest_eval() -> None:
-    # kill_thresh is a fraction of the run; the kill check runs at the train-time eval nearest it,
-    # rounded up (ceil(kill_thresh * n_chkpts)); null turns it off
-    cfg = SimpleNamespace(n_chkpts=10, operational={"kill_thresh": None})
+    # kill-thresh is a fraction of the run; the kill check runs at the train-time eval nearest it,
+    # rounded up (ceil(kill-thresh * n_chkpts)); null turns it off
+    cfg = SimpleNamespace(n_chkpts=10, operational={"kill-thresh": None})
     assert kill_chkpt(cfg) is None
-    cfg.operational["kill_thresh"] = 0.05
+    cfg.operational["kill-thresh"] = 0.05
     assert kill_chkpt(cfg) == 1
-    cfg.operational["kill_thresh"] = 0.25
+    cfg.operational["kill-thresh"] = 0.25
     assert kill_chkpt(cfg) == 3
-    cfg.operational["kill_thresh"] = 0.3
+    cfg.operational["kill-thresh"] = 0.3
     assert kill_chkpt(cfg) == 3
-    cfg.operational["kill_thresh"] = 0.7  # 0.7 * 10 is 7.000000000000001 in floats: still eval 7, not 8
+    cfg.operational["kill-thresh"] = 0.7  # 0.7 * 10 is 7.000000000000001 in floats: still eval 7, not 8
     assert kill_chkpt(cfg) == 7
 
 
@@ -611,8 +612,8 @@ def test_deliver_base_model_fills_the_trial_dir_with_untrained_weights(tmp_path,
         n_epochs=5,
         n_chkpts=3,
         samps_per_epoch=1_000,
-        reporting={"eval": {"native_macro": False, "joint": False, "joint_macro": False},
-                   "learning_curves": {"hpsm": {"kappas": [0.0], "multimodal": False}}},
+        reporting={"eval": {"native-macro": False, "joint": False, "joint-macro": False},
+                   "learning-curves": {"hpsm": {"kappas": [0.0], "multimodal": False}}},
     )
 
     _deliver_base_model(cfg, SimpleNamespace(_unwrapped_model=model), {"ram": (1, 2), "vram": (3, 4)})
@@ -670,7 +671,7 @@ def test_rng_untouched_puts_every_generator_back() -> None:
 def test_lr_warmup_hands_the_full_base_lrs_to_the_cosine(lr_warmup) -> None:
     # the train loop's LR sequence: each batch adds B to n_samps_seen, sets the warmup LR, and steps the cosine
     # once n_samps_seen >= lr_warmup. The batch that reaches lr_warmup must run at the full base LRs (the logit
-    # scalars' group at its scalar_lr_factor), and the cosine -- whose recursive form scales its whole curve by
+    # scalars' group at its scalar-lr-factor), and the cosine -- whose recursive form scales its whole curve by
     # the LR it starts from -- must then follow its closed form from those bases
     B, n_steps, lr_init, factor = 1_024, 20, 1.0e-4, 10.0
     opt = torch.optim.AdamW([{"params": [torch.nn.Parameter(torch.zeros(1))], "lr": lr_init},
@@ -703,10 +704,10 @@ def test_lr_warmup_hands_the_full_base_lrs_to_the_cosine(lr_warmup) -> None:
 # ---- checkpoint path: a TrainPipeline carrying just the state that path touches, over a real trial dir
 
 _CHKPT_CFG = dict(campaign="cmp", study="study", phase="screen", dataset="cub", arm="sp", coord="base", idx_seed=0,
-                  split={"split": "main7", "train_pt": "train"}, n_chkpts=5, n_epochs=5, samps_per_epoch=1_000,
+                  split={"split": "main7", "train-pt": "train"}, n_chkpts=5, n_epochs=5, samps_per_epoch=1_000,
                   device=torch.device("cpu"),
-                  reporting={"plot_every": "chkpt", "learning_curves": {"hpsm": {"kappas": [0.0], "multimodal": False}},
-                             "eval": {"native_macro": False, "joint": False, "joint_macro": False}})
+                  reporting={"plot-every": "chkpt", "learning-curves": {"hpsm": {"kappas": [0.0], "multimodal": False}},
+                             "eval": {"native-macro": False, "joint": False, "joint-macro": False}})
 
 
 @pytest.fixture
@@ -796,7 +797,7 @@ def test_checkpoint_is_one_committed_generation_and_a_resume_loads_all_of_it(tri
     assert manifest["n_samps_seen"] == 1_000
     assert sorted(manifest["files"]) == ["rng_state_rank0.pt", "train_state.pt", "trial_state.pkl"]  # rank 0's state + every rank's RNG
     assert _progress(dpath_trial) == 1_000  # the metadata's progress follows the commit
-    assert len(plots) == 1  # plot_every: chkpt
+    assert len(plots) == 1  # plot-every: chkpt
 
     pipe = _launch(cfg)  # a relaunch resumes it
     assert ArtifactManager.resuming and ArtifactManager.dpath_resume == dpath_chkpt / "gen-000001"

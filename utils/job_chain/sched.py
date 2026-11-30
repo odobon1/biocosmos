@@ -234,7 +234,7 @@ class Scheduler:
         cmd = ["sbatch", "--parsable", f"--job-name={self.pool.job_name}", f"--comment={self.pool.pool_id}:{token}",
                f"--partition={_PARTITION}", f"--account={_ACCOUNT}", f"--qos={_QOS}",
                "--nodes=1", "--ntasks=1", f"--cpus-per-task={cfg.slurm['cpus']}", f"--mem={cfg.slurm['mem']}G",
-               f"--gres=gpu:{cfg.slurm['gpu']}:{cfg.slurm['n_gpus']}", f"--time={cfg.slurm['time']}", f"--signal=B:USR1@{int(config.WARNING_MARGIN_S)}",
+               f"--gres=gpu:{cfg.slurm['gpu']}:{cfg.slurm['n-gpus']}", f"--time={cfg.slurm['time']}", f"--signal=B:USR1@{int(config.WARNING_MARGIN_S)}",
                "--export=NONE", "--mail-type=NONE", "--requeue", "--open-mode=append",
                f"--output={self.pool.dpath_logs}/%j.out", f"--chdir={root}"]
         if after is not None:

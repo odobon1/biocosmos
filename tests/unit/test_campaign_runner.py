@@ -14,7 +14,7 @@ import campaign_runner as cr
 from utils import chkpt, stop
 from utils.config import load_aliases_config_dict
 from utils.config import StudyConfig
-from utils.config import group_path
+from utils.config import fmt_name_value, group_path, yaml_keys
 from utils.report import fpath_workbook
 from utils.log import PrintLog
 from utils.train import ArtifactManager
@@ -24,14 +24,15 @@ from utils.utils import load_pickle, save_json, save_pickle, update_json
 # the campaign every study of these tests is run under, unless the test is about campaigns
 _CAMP = "grp"
 
-# a single no-override coord: the degenerate no-HPO case, so a study's matrix is its arms alone
-_BASE_COORD = [[{"name": "base"}]]
+# no sweep variable: the degenerate no-HPO case -- the one no-override coord 'base' -- so a study's matrix is its
+# arms alone
+_BASE_COORD = []
 
-# the stub snapshots' reporting.eval, and the eval groups it puts in play: native (always) + joint_macro.
-# native_macro / joint are off, so no artifact of theirs may be written anywhere.
-_EVAL_TOGGLES = {"native_macro": False, "joint": False, "joint_macro": True}
-_GROUPS_ON = ("native", "joint_macro")
-_GROUPS_OFF = ("native_macro", "joint")
+# the stub snapshots' reporting.eval, and the eval groups it puts in play: native (always) + joint-macro.
+# native-macro / joint are off, so no artifact of theirs may be written anywhere.
+_EVAL_TOGGLES = {"native-macro": False, "joint": False, "joint-macro": True}
+_GROUPS_ON = ("native", "joint-macro")
+_GROUPS_OFF = ("native-macro", "joint")
 
 
 def _set_study(monkeypatch, active=True, **spec) -> None:
@@ -39,7 +40,7 @@ def _set_study(monkeypatch, active=True, **spec) -> None:
     hold (StudyConfig's fields). The runner re-reads the yaml before every trial, so calling this
     again -- between launches, or from inside a fake trial subprocess -- edits the study the way saving the
     file would."""
-    cfg = StudyConfig(active=active, baseline_overrides={}, **spec)
+    cfg = StudyConfig(active=active, baseline_overrides=[], **spec)
     monkeypatch.setattr(cr, "_load_study_config", lambda camp_name, study_name: cfg)
 
 
@@ -54,7 +55,7 @@ def _stub_kickoff_config_validation(monkeypatch):
 
 def _dpath_trial(tmp_path, cfg_dict) -> Path:
     return (tmp_path / cfg_dict["campaign"] / "_study" / cfg_dict["study"] / "_phase" / cfg_dict["phase"] / "_dataset" / cfg_dict["dataset"]
-            / "_arm" / cfg_dict["arm"] / "_coord" / cfg_dict["coord"] / "_trial" / str(cfg_dict["idx_seed"] + 1))
+            / "_arm" / cfg_dict["arm"] / "_coord" / cfg_dict["coord"] / "_trial" / str(cfg_dict["idx-seed"] + 1))
 
 
 def _commit_gen(dpath_chkpt, gen, n_samps_seen) -> None:
@@ -89,14 +90,14 @@ def _setup_completing_study(tmp_path, monkeypatch) -> list:
         "coord": "base_coord",
         "seed": 0,
         "dataset": "cub",
-        "split": {"split": "main7", "train_pt": "train"},
+        "split": {"split": "main7", "train-pt": "train"},
         "loss": {"crit": "bce", "sim": "cos", "loss1": {"targ": "sp"}},
-        "operational": {"dev": False, "del_base_eval_cache": None},
+        "operational": {"dev": False, "del-base-eval-cache": None},
     }
     monkeypatch.setattr(cr, "_load_or_create_campaign_config", lambda camp_name: {
         "train": baseline,
-        "hardware": {"max_retries": 2, "use_img_cache": False},
-        "manifold_viz": {"gif": {"frame_dur": {"short": 1500, "long": 3000}}},
+        "hardware": {"max-retries": 2, "use-img-cache": False},
+        "manifold_viz": {"gif": {"frame-dur": {"short": 1500, "long": 3000}}},
         "model_specific": {},
         "augmentation": {},
         "reporting": {"eval": _EVAL_TOGGLES},
@@ -124,30 +125,30 @@ def test_load_or_create_campaign_config_reuses_existing_file(tmp_path, monkeypat
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache"})
 
     train_a = {"campaign": "dev", "study": "dev", "split": {"split": "main7"}, "operational": {"dev": False}}
-    hw_a = {"mixed_prec": True, "prefetch_factor": 4}
-    mviz_a = {"tsne": {"perplexity": 30, "n_iter": 1000}}
+    hw_a = {"mixed-prec": True, "prefetch-factor": 4}
+    mviz_a = {"tsne": {"perplexity": 30, "n-iter": 1000}}
     ms_a = {"siglip": {"wd": 0.0, "beta2": 0.95}, "clip": {"wd": 0.2, "beta2": 0.98}}
-    ds_a = {"cub": {"n_epochs": 100}, "leps": {"n_epochs": 20}}
+    ds_a = {"cub": {"n-epochs": 100}, "leps": {"n-epochs": 20}}
     aug_a = {"hflip": False}
     rep_a = {"logging": True}
-    dev_a = {"n_epochs": 1}
+    dev_a = {"n-epochs": 1}
     ht_a = {"kernel": "bm"}
-    # param_value / universal_value keys are override VALUES (floats/ints/bools/null) -- the reload must
-    # hand them back with their types intact (_freeze_aliases / _thaw_aliases), not json-stringified
+    # param-value / universal-value keys are override VALUES (floats/ints/bools/null) -- the reload must
+    # hand them back with their types intact (utils.config.freeze_aliases / thaw_aliases), not json-stringified
     al_a = {"config": {"param": {"a": "A"},
-                       "param_value": {"lr.init": {6.0e-5: "6e-5"}, "batch_size": {2_048: "2k"}},
-                       "universal_value": {True: "T", False: "F", None: "N"}}}
+                       "param-value": {"lr.init": {6.0e-5: "6e-5"}, "batch-size": {2_048: "2k"}},
+                       "universal-value": {True: "T", False: "F", None: "N"}}}
 
     train_b = {"campaign": "changed", "study": "changed", "split": {"split": "dev"}, "operational": {"dev": False}}
-    hw_b = {"mixed_prec": False, "prefetch_factor": 2}
-    mviz_b = {"tsne": {"perplexity": 5, "n_iter": 250}}
+    hw_b = {"mixed-prec": False, "prefetch-factor": 2}
+    mviz_b = {"tsne": {"perplexity": 5, "n-iter": 250}}
     ms_b = {"siglip": {"wd": 0.1, "beta2": 0.5}, "clip": {"wd": 0.3, "beta2": 0.7}}
-    ds_b = {"cub": {"n_epochs": 5}, "leps": {"n_epochs": 2}}
+    ds_b = {"cub": {"n-epochs": 5}, "leps": {"n-epochs": 2}}
     aug_b = {"hflip": True}
     rep_b = {"logging": False}
-    dev_b = {"n_epochs": 2}
+    dev_b = {"n-epochs": 2}
     ht_b = {"kernel": "ou"}
-    al_b = {"config": {"param": {"b": "B"}, "param_value": {}, "universal_value": {}}}
+    al_b = {"config": {"param": {"b": "B"}, "param-value": {}, "universal-value": {}}}
 
     monkeypatch.setattr(cr, "load_train_config_dict", lambda: train_a)
     monkeypatch.setattr(cr, "load_hardware_config_dict", lambda: hw_a)
@@ -190,31 +191,31 @@ def test_load_or_create_campaign_config_keeps_unresolved_nulls(tmp_path, monkeyp
         "campaign": "dev",
         "study": "dev",
         "operational": {"dev": False},
-        "n_epochs": None,
-        "n_chkpts": None,
-        "model": {"arch": {"model_type": "siglip_vitb16"}},
+        "n-epochs": None,
+        "n-chkpts": None,
+        "model": {"arch": {"model-type": "siglip-vitb16"}},
         "opt": {"wd": None, "beta2": None},
     }
     monkeypatch.setattr(cr, "load_train_config_dict", lambda: train_cfg)
-    monkeypatch.setattr(cr, "load_hardware_config_dict", lambda: {"max_retries": 2, "use_img_cache": False})
+    monkeypatch.setattr(cr, "load_hardware_config_dict", lambda: {"max-retries": 2, "use-img-cache": False})
     monkeypatch.setattr(cr, "load_manifold_viz_trial_config_dict", lambda: {})
     monkeypatch.setattr(cr, "load_model_specific_config_dict", lambda: {"siglip": {"wd": 0.0, "beta2": 0.95}})
-    monkeypatch.setattr(cr, "load_dataset_specific_config_dict", lambda: {"cub": {"n_epochs": 100, "n_chkpts": 50}})
+    monkeypatch.setattr(cr, "load_dataset_specific_config_dict", lambda: {"cub": {"n-epochs": 100, "n-chkpts": 50}})
     monkeypatch.setattr(cr, "load_augmentation_config_dict", lambda: {})
     monkeypatch.setattr(cr, "load_reporting_config_dict", lambda: {})
     monkeypatch.setattr(cr, "load_dev_config_dict", lambda: {})
     monkeypatch.setattr(cr, "load_htargs_config_dict", lambda: {})
-    monkeypatch.setattr(cr, "load_aliases_config_dict", lambda: {"config": {"param_value": {}, "universal_value": {}}})
+    monkeypatch.setattr(cr, "load_aliases_config_dict", lambda: {"config": {"param-value": {}, "universal-value": {}}})
 
     snapshot = cr._load_or_create_campaign_config(_CAMP)
 
     # model-family and dataset-specific defaults are NOT resolved into the train snapshot -- they stay
-    # null so a per-arm/coord model.arch.model_type override / the trial's dataset can pick up the matching
+    # null so a per-arm/coord model.arch.model-type override / the trial's dataset can pick up the matching
     # value per trial (resolution happens in the trial, from the model_specific/dataset_specific snapshots).
     assert snapshot["train"]["opt"]["wd"] is None
     assert snapshot["train"]["opt"]["beta2"] is None
-    assert snapshot["train"]["n_epochs"] is None
-    assert snapshot["train"]["n_chkpts"] is None
+    assert snapshot["train"]["n-epochs"] is None
+    assert snapshot["train"]["n-chkpts"] is None
 
 
 def _stub_campaign_config(monkeypatch, hardware=None, manifold_viz=None, train_extra=None) -> dict:
@@ -226,15 +227,15 @@ def _stub_campaign_config(monkeypatch, hardware=None, manifold_viz=None, train_e
         "coord": "base_coord",
         "seed": 0,
         "dataset": "cub",
-        "split": {"split": "main7", "train_pt": "train"},
+        "split": {"split": "main7", "train-pt": "train"},
         "loss": {"crit": "bce", "sim": "cos", "loss1": {"targ": "sp"}},
-        "operational": {"dev": False, "del_base_eval_cache": None},
+        "operational": {"dev": False, "del-base-eval-cache": None},
         **(train_extra or {}),
     }
     monkeypatch.setattr(cr, "_load_or_create_campaign_config", lambda camp_name: {
         "train": baseline,
-        "hardware": hardware or {"max_retries": 2, "use_img_cache": False},
-        "manifold_viz": manifold_viz or {"gif": {"frame_dur": {"short": 1500, "long": 3000}}},
+        "hardware": hardware or {"max-retries": 2, "use-img-cache": False},
+        "manifold_viz": manifold_viz or {"gif": {"frame-dur": {"short": 1500, "long": 3000}}},
         "model_specific": {},
         "augmentation": {},
         "reporting": {"eval": _EVAL_TOGGLES},
@@ -271,7 +272,7 @@ def test_run_study_matrix(tmp_path, monkeypatch) -> None:
             {"loss.loss1.targ": "sp", "name": "sp"},
             {"loss.loss1.targ": "phylo", "name": "hp"},
         ]],
-        hpo_coords=[[{"lr.init": [2.0e-5, 2.0e-6]}]],
+        hpo_coords=[{"lr.init": [2.0e-5, 2.0e-6]}],
     )
     cr.run_study(_CAMP, "cmp_b", None)
 
@@ -282,19 +283,21 @@ def test_run_study_matrix(tmp_path, monkeypatch) -> None:
         for seed in (42, 43)
         for dataset in ("cub", "leps")
         for arm, targ in (("sp", "sp"), ("hp", "phylo"))
-        for coord, lr in (("LR-2e-5", 2.0e-5), ("LR-2e-6", 2.0e-6))
+        for coord, lr in (("LR--2e-5", 2.0e-5), ("LR--2e-6", 2.0e-6))
     }
     # seed-major, then dataset, arm, coord (the inner loop) -- the cycle order the stats levels key off
     assert scheduled[:4] == [
-        (42, "cub", "sp", "LR-2e-5", "sp", 2.0e-5),
-        (42, "cub", "sp", "LR-2e-6", "sp", 2.0e-6),
-        (42, "cub", "hp", "LR-2e-5", "phylo", 2.0e-5),
-        (42, "cub", "hp", "LR-2e-6", "phylo", 2.0e-6),
+        (42, "cub", "sp", "LR--2e-5", "sp", 2.0e-5),
+        (42, "cub", "sp", "LR--2e-6", "sp", 2.0e-6),
+        (42, "cub", "hp", "LR--2e-5", "phylo", 2.0e-5),
+        (42, "cub", "hp", "LR--2e-6", "phylo", 2.0e-6),
     ]
     assert scheduled[4][1] == "leps" and scheduled[8][0] == 43
 
     meta = json.loads((tmp_path / _CAMP / "_study" / "cmp_b" / "_phase" / "screen" / "phase_metadata.json").read_text())
-    assert meta["matrix"] == {d: {a: ["LR-2e-5", "LR-2e-6"] for a in ("sp", "hp")} for d in ("cub", "leps")}
+    assert meta["matrix"] == {d: {a: ["LR--2e-5", "LR--2e-6"] for a in ("sp", "hp")} for d in ("cub", "leps")}
+    # the planned coords' overrides ride along, launched or not: the hpo2d tables grid over these (report._render_hpo2d_tables)
+    assert meta["coords"] == {"LR--2e-5": {"lr.init": 2.0e-5}, "LR--2e-6": {"lr.init": 2.0e-6}}
 
 
 def test_run_study_raises_on_arm_coord_key_collision_before_side_effects(tmp_path, monkeypatch) -> None:
@@ -302,13 +305,13 @@ def test_run_study_raises_on_arm_coord_key_collision_before_side_effects(tmp_pat
     # any filesystem side effect (no campaign dir, let alone the study's)
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache"})
 
-    with pytest.raises(ValueError, match=r"loss1\.targ.*appear in both ablation_arms and hpo_coords"):
+    with pytest.raises(ValueError, match=r"loss1\.targ.*appear in both ablation-arms and hpo-coords"):
         _set_study(
             monkeypatch,
             n_trials_screen=1, n_trials_refine=None, trainval=False,
             datasets=("cub",),
             ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]],
-            hpo_coords=[[{"loss.loss1.targ": "mp", "name": "mp"}]],
+            hpo_coords=[{"loss.loss1.targ": ["mp"]}],
         )
         cr.run_study(_CAMP, "cmp_collide", None)
 
@@ -333,11 +336,11 @@ def test_run_study_writes_split_overrides(tmp_path, monkeypatch) -> None:
         n_trials_screen=1, n_trials_refine=None, trainval=False,
         datasets=("cub",),
         ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]],
-        hpo_coords=[[{"lr.init": 2.0e-5, "name": "lr"}]],
+        hpo_coords=[{"lr.init": [2.0e-5]}],
     )
     cr.run_study(_CAMP, "cmp_c", None)
 
-    fpath = tmp_path / _CAMP / "_study" / "cmp_c" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "lr" / "overrides.json"
+    fpath = tmp_path / _CAMP / "_study" / "cmp_c" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "LR--2e-5" / "overrides.json"
     assert fpath.exists()
     with open(fpath) as f:
         assert json.load(f) == {"arm": {"loss.loss1.targ": "sp"}, "coord": {"lr.init": 2.0e-5}, "baseline": {}}
@@ -346,8 +349,8 @@ def test_run_study_writes_split_overrides(tmp_path, monkeypatch) -> None:
 
 
 def test_write_overrides_keeps_declaration_order(tmp_path) -> None:
-    # each side's keys land in the order the study yaml declares them (the payload order _expand_combo_groups builds,
-    # combo groups first to last), not sorted: the arm's hpo2d tables take their axes off the coord side's two keys
+    # each side's keys land in the order the study yaml declares them (the payload order _expand_combo_groups /
+    # _expand_hpo_coords build), not sorted
     cr._write_overrides(tmp_path, {"loss.loss1.targ": "sp"}, {"lr.init": 2.0e-5, "loss.logits.scale.init": 4}, {})
 
     assert list(json.loads((tmp_path / "overrides.json").read_text())["coord"]) == ["lr.init", "loss.logits.scale.init"]
@@ -511,7 +514,7 @@ _ARM_SP = [[{"loss.loss1.targ": "sp", "name": "sp"}]]
 
 
 def _setup_replan_with_render_inflight(tmp_path, monkeypatch, coords_after) -> tuple:
-    """Wire a one-arm study on coord cA whose trial leaves a manifold cache (so its render spawns) and,
+    """Wire a one-arm study on coord loss.sim--cos whose trial leaves a manifold cache (so its render spawns) and,
     from inside its fake subprocess, edits the study yaml to plan `coords_after` -- the runner sees the edit
     at its next re-read, with that render in flight. Returns (fake render, _kill_render calls, the coords
     launched)."""
@@ -547,7 +550,7 @@ def _setup_replan_with_render_inflight(tmp_path, monkeypatch, coords_after) -> t
 
     monkeypatch.setattr(cr, "_run_trial_subprocess", _fake_run_trial_subprocess)
     _set_study(monkeypatch, n_trials_screen=1, n_trials_refine=None, trainval=False,
-                 datasets=("cub",), ablation_arms=_ARM_SP, hpo_coords=[[{"name": "cA"}]])
+                 datasets=("cub",), ablation_arms=_ARM_SP, hpo_coords=[{"loss.sim": ["cos"]}])
     return fake, kills, scheduled
 
 
@@ -557,14 +560,14 @@ def test_replan_spares_the_render_of_a_kept_trial(tmp_path, monkeypatch) -> None
     # idled the GPUs for the render's duration (~1.5 h on leps), tripping the cluster's 1-hour
     # 0%-utilization cancellation
     fake, kills, scheduled = _setup_replan_with_render_inflight(
-        tmp_path, monkeypatch, coords_after=[[{"name": "cA"}, {"name": "cB"}]])
+        tmp_path, monkeypatch, coords_after=[{"loss.sim": ["cos", "geo"]}])
     completed, render_proc = cr.run_study(_CAMP, "cmp_keep", None)
 
     assert completed is True
-    assert scheduled == ["cA", "cB"]  # the added coord ran after the re-plan
+    assert scheduled == ["loss.sim--cos", "loss.sim--geo"]  # the added coord ran after the re-plan
     assert kills == [] and fake.waited is False  # the render rode through the re-plan untouched
     dpath_coords = tmp_path / _CAMP / "_study" / "cmp_keep" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "_coord"
-    assert (dpath_coords / "cA").exists()
+    assert (dpath_coords / "loss.sim--cos").exists()
 
 
 def test_replan_kills_the_render_of_a_pruned_trial(tmp_path, monkeypatch) -> None:
@@ -572,15 +575,15 @@ def test_replan_kills_the_render_of_a_pruned_trial(tmp_path, monkeypatch) -> Non
     # waiting it out: its output is deleted with the dir anyway, and the blocking wait idled the GPUs past
     # the 1-hour watchdog
     fake, kills, scheduled = _setup_replan_with_render_inflight(
-        tmp_path, monkeypatch, coords_after=[[{"name": "cB"}]])
+        tmp_path, monkeypatch, coords_after=[{"loss.sim": ["geo"]}])
     completed, render_proc = cr.run_study(_CAMP, "cmp_prune", None)
 
     assert completed is True
-    assert scheduled == ["cA", "cB"]
+    assert scheduled == ["loss.sim--cos", "loss.sim--geo"]
     assert kills == [fake] and fake.waited is False  # killed, never block-waited
     dpath_coords = tmp_path / _CAMP / "_study" / "cmp_prune" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "_coord"
-    assert not (dpath_coords / "cA").exists()  # the pruned coord's tree went with it
-    assert (dpath_coords / "cB").exists()
+    assert not (dpath_coords / "loss.sim--cos").exists()  # the pruned coord's tree went with it
+    assert (dpath_coords / "loss.sim--geo").exists()
 
 
 def test_a_relaunch_leaves_its_own_inflight_render_to_finish(tmp_path, monkeypatch) -> None:
@@ -701,7 +704,7 @@ def test_run_study_renders_tables_at_exit(tmp_path, monkeypatch, interrupted: bo
     # to the end (a trial that never succeeds) or was interrupted
     monkeypatch.setattr(cr, "SEED0", 42)
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache"})
-    _stub_campaign_config(monkeypatch, hardware={"max_retries": 0, "use_img_cache": False})
+    _stub_campaign_config(monkeypatch, hardware={"max-retries": 0, "use-img-cache": False})
 
     def _fake_run_trial_subprocess(cfg_dict: dict, spare_render_pid=None):
         if interrupted:
@@ -732,7 +735,7 @@ def test_run_study_renders_tables_at_exit(tmp_path, monkeypatch, interrupted: bo
 def test_run_study_del_base_eval_cache_campaign_deletes_only_at_the_campaigns_creation(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(cr, "SEED0", 42)
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache", "root": tmp_path / "root"})
-    _stub_campaign_config(monkeypatch, train_extra={"operational": {"dev": False, "del_base_eval_cache": "campaign"}})
+    _stub_campaign_config(monkeypatch, train_extra={"operational": {"dev": False, "del-base-eval-cache": "campaign"}})
 
     dpath_cache = tmp_path / "root" / "base_eval_cache"
     dpath_cache.mkdir(parents=True)
@@ -763,7 +766,7 @@ def test_run_study_del_base_eval_cache_campaign_survives_the_campaigns_other_stu
     # built. Another campaign's first launch is one
     monkeypatch.setattr(cr, "SEED0", 42)
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache", "root": tmp_path / "root"})
-    _stub_campaign_config(monkeypatch, train_extra={"operational": {"dev": False, "del_base_eval_cache": "campaign"}})
+    _stub_campaign_config(monkeypatch, train_extra={"operational": {"dev": False, "del-base-eval-cache": "campaign"}})
 
     dpath_cache = tmp_path / "root" / "base_eval_cache"
     dpath_cache.mkdir(parents=True)
@@ -800,7 +803,7 @@ def test_run_study_freezes_the_config_once_per_campaign(tmp_path, monkeypatch) -
     monkeypatch.setattr(cr, "_load_or_create_campaign_config", real_loader)
 
     def _live_config(n_epochs: int) -> None:
-        monkeypatch.setattr(cr, "load_train_config_dict", lambda: {**live["train"], "n_epochs": n_epochs})
+        monkeypatch.setattr(cr, "load_train_config_dict", lambda: {**live["train"], "n-epochs": n_epochs})
         for key, loader in (("hardware", "load_hardware_config_dict"), ("manifold_viz", "load_manifold_viz_trial_config_dict"),
                             ("model_specific", "load_model_specific_config_dict"), ("dataset_specific", "load_dataset_specific_config_dict"),
                             ("augmentation", "load_augmentation_config_dict"), ("reporting", "load_reporting_config_dict"),
@@ -810,7 +813,7 @@ def test_run_study_freezes_the_config_once_per_campaign(tmp_path, monkeypatch) -
     fake_ok, trained_under = cr._run_trial_subprocess, []
 
     def _record(cfg_dict: dict, spare_render_pid=None):
-        trained_under.append((cfg_dict["campaign"], cfg_dict["study"], cfg_dict["n_epochs"]))
+        trained_under.append((cfg_dict["campaign"], cfg_dict["study"], cfg_dict["n-epochs"]))
         fake_ok(cfg_dict, spare_render_pid)
 
     monkeypatch.setattr(cr, "_run_trial_subprocess", _record)
@@ -823,15 +826,15 @@ def test_run_study_freezes_the_config_once_per_campaign(tmp_path, monkeypatch) -
     cr.run_study("grp_other", "cmp_frozen_one", None)
 
     assert trained_under == [(_CAMP, "cmp_frozen_one", 5), (_CAMP, "cmp_frozen_two", 5), ("grp_other", "cmp_frozen_one", 9)]
-    assert json.loads((tmp_path / _CAMP / "cfg_baseline.json").read_text())["train"]["n_epochs"] == 5
-    assert json.loads((tmp_path / "grp_other" / "cfg_baseline.json").read_text())["train"]["n_epochs"] == 9
+    assert json.loads((tmp_path / _CAMP / "cfg_baseline.json").read_text())["train"]["n-epochs"] == 5
+    assert json.loads((tmp_path / "grp_other" / "cfg_baseline.json").read_text())["train"]["n-epochs"] == 9
     assert not list(tmp_path.glob("*/_study/*/cfg_baseline.json"))  # the campaign's alone: no study holds one
 
 
 def test_run_study_del_base_eval_cache_trial_deletes_before_each_trial(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(cr, "SEED0", 42)
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache", "root": tmp_path / "root"})
-    _stub_campaign_config(monkeypatch, train_extra={"operational": {"dev": False, "del_base_eval_cache": "trial"}})
+    _stub_campaign_config(monkeypatch, train_extra={"operational": {"dev": False, "del-base-eval-cache": "trial"}})
 
     dpath_cache = tmp_path / "root" / "base_eval_cache"
     dpath_cache.mkdir(parents=True)
@@ -941,7 +944,7 @@ def test_run_study_invalid_config_fails_at_kickoff(tmp_path, monkeypatch) -> Non
 
     def _fake_get_config_train(cfg_dict):
         if cfg_dict["arm"] == "bad":
-            raise ValueError("batch_size (1024) must be an exact multiple of world_size (2) x hardware.loss_chunk_size (1024)")
+            raise ValueError("batch-size (1024) must be an exact multiple of world_size (2) x hardware.loss-chunk-size (1024)")
 
     monkeypatch.setattr(cr, "get_config_train", _fake_get_config_train)
 
@@ -1390,7 +1393,7 @@ def test_shared_metadata_loses_no_update_to_concurrent_writers(tmp_path) -> None
 
 
 def test_expand_combo_groups_raises_on_duplicate_names() -> None:
-    with pytest.raises(ValueError, match="Duplicate hpo_coords name"):
+    with pytest.raises(ValueError, match="Duplicate ablation-arms name"):
         cr._expand_combo_groups(
             [
                 [
@@ -1398,16 +1401,39 @@ def test_expand_combo_groups_raises_on_duplicate_names() -> None:
                     {"loss.loss1.targ": "phylo", "name": "dup"},
                 ]
             ],
-            "hpo_coords",
+            "ablation-arms",
         )
 
 
 def test_expand_combo_groups_rejects_empty_list() -> None:
     # zero combo groups would expand to one nameless member (an empty Cartesian product), whose dir
-    # name would vanish from the artifact path -- a no-HPO study spells its single coord out instead
-    with pytest.raises(ValueError, match="hpo_coords must list at least one combo group"):
-        cr._expand_combo_groups([], "hpo_coords")
-    assert cr._expand_combo_groups(_BASE_COORD, "hpo_coords") == [("base", {})]
+    # name would vanish from the artifact path
+    with pytest.raises(ValueError, match="ablation-arms must list at least one combo group"):
+        cr._expand_combo_groups([], "ablation-arms")
+
+
+def test_expand_hpo_coords_crosses_the_variables_into_a_full_grid() -> None:
+    # hpo-coords is a flat list of sweep variables, each one key assigned its list of values: the coords are their
+    # Cartesian product, the first-listed variable varying slowest, each named by its (aliased) 'key--value' pairs in
+    # the yaml's order -- floats reading like the YAML that declared them (7e-06 -> '7.0e-6') -- and carrying its
+    # overrides in that order too. A one-value variable is pinned: in every coord's name and overrides
+    coords = cr._expand_hpo_coords([{"lr.init": [7.0e-6, 2.0e-4]}, {"loss.logits.scale.init": [10.0, 100.0]}, {"batch-size": [2048]}])
+    assert [name for name, _ in coords] == [
+        "LR--7.0e-6_Alpha--10.0_BS--2k", "LR--7.0e-6_Alpha--100.0_BS--2k", "LR--2e-4_Alpha--10.0_BS--2k", "LR--2e-4_Alpha--100.0_BS--2k",
+    ]
+    assert list(dict(coords)["LR--2e-4_Alpha--100.0_BS--2k"].items()) == [("lr.init", 2.0e-4), ("loss.logits.scale.init", 100.0), ("batch-size", 2048)]
+    assert cr._expand_hpo_coords([{"loss.sim": ["cos", "geo"]}]) == [("loss.sim--cos", {"loss.sim": "cos"}), ("loss.sim--geo", {"loss.sim": "geo"})]
+
+
+def test_expand_hpo_coords_empty_list_is_the_base_coord() -> None:
+    # no sweep variable: the one coord 'base', with no overrides -- a named dir for the no-HPO study's trials
+    assert cr._expand_hpo_coords(_BASE_COORD) == [("base", {})]
+
+
+def test_expand_hpo_coords_raises_on_duplicate_names() -> None:
+    # a value listed twice would give two coords one name -- one dir
+    with pytest.raises(ValueError, match="Duplicate hpo-coords name: LR--2e-5_loss.sim--cos"):
+        cr._expand_hpo_coords([{"lr.init": [2.0e-5, 2.0e-5]}, {"loss.sim": ["cos"]}])
 
 
 def test_expand_combo_groups_single_combo_group_unchanged() -> None:
@@ -1419,7 +1445,7 @@ def test_expand_combo_groups_single_combo_group_unchanged() -> None:
                 {"loss.loss1.targ": "sp", "name": "sp"},
             ]
         ],
-        "ablation_arms",
+        "ablation-arms",
     )
     assert members == [
         ("hp", {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo"}),
@@ -1428,7 +1454,7 @@ def test_expand_combo_groups_single_combo_group_unchanged() -> None:
 
 
 def test_expand_combo_groups_derives_name_from_overrides_when_omitted() -> None:
-    # an item without a 'name' is named by its overrides: 'key-value' pairs joined by '_', with
+    # an item without a 'name' is named by its overrides: 'key--value' pairs joined by '_', with
     # keys/values mapped through CFG_PARAM_ALIASES / CFG_PARAM_VALUE_ALIASES when an alias exists
     # (e.g. loss.blend.lambda -> Lambda, mp -> MP) and anything unaliased passing through verbatim
     members = cr._expand_combo_groups(
@@ -1440,13 +1466,13 @@ def test_expand_combo_groups_derives_name_from_overrides_when_omitted() -> None:
                 {"loss.sim": "geo"},
             ]
         ],
-        "ablation_arms",
+        "ablation-arms",
     )
     assert members == [
-        ("Lambda-0.3_Targ2-hp", {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo"}),
-        ("Targ-MP", {"loss.loss1.targ": "mp"}),
+        ("Lambda--0.3_Targ2--hp", {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo"}),
+        ("Targ--MP", {"loss.loss1.targ": "mp"}),
         ("sp", {"loss.loss1.targ": "sp"}),
-        ("loss.sim-geo", {"loss.sim": "geo"}),
+        ("loss.sim--geo", {"loss.sim": "geo"}),
     ]
 
 
@@ -1457,39 +1483,39 @@ def test_expand_combo_groups_universal_value_aliases() -> None:
     members = cr._expand_combo_groups(
         [
             [
-                {"htarg.shuffle": True, "chain_floor": None},
+                {"htarg.shuffle": True, "chain-floor": None},
                 {"htarg.shuffle": False},
                 {"loss.blend.lambda": 0.0},
                 {"loss.blend.lambda": 1.0},
             ]
         ],
-        "ablation_arms",
+        "ablation-arms",
     )
     assert [name for name, _ in members] == [
-        "htarg.shuffle-T_chain_floor-N",
-        "htarg.shuffle-F",
-        "Lambda-0.0",
-        "Lambda-1.0",
+        "htarg.shuffle--T_chain-floor--N",
+        "htarg.shuffle--F",
+        "Lambda--0.0",
+        "Lambda--1.0",
     ]
 
 
 def test_expand_combo_groups_combo_list_expands_item_and_appends_to_name() -> None:
     # a list-valued override is a combo list: the item expands to one member per list value, the
-    # (aliased) 'key-value' pair appended to the explicit 'name'
+    # (aliased) 'key--value' pair appended to the explicit 'name'
     members = cr._expand_combo_groups(
         [
             [
-                {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch_size": [1024, 2048], "name": "hp"},
-                {"loss.loss1.targ": "mp", "batch_size": [1024, 2048], "name": "mp"},
+                {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch-size": [1024, 2048], "name": "hp"},
+                {"loss.loss1.targ": "mp", "batch-size": [1024, 2048], "name": "mp"},
             ]
         ],
-        "ablation_arms",
+        "ablation-arms",
     )
     assert members == [
-        ("hp_BS-1k", {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch_size": 1024}),
-        ("hp_BS-2k", {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch_size": 2048}),
-        ("mp_BS-1k", {"loss.loss1.targ": "mp", "batch_size": 1024}),
-        ("mp_BS-2k", {"loss.loss1.targ": "mp", "batch_size": 2048}),
+        ("hp_BS--1k", {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch-size": 1024}),
+        ("hp_BS--2k", {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch-size": 2048}),
+        ("mp_BS--1k", {"loss.loss1.targ": "mp", "batch-size": 1024}),
+        ("mp_BS--2k", {"loss.loss1.targ": "mp", "batch-size": 2048}),
     ]
 
 
@@ -1498,18 +1524,18 @@ def test_fmt_name_value_floats_read_like_yaml() -> None:
     # kept, the exponent unpadded) -- including the 1e-4 .. 1e-2 band Python itself renders as decimals
     # (0.0002 -> '0.0002'), so an LR sweep reads uniformly; larger floats, zero, ints and strings pass
     # through str()
-    assert cr.fmt_name_value(2.0e-4) == "2.0e-4"
-    assert cr.fmt_name_value(7e-06) == "7.0e-6"
-    assert cr.fmt_name_value(1.131e-4) == "1.131e-4"
-    assert cr.fmt_name_value(2.828e-5) == "2.828e-5"
-    assert cr.fmt_name_value(1.0e-3) == "1.0e-3"
-    assert cr.fmt_name_value(-2.0e-4) == "-2.0e-4"
-    assert cr.fmt_name_value(0.01) == "0.01"
-    assert cr.fmt_name_value(0.05) == "0.05"
-    assert cr.fmt_name_value(0.3) == "0.3"
-    assert cr.fmt_name_value(0.0) == "0.0"
-    assert cr.fmt_name_value(2048) == "2048"
-    assert cr.fmt_name_value("sp") == "sp"
+    assert fmt_name_value(2.0e-4) == "2.0e-4"
+    assert fmt_name_value(7e-06) == "7.0e-6"
+    assert fmt_name_value(1.131e-4) == "1.131e-4"
+    assert fmt_name_value(2.828e-5) == "2.828e-5"
+    assert fmt_name_value(1.0e-3) == "1.0e-3"
+    assert fmt_name_value(-2.0e-4) == "-2.0e-4"
+    assert fmt_name_value(0.01) == "0.01"
+    assert fmt_name_value(0.05) == "0.05"
+    assert fmt_name_value(0.3) == "0.3"
+    assert fmt_name_value(0.0) == "0.0"
+    assert fmt_name_value(2048) == "2048"
+    assert fmt_name_value("sp") == "sp"
 
 
 def test_expand_combo_groups_multiple_combo_lists_cross_within_item() -> None:
@@ -1519,36 +1545,27 @@ def test_expand_combo_groups_multiple_combo_lists_cross_within_item() -> None:
     members = cr._expand_combo_groups(
         [
             [
-                {"loss.blend.lambda": 0.3, "batch_size": [1024, 2048], "lr.init": [7.0e-6, 2.0e-4], "name": "hp"},
+                {"loss.blend.lambda": 0.3, "batch-size": [1024, 2048], "lr.init": [7.0e-6, 2.0e-4], "name": "hp"},
             ]
         ],
-        "hpo_coords",
+        "ablation-arms",
     )
     assert [name for name, _ in members] == [
-        "hp_BS-1k_LR-7.0e-6",
-        "hp_BS-1k_LR-2e-4",
-        "hp_BS-2k_LR-7.0e-6",
-        "hp_BS-2k_LR-2e-4",
+        "hp_BS--1k_LR--7.0e-6",
+        "hp_BS--1k_LR--2e-4",
+        "hp_BS--2k_LR--7.0e-6",
+        "hp_BS--2k_LR--2e-4",
     ]
-    assert dict(members)["hp_BS-2k_LR-2e-4"] == {"loss.blend.lambda": 0.3, "batch_size": 2048, "lr.init": 2.0e-4}
+    assert dict(members)["hp_BS--2k_LR--2e-4"] == {"loss.blend.lambda": 0.3, "batch-size": 2048, "lr.init": 2.0e-4}
 
 
 def test_expand_combo_groups_combo_list_in_unnamed_item_folds_into_derived_name() -> None:
-    # in an unnamed item the expanded value is named like any other override, in declared position --
-    # the dev_new.yaml shape: unnamed combo-list items, one per combo group, crossing into a coord grid
-    members = cr._expand_combo_groups([[{"loss.loss1.targ": "mp", "batch_size": [1024, 2048]}]], "ablation_arms")
+    # in an unnamed item the expanded value is named like any other override, in declared position
+    members = cr._expand_combo_groups([[{"loss.loss1.targ": "mp", "batch-size": [1024, 2048]}]], "ablation-arms")
     assert members == [
-        ("Targ-MP_BS-1k", {"loss.loss1.targ": "mp", "batch_size": 1024}),
-        ("Targ-MP_BS-2k", {"loss.loss1.targ": "mp", "batch_size": 2048}),
+        ("Targ--MP_BS--1k", {"loss.loss1.targ": "mp", "batch-size": 1024}),
+        ("Targ--MP_BS--2k", {"loss.loss1.targ": "mp", "batch-size": 2048}),
     ]
-    coords = cr._expand_combo_groups(
-        [[{"lr.init": [2.0e-6, 2.0e-5]}], [{"loss.logits.scale.init": [10.0, 100.0]}]],
-        "hpo_coords",
-    )
-    assert [name for name, _ in coords] == [
-        "LR-2e-6_Alpha-10.0", "LR-2e-6_Alpha-100.0", "LR-2e-5_Alpha-10.0", "LR-2e-5_Alpha-100.0",
-    ]
-    assert dict(coords)["LR-2e-5_Alpha-100.0"] == {"lr.init": 2.0e-5, "loss.logits.scale.init": 100.0}
 
 
 def test_expand_combo_groups_derived_and_explicit_names_join_across_combo_groups() -> None:
@@ -1560,19 +1577,19 @@ def test_expand_combo_groups_derived_and_explicit_names_join_across_combo_groups
                 {"loss.loss1.targ": "mp"},
             ],
             [
-                {"batch_size": 2048, "name": "2k"},
-                {"batch_size": 1024},
+                {"batch-size": 2048, "name": "2k"},
+                {"batch-size": 1024},
             ],
         ],
-        "ablation_arms",
+        "ablation-arms",
     )
 
     assert len(members) == 4
     assert dict(members) == {
-        "hp_2k": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch_size": 2048},
-        "hp_BS-1k": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch_size": 1024},
-        "Targ-MP_2k": {"loss.loss1.targ": "mp", "batch_size": 2048},
-        "Targ-MP_BS-1k": {"loss.loss1.targ": "mp", "batch_size": 1024},
+        "hp_2k": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch-size": 2048},
+        "hp_BS--1k": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch-size": 1024},
+        "Targ--MP_2k": {"loss.loss1.targ": "mp", "batch-size": 2048},
+        "Targ--MP_BS--1k": {"loss.loss1.targ": "mp", "batch-size": 1024},
     }
 
 
@@ -1585,19 +1602,19 @@ def test_expand_combo_groups_cartesian_product_merges_and_joins_names() -> None:
                 {"loss.loss1.targ": "mp", "name": "mp"},
             ],
             [
-                {"batch_size": 2048, "name": "2k"},
-                {"batch_size": 1024, "name": "1k"},
+                {"batch-size": 2048, "name": "2k"},
+                {"batch-size": 1024, "name": "1k"},
             ],
         ],
-        "ablation_arms",
+        "ablation-arms",
     )
 
     assert len(members) == 4
     assert dict(members) == {
-        "hp_2k": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch_size": 2048},
-        "hp_1k": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch_size": 1024},
-        "mp_2k": {"loss.loss1.targ": "mp", "batch_size": 2048},
-        "mp_1k": {"loss.loss1.targ": "mp", "batch_size": 1024},
+        "hp_2k": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch-size": 2048},
+        "hp_1k": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch-size": 1024},
+        "mp_2k": {"loss.loss1.targ": "mp", "batch-size": 2048},
+        "mp_1k": {"loss.loss1.targ": "mp", "batch-size": 1024},
     }
 
 
@@ -1608,7 +1625,7 @@ def test_expand_combo_groups_generalizes_to_three_combo_groups() -> None:
             [{"b": 1, "name": "p"}, {"b": 2, "name": "q"}],
             [{"c": 1, "name": "m"}, {"c": 2, "name": "n"}],
         ],
-        "ablation_arms",
+        "ablation-arms",
     )
 
     assert len(members) == 8
@@ -1621,7 +1638,7 @@ def test_expand_combo_groups_generalizes_to_three_combo_groups() -> None:
 
 def test_expand_combo_groups_raises_on_cross_combo_group_key_collision() -> None:
     # the same override key appears in two combo groups -> two values would fight to define it when merged
-    with pytest.raises(ValueError, match="ablation_arms key.*collide between combo groups"):
+    with pytest.raises(ValueError, match="ablation-arms key.*collide between combo groups"):
         cr._expand_combo_groups(
             [
                 [
@@ -1633,24 +1650,24 @@ def test_expand_combo_groups_raises_on_cross_combo_group_key_collision() -> None
                     {"loss.loss1.targ": "mp", "name": "sw2"},
                 ],
             ],
-            "ablation_arms",
+            "ablation-arms",
         )
 
 
 def test_expand_matrix_raises_on_arm_coord_key_collision() -> None:
-    # arms and coords are one override space: a key in an arm combo group and a coord combo group collides
-    # exactly like one shared between two combo groups of the same list
-    with pytest.raises(ValueError, match=r"batch_size.*appear in both ablation_arms and hpo_coords"):
+    # arms and coords are one override space: a key in an arm combo group that is also a coord variable collides
+    # exactly like one shared between two combo groups of the arms' list
+    with pytest.raises(ValueError, match=r"batch-size.*appear in both ablation-arms and hpo-coords"):
         cr._expand_matrix(
-            [[{"loss.loss1.targ": "mp", "batch_size": 2048, "name": "mp"}]],
-            [[{"batch_size": [1024, 2048]}]],
+            [[{"loss.loss1.targ": "mp", "batch-size": 2048, "name": "mp"}]],
+            [{"batch-size": [1024, 2048]}],
         )
     arms, coords = cr._expand_matrix(
         [[{"loss.loss1.targ": "mp", "name": "mp"}, {"loss.loss1.targ": "sp", "name": "sp"}]],
-        [[{"batch_size": [1024, 2048]}]],
+        [{"batch-size": [1024, 2048]}],
     )
     assert arms == [("mp", {"loss.loss1.targ": "mp"}), ("sp", {"loss.loss1.targ": "sp"})]
-    assert coords == [("BS-1k", {"batch_size": 1024}), ("BS-2k", {"batch_size": 2048})]
+    assert coords == [("BS--1k", {"batch-size": 1024}), ("BS--2k", {"batch-size": 2048})]
 
 
 def test_expand_combo_groups_null_name_skips_component() -> None:
@@ -1663,17 +1680,17 @@ def test_expand_combo_groups_null_name_skips_component() -> None:
                 {"loss.loss1.targ": "mp", "name": "mp"},
             ],
             [
-                {"loss.wting.cls_imb.type": "inv_freq", "name": "if"},
-                {"loss.wting.cls_imb.type": "class_bal", "name": None},
+                {"loss.wting.cls-imb.type": "inv-freq", "name": "if"},
+                {"loss.wting.cls-imb.type": "class-bal", "name": None},
             ],
         ],
-        "ablation_arms",
+        "ablation-arms",
     )
     assert dict(members) == {
-        "hp_if": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "loss.wting.cls_imb.type": "inv_freq"},
-        "hp": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "loss.wting.cls_imb.type": "class_bal"},
-        "mp_if": {"loss.loss1.targ": "mp", "loss.wting.cls_imb.type": "inv_freq"},
-        "mp": {"loss.loss1.targ": "mp", "loss.wting.cls_imb.type": "class_bal"},
+        "hp_if": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "loss.wting.cls-imb.type": "inv-freq"},
+        "hp": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "loss.wting.cls-imb.type": "class-bal"},
+        "mp_if": {"loss.loss1.targ": "mp", "loss.wting.cls-imb.type": "inv-freq"},
+        "mp": {"loss.loss1.targ": "mp", "loss.wting.cls-imb.type": "class-bal"},
     }
 
 
@@ -1688,7 +1705,7 @@ def test_expand_combo_groups_raises_on_multiple_null_names_in_group() -> None:
                     {"loss.loss1.targ": "phylo", "name": None},
                 ]
             ],
-            "ablation_arms",
+            "ablation-arms",
         )
 
 
@@ -1702,11 +1719,11 @@ def test_expand_combo_groups_raises_when_every_combo_group_has_null_name() -> No
                     {"loss.loss1.targ": "sp", "name": None},
                 ],
                 [
-                    {"batch_size": 2048, "name": "2k"},
-                    {"batch_size": 1024, "name": None},
+                    {"batch-size": 2048, "name": "2k"},
+                    {"batch-size": 1024, "name": None},
                 ],
             ],
-            "ablation_arms",
+            "ablation-arms",
         )
 
 
@@ -1730,18 +1747,18 @@ def test_run_study_crosses_arms_with_coords(tmp_path, monkeypatch) -> None:
         n_trials_screen=1, n_trials_refine=None, trainval=False,
         datasets=("cub",),
         ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}, {"loss.loss1.targ": "phylo", "name": "hp"}]],
-        hpo_coords=[[{"loss.sim": "cos", "name": "cos"}, {"loss.sim": "l2", "name": "l2"}]],
+        hpo_coords=[{"loss.sim": ["cos", "l2"]}],
     )
     cr.run_study(_CAMP, "cmp_groups", None)
 
     assert set(scheduled) == {
-        ("sp", "cos", "sp", "cos"),
-        ("sp", "l2", "sp", "l2"),
-        ("hp", "cos", "phylo", "cos"),
-        ("hp", "l2", "phylo", "l2"),
+        ("sp", "loss.sim--cos", "sp", "cos"),
+        ("sp", "loss.sim--l2", "sp", "l2"),
+        ("hp", "loss.sim--cos", "phylo", "cos"),
+        ("hp", "loss.sim--l2", "phylo", "l2"),
     }
 
-    with open(tmp_path / _CAMP / "_study" / "cmp_groups" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "hp" / "_coord" / "l2" / "overrides.json") as f:
+    with open(tmp_path / _CAMP / "_study" / "cmp_groups" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "hp" / "_coord" / "loss.sim--l2" / "overrides.json") as f:
         data = json.load(f)
     assert data == {"arm": {"loss.loss1.targ": "phylo"}, "coord": {"loss.sim": "l2"}, "baseline": {}}
 
@@ -1750,9 +1767,9 @@ def test_run_study_allows_opt_override_values(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(cr, "SEED0", 9)
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache"})
     _stub_campaign_config(monkeypatch, train_extra={
-        "model": {"arch": {"model_type": "clip_vitb16", "clip": {"non_causal": False}}},
+        "model": {"arch": {"model-type": "clip-vitb16", "clip": {"non-causal": False}}},
         "opt": {
-            "lr": {"decay_factor": 1.0e-3},
+            "lr": {"decay-factor": 1.0e-3},
             "wd": None,
             "beta1": 0.9,
             "beta2": None,
@@ -1773,7 +1790,7 @@ def test_run_study_allows_opt_override_values(tmp_path, monkeypatch) -> None:
         n_trials_screen=1, n_trials_refine=None, trainval=False,
         datasets=("cub",),
         ablation_arms=[[{"opt.wd": 0.33, "name": "wd"}]],
-        hpo_coords=[[{"opt.beta2": 0.88, "name": "b2"}]],
+        hpo_coords=[{"opt.beta2": [0.88]}],
     )
     cr.run_study(_CAMP, "cmp_opt", None)
 
@@ -1823,7 +1840,7 @@ def test_log_trial_error_strips_precrash_noise(tmp_path, monkeypatch) -> None:
         "Eval (val):  50%|#####     | 5/10 [00:01<00:01,  4.5it/s]\n"
         "Traceback (most recent call last):\n"
         '  File "campaign_trial_runner.py", line 23, in main\n'
-        "ValueError: batch_size 32000 exceeds training set size 4096\n"
+        "ValueError: batch-size 32000 exceeds training set size 4096\n"
     )
     err = subprocess.CalledProcessError(returncode=1, cmd=["torchrun"], stderr=stderr)
 
@@ -1840,7 +1857,7 @@ def test_log_trial_error_strips_precrash_noise(tmp_path, monkeypatch) -> None:
 
     text = (dpath_trial / "error.log").read_text()
     assert "Traceback (most recent call last):" in text
-    assert "ValueError: batch_size 32000 exceeds training set size 4096" in text
+    assert "ValueError: batch-size 32000 exceeds training set size 4096" in text
     assert "warning spam" not in text
     assert "it/s" not in text
 
@@ -1913,7 +1930,7 @@ def test_manifest_buckets_and_formats(tmp_path) -> None:
     PrintLog.manifest(dpath_phase, trials, [42], in_progress=[("bee", "hp", "c0", 42)])
 
     # Completed/Post-Render/Failed entries carry the trial wall-clock, dash-padded per section (min 3 dashes at the
-    # longest trial id) so the times line up; a killed trial (kill_thresh) is tagged
+    # longest trial id) so the times line up; a killed trial (kill-thresh) is tagged
     text = (dpath_phase / "phase_manifest.log").read_text(encoding="utf-8")
     assert text == (
         "❌ Failed:\n"
@@ -2113,7 +2130,7 @@ def test_run_study_writes_manifest_tracking_outcomes(tmp_path, monkeypatch) -> N
 
     # cub completes cleanly; leps crashes without progress on every attempt (retried up to the cap)
     def _fake_run_trial_subprocess(cfg_dict, spare_render_pid=None):
-        cur = f"{cfg_dict['dataset']}/{cfg_dict['arm']}/{cfg_dict['coord']}/{cfg_dict['idx_seed'] + 1}"
+        cur = f"{cfg_dict['dataset']}/{cfg_dict['arm']}/{cfg_dict['coord']}/{cfg_dict['idx-seed'] + 1}"
         in_progress_snapshots.append((cur, (dpath_phase / "phase_manifest.log").read_text(encoding="utf-8")))
         d = _dpath_trial(tmp_path, cfg_dict)
         (d / "chkpts" / "in_progress").mkdir(parents=True, exist_ok=True)
@@ -2207,15 +2224,16 @@ def test_run_study_persists_and_grows_matrix(tmp_path, monkeypatch) -> None:
         n_trials_screen=1, n_trials_refine=None, trainval=False,
         datasets=("cub",),
         ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]],
-        hpo_coords=_BASE_COORD,
+        hpo_coords=[{"loss.sim": ["cos"]}],
     )
     cr.run_study(_CAMP, "cmp_grow", None)
 
     with open(tmp_path / _CAMP / "_study" / "cmp_grow" / "_phase" / "screen" / "phase_metadata.json") as f:
         meta = json.load(f)
     assert meta["seeds"] == [42]
-    assert meta["matrix"] == {"cub": {"sp": ["base"]}}  # the screening phase plans every coord under every arm
-    assert scheduled == [("sp", "base", "cub", 42)]
+    assert meta["matrix"] == {"cub": {"sp": ["loss.sim--cos"]}}  # the screening phase plans every coord under every arm
+    assert meta["coords"] == {"loss.sim--cos": {"loss.sim": "cos"}}
+    assert scheduled == [("sp", "loss.sim--cos", "cub", 42)]
 
     # relaunch with added arms, coords, datasets, and seeds -> matrix grows, no error
     n_before = len(scheduled)
@@ -2227,18 +2245,19 @@ def test_run_study_persists_and_grows_matrix(tmp_path, monkeypatch) -> None:
             {"loss.loss1.targ": "sp", "name": "sp"},
             {"loss.loss1.targ": "phylo", "name": "hp"},
         ]],
-        hpo_coords=[[{"name": "base"}, {"loss.sim": "geo"}]],
+        hpo_coords=[{"loss.sim": ["cos", "geo"]}],
     )
     cr.run_study(_CAMP, "cmp_grow", None)
 
     with open(tmp_path / _CAMP / "_study" / "cmp_grow" / "_phase" / "screen" / "phase_metadata.json") as f:
         meta = json.load(f)
     assert meta["seeds"] == [42, 43]
-    assert meta["matrix"] == {d: {a: ["base", "loss.sim-geo"] for a in ("sp", "hp")} for d in ("cub", "leps")}
+    assert meta["matrix"] == {d: {a: ["loss.sim--cos", "loss.sim--geo"] for a in ("sp", "hp")} for d in ("cub", "leps")}
+    assert meta["coords"] == {"loss.sim--cos": {"loss.sim": "cos"}, "loss.sim--geo": {"loss.sim": "geo"}}  # the plan's, as it reads now
 
-    # the already-completed cub/sp/base/42 trial is skipped; only the 15 newly-added trials run
+    # the already-completed cub/sp/loss.sim--cos/42 trial is skipped; only the 15 newly-added trials run
     relaunch_calls = scheduled[n_before:]
-    assert ("sp", "base", "cub", 42) not in relaunch_calls
+    assert ("sp", "loss.sim--cos", "cub", 42) not in relaunch_calls
     assert len(relaunch_calls) == 2 * 2 * 2 * 2 - 1
 
 
@@ -2414,7 +2433,7 @@ def test_run_study_raises_on_duplicate_name_before_side_effects(tmp_path, monkey
     # side effect -- no campaign dir / camp_metadata.json / study dir / study_metadata.json / time.pkl / phase_metadata.json is created
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache"})
 
-    with pytest.raises(ValueError, match="Duplicate ablation_arms name"):
+    with pytest.raises(ValueError, match="Duplicate ablation-arms name"):
         _set_study(
             monkeypatch,
             n_trials_screen=1, n_trials_refine=None, trainval=False,
@@ -2493,20 +2512,20 @@ def test_run_study_prunes_removed_coord(tmp_path, monkeypatch) -> None:
     # a coord removed from a combo list: its dir goes from every arm on every dataset, the sibling coord stays
     scheduled = _setup_completing_study(tmp_path, monkeypatch)
     _set_study(monkeypatch, n_trials_screen=1, n_trials_refine=None, trainval=False, datasets=("cub",),
-                 ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=[[{"loss.sim": ["cos", "geo"]}]])
+                 ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=[{"loss.sim": ["cos", "geo"]}])
     cr.run_study(_CAMP, "cmp_rm_coord", None)
 
     del scheduled[:]
     _set_study(monkeypatch, n_trials_screen=1, n_trials_refine=None, trainval=False, datasets=("cub",),
-                 ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=[[{"loss.sim": ["cos"]}]])
+                 ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=[{"loss.sim": ["cos"]}])
     cr.run_study(_CAMP, "cmp_rm_coord", None)
 
     assert scheduled == []
     dpath_coords = tmp_path / _CAMP / "_study" / "cmp_rm_coord" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "_coord"
-    assert not (dpath_coords / "loss.sim-geo").exists()
-    assert (dpath_coords / "loss.sim-cos" / "_trial" / "1" / "trial_metadata.json").exists()
+    assert not (dpath_coords / "loss.sim--geo").exists()
+    assert (dpath_coords / "loss.sim--cos" / "_trial" / "1" / "trial_metadata.json").exists()
     meta = json.loads((tmp_path / _CAMP / "_study" / "cmp_rm_coord" / "_phase" / "screen" / "phase_metadata.json").read_text())
-    assert meta["matrix"] == {"cub": {"sp": ["loss.sim-cos"]}}
+    assert meta["matrix"] == {"cub": {"sp": ["loss.sim--cos"]}}
 
 
 def test_run_study_prunes_removed_dataset(tmp_path, monkeypatch) -> None:
@@ -2529,7 +2548,7 @@ def test_run_study_prunes_removed_dataset(tmp_path, monkeypatch) -> None:
 
 
 def test_run_study_prunes_removed_seed(tmp_path, monkeypatch) -> None:
-    # a relaunch whose config lowers n_trials_screen deletes the dropped seed's trial dir from every coord, records
+    # a relaunch whose config lowers n-trials-screen deletes the dropped seed's trial dir from every coord, records
     # the shrunk seed list, reselects each coord that lost a trial (its checkpoint selection and coord_summary aggregate
     # over its completed trials, and nothing new runs to redo them at) and drops the seed from the manifest
     scheduled = _setup_completing_study(tmp_path, monkeypatch)
@@ -2566,7 +2585,7 @@ def test_run_study_drops_a_best_coord_mirror_when_a_coord_is_added(tmp_path, mon
     scheduled = _setup_completing_study(tmp_path, monkeypatch)
     study = dict(n_trials_screen=1, n_trials_refine=None, trainval=False, datasets=("cub",),
                    ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]])
-    _set_study(monkeypatch, **study, hpo_coords=[[{"loss.sim": ["cos"]}]])
+    _set_study(monkeypatch, **study, hpo_coords=[{"loss.sim": ["cos"]}])
     cr.run_study(_CAMP, "cmp_best_coord", None)
     dpath_best = tmp_path / _CAMP / "_study" / "cmp_best_coord" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "arm_summary" / "best_coord"
     (dpath_best / "42" / "learning_curves").mkdir(parents=True)
@@ -2575,10 +2594,10 @@ def test_run_study_drops_a_best_coord_mirror_when_a_coord_is_added(tmp_path, mon
     fake_trial, at_launch = cr._run_trial_subprocess, []
     monkeypatch.setattr(cr, "_run_trial_subprocess", lambda cfg_dict, spare_render_pid=None: (
         at_launch.append(dpath_best.exists()), fake_trial(cfg_dict, spare_render_pid)))
-    _set_study(monkeypatch, **study, hpo_coords=[[{"loss.sim": ["cos", "geo"]}]])
+    _set_study(monkeypatch, **study, hpo_coords=[{"loss.sim": ["cos", "geo"]}])
     cr.run_study(_CAMP, "cmp_best_coord", None)
 
-    assert scheduled == [("sp", "loss.sim-geo", "cub", 42)]  # only the added coord's trial ran
+    assert scheduled == [("sp", "loss.sim--geo", "cub", 42)]  # only the added coord's trial ran
     assert at_launch == [False]  # the mirror was already gone when it launched
     assert not dpath_best.exists()
 
@@ -2587,8 +2606,8 @@ def _stub_img_cache_study(tmp_path, monkeypatch, use_img_cache: bool) -> None:
     monkeypatch.setattr(cr, "SEED0", 42)
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {"leps": None, "cub": None}, "img_cache": tmp_path / "img_cache"})
     monkeypatch.setattr(cr, "_load_or_create_campaign_config", lambda camp_name: {
-        "train": {"campaign": "c", "study": "s", "arm": "a", "coord": "c", "seed": 0, "dataset": "cub", "split": {"split": "main7", "train_pt": "train"}, "loss": {"crit": "bce", "sim": "cos", "loss1": {"targ": "sp"}}, "operational": {"dev": False, "del_base_eval_cache": None}},
-        "hardware": {"max_retries": 2, "use_img_cache": use_img_cache},
+        "train": {"campaign": "c", "study": "s", "arm": "a", "coord": "c", "seed": 0, "dataset": "cub", "split": {"split": "main7", "train-pt": "train"}, "loss": {"crit": "bce", "sim": "cos", "loss1": {"targ": "sp"}}, "operational": {"dev": False, "del-base-eval-cache": None}},
+        "hardware": {"max-retries": 2, "use-img-cache": use_img_cache},
         "manifold_viz": {},
         "model_specific": {},
         "augmentation": {},
@@ -2647,14 +2666,13 @@ def test_run_study_use_img_cache_override_checked_at_startup(tmp_path, monkeypat
     launched = []
     monkeypatch.setattr(cr, "_run_trial_subprocess", lambda *a, **k: launched.append(1))
 
-    ic = [[{"hw.use_img_cache": True, "name": "ic"}]]
     with pytest.raises(FileNotFoundError, match="cub"):
         _set_study(
             monkeypatch,
             n_trials_screen=1, n_trials_refine=None, trainval=False,
             datasets=("cub",),
-            ablation_arms=ic if side == "arm" else [[{"loss.loss1.targ": "sp", "name": "sp"}]],
-            hpo_coords=ic if side == "coord" else _BASE_COORD,
+            ablation_arms=[[{"hw.use-img-cache": True, "name": "ic"}]] if side == "arm" else [[{"loss.loss1.targ": "sp", "name": "sp"}]],
+            hpo_coords=[{"hw.use-img-cache": [True]}] if side == "coord" else _BASE_COORD,
         )
         cr.run_study(_CAMP, "cmp_ic_override", None)
     assert launched == []
@@ -2674,11 +2692,11 @@ def _write_queue(dpath_config: Path, entries: list[str]) -> None:
     (dpath_config / "campaign_queue.yaml").write_text(yaml.safe_dump({"campaigns": entries}))
 
 
-_VALID_STUDY_YAML = ("active: true\nn_trials_screen: 1\nn_trials_refine: null\ntrainval: false\ndatasets: [cub]\n"
-                       "baseline_overrides: {}\nablation_arms: [[{name: s}]]\nhpo_coords: [[{name: base}]]\n")
+_VALID_STUDY_YAML = ("active: true\nn-trials-screen: 1\nn-trials-refine: null\ntrainval: false\ndatasets: [cub]\n"
+                       "baseline-overrides: []\nablation-arms: [[{name: s}]]\nhpo-coords: []\n")
 _OFF_STUDY_YAML = _VALID_STUDY_YAML.replace("active: true", "active: false")  # the same study, switched off
 # a switched-off draft: `active: false` on top of a file that is no valid StudyConfig (most fields missing)
-_DRAFT_STUDY_YAML = "active: false\nn_trials_screen: 1\n"
+_DRAFT_STUDY_YAML = "active: false\nn-trials-screen: 1\n"
 
 
 def _add_study_config(dpath_config: Path, *names: str, text: str = _VALID_STUDY_YAML) -> None:
@@ -2923,7 +2941,7 @@ def test_main_relaunches_a_run_study_whose_plan_changed_before_the_next_entry(tm
 
     def _on_run(camp_name: str, study_name: str) -> None:
         if camp_name == "b" and ran.count(("b", "study")) == 1:
-            _add_study_config(dpath_config, "a/study", text=_VALID_STUDY_YAML.replace("n_trials_screen: 1", "n_trials_screen: 2"))
+            _add_study_config(dpath_config, "a/study", text=_VALID_STUDY_YAML.replace("n-trials-screen: 1", "n-trials-screen: 2"))
             edited.add("a")
 
     def _plan_changed(camp_name, study_name) -> bool:
@@ -2942,13 +2960,13 @@ def test_main_relaunches_a_run_study_whose_plan_changed_before_the_next_entry(tm
 
 _PLAN_SPEC = dict(
     n_trials_screen=1, n_trials_refine=None, trainval=False, datasets=("cub",),
-    ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}, {"loss.loss1.targ": "phylo", "name": "hp"}]], hpo_coords=_BASE_COORD,
+    ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}, {"loss.loss1.targ": "phylo", "name": "hp"}]], hpo_coords=[{"loss.sim": ["cos"]}],
 )
 
 
 @pytest.mark.parametrize("edit, expected", [
     ({}, False),
-    ({"hpo_coords": [[{"name": "base"}, {"loss.sim": "geo"}]]}, True),
+    ({"hpo_coords": [{"loss.sim": ["cos", "geo"]}]}, True),
     ({"n_trials_screen": 2}, True),
     ({"datasets": ("cub", "leps")}, True),
     ({"ablation_arms": [[{"loss.loss1.targ": "sp", "name": "sp"}]]}, True),
@@ -2961,7 +2979,7 @@ def test_plan_changed_compares_the_yaml_to_the_recorded_plans(tmp_path, monkeypa
     _set_study(monkeypatch, **_PLAN_SPEC)
     cr.run_study(_CAMP, "cmp_plan", None)
     # the refine plan picks each arm's screening best (report.pick_best_coords reads real stats)
-    monkeypatch.setattr(cr, "pick_best_coords", lambda: {("sp", "cub"): "base", ("hp", "cub"): "base"})
+    monkeypatch.setattr(cr, "pick_best_coords", lambda: {("sp", "cub"): "loss.sim--cos", ("hp", "cub"): "loss.sim--cos"})
 
     _set_study(monkeypatch, **{**_PLAN_SPEC, **edit})
     assert cr._plan_changed(_CAMP, "cmp_plan") is expected
@@ -3014,15 +3032,15 @@ def test_plan_changed_stops_at_an_incomplete_earlier_phase(tmp_path, monkeypatch
     _set_study(monkeypatch, **{**_PLAN_SPEC, "n_trials_refine": 1})
     assert cr._plan_changed(_CAMP, "cmp_plan_fail") is False
 
-    _set_study(monkeypatch, **{**_PLAN_SPEC, "hpo_coords": [[{"name": "base"}, {"loss.sim": "geo"}]]})
+    _set_study(monkeypatch, **{**_PLAN_SPEC, "hpo_coords": [{"loss.sim": ["cos", "geo"]}]})
     assert cr._plan_changed(_CAMP, "cmp_plan_fail") is True
 
 
 def _study_yaml(arm: str, **spec) -> str:
     """The text of a study yaml the runner can run for real (_setup_completing_study): one arm, named `arm`, on the
     base coord over cub, one screening trial and no refine phase -- with `spec` (StudyConfig's fields) laid over it."""
-    return yaml.safe_dump({"active": True, "baseline_overrides": {}, "n_trials_screen": 1, "n_trials_refine": None, "trainval": False,
-                           "datasets": ["cub"], "ablation_arms": [[{"loss.loss1.targ": "sp", "name": arm}]], "hpo_coords": _BASE_COORD, **spec})
+    return yaml.safe_dump(yaml_keys({"active": True, "baseline_overrides": [], "n_trials_screen": 1, "n_trials_refine": None, "trainval": False,
+                                     "datasets": ["cub"], "ablation_arms": [[{"loss.loss1.targ": "sp", "name": arm}]], "hpo_coords": _BASE_COORD, **spec}))
 
 
 def _wire_real_queue(tmp_path, monkeypatch) -> tuple[Path, list]:
@@ -3041,7 +3059,7 @@ def test_main_runs_the_trials_added_to_a_finished_study_ahead_of_the_running_one
     the queue -- is relaunched for the added trial at the next trial boundary -- its recorded matrix grows -- then b
     runs its second trial and the queue drains."""
     dpath_config, scheduled = _wire_real_queue(tmp_path, monkeypatch)
-    _add_study_config(dpath_config, "a/study", text=_study_yaml("sp_a"))
+    _add_study_config(dpath_config, "a/study", text=_study_yaml("sp_a", hpo_coords=[{"loss.sim": ["cos"]}]))
     _add_study_config(dpath_config, "b/study", text=_study_yaml("sp_b", n_trials_screen=2))
     _write_queue(dpath_config, ["a", "b"])
     run_trial = cr._run_trial_subprocess
@@ -3049,13 +3067,13 @@ def test_main_runs_the_trials_added_to_a_finished_study_ahead_of_the_running_one
     def _edit_a_during_b(cfg_dict, spare_render_pid=None):
         run_trial(cfg_dict, spare_render_pid)
         if (cfg_dict["campaign"], cfg_dict["seed"]) == ("b", 42):
-            _add_study_config(dpath_config, "a/study", text=_study_yaml("sp_a", hpo_coords=[[{"name": "base"}, {"loss.sim": "geo"}]]))
+            _add_study_config(dpath_config, "a/study", text=_study_yaml("sp_a", hpo_coords=[{"loss.sim": ["cos", "geo"]}]))
 
     monkeypatch.setattr(cr, "_run_trial_subprocess", _edit_a_during_b)
     cr.main()
-    assert scheduled == [("sp_a", "base", "cub", 42), ("sp_b", "base", "cub", 42), ("sp_a", "loss.sim-geo", "cub", 42), ("sp_b", "base", "cub", 43)]
+    assert scheduled == [("sp_a", "loss.sim--cos", "cub", 42), ("sp_b", "base", "cub", 42), ("sp_a", "loss.sim--geo", "cub", 42), ("sp_b", "base", "cub", 43)]
     with open(tmp_path / "a" / "_study" / "study" / "_phase" / "screen" / "phase_metadata.json") as f:
-        assert json.load(f)["matrix"] == {"cub": {"sp_a": ["base", "loss.sim-geo"]}}
+        assert json.load(f)["matrix"] == {"cub": {"sp_a": ["loss.sim--cos", "loss.sim--geo"]}}
 
 
 def test_main_carries_the_inflight_render_across_a_campaign_boundary(tmp_path, monkeypatch) -> None:
@@ -3206,7 +3224,7 @@ def test_main_keeps_the_summary_manifests_up_to_date_with_every_trial(tmp_path, 
     # every trial (main) -- so they read right as each trial launches and once the queue has drained. The refine
     # pick's screening trial, copied into the refine tree, is in refine's own count and once in the campaign's
     dpath_config, scheduled = _wire_real_queue(tmp_path, monkeypatch)
-    monkeypatch.setattr(cr, "pick_best_coords", lambda: {("sp", "cub"): "loss.sim-geo"})
+    monkeypatch.setattr(cr, "pick_best_coords", lambda: {("sp", "cub"): "loss.sim--geo"})
     _add_study_config(dpath_config, "camp/run", text=_study_yaml("sp", n_trials_refine=2, hpo_coords=_COORDS_SIM))
     _add_study_config(dpath_config, "camp/draft", text=_DRAFT_STUDY_YAML)
     _write_queue(dpath_config, ["camp"])
@@ -3225,7 +3243,7 @@ def test_main_keeps_the_summary_manifests_up_to_date_with_every_trial(tmp_path, 
         return (f"run\n\nScreen --- [{screen}/2]\nRefine --- [{refine}/2]\n",
                 f"camp\n\ndraft --- [n/a] --- INACTIVE\nrun ----- [{total}/3]\n")
 
-    assert scheduled == [("sp", "loss.sim-cos", "cub", 42), ("sp", "loss.sim-geo", "cub", 42), ("sp", "loss.sim-geo", "cub", 43)]
+    assert scheduled == [("sp", "loss.sim--cos", "cub", 42), ("sp", "loss.sim--geo", "cub", 42), ("sp", "loss.sim--geo", "cub", 43)]
     assert at_launch == [summary(0, 0, 0), summary(1, 0, 1), summary(2, 1, 2)]
     assert read() == summary(2, 2, 3)
     assert not (tmp_path / "camp" / "_study" / "draft").exists()  # nothing is created for a study never launched
@@ -3308,25 +3326,25 @@ def test_main_runs_on_while_the_queue_file_is_caught_mid_edit(tmp_path, monkeypa
 
 
 def test_load_study_config_rejects_screen_exceeding_refine(tmp_path, monkeypatch, capsys) -> None:
-    # the config layer (StudyConfig) refuses n_trials_screen > n_trials_refine: a hard failure for the entry a session
+    # the config layer (StudyConfig) refuses n-trials-screen > n-trials-refine: a hard failure for the entry a session
     # would launch first, only a report -- the entry passed over -- while it sits further down the queue
     dpath_config = _wire_queue(tmp_path, monkeypatch)
     _add_study_config(dpath_config, "a/study")
-    _add_study_config(dpath_config, "bad/study", text=_VALID_STUDY_YAML.replace("n_trials_screen: 1", "n_trials_screen: 3").replace("n_trials_refine: null", "n_trials_refine: 2"))
-    with pytest.raises(ValueError, match="n_trials_screen"):
+    _add_study_config(dpath_config, "bad/study", text=_VALID_STUDY_YAML.replace("n-trials-screen: 1", "n-trials-screen: 3").replace("n-trials-refine: null", "n-trials-refine: 2"))
+    with pytest.raises(ValueError, match="n-trials-screen"):
         cr._load_study_config("bad", "study")
     assert cr._load_study_config("a", "study").n_trials_refine is None
 
     _write_queue(dpath_config, ["bad", "a"])
     ran = _stub_runs(monkeypatch)
-    with pytest.raises(ValueError, match="n_trials_screen"):
+    with pytest.raises(ValueError, match="n-trials-screen"):
         cr.main()
     assert ran == []
 
     _write_queue(dpath_config, ["a", "bad"])
     cr.main()
     assert ran == [("a", "study")]
-    assert "campaign_queue: entry 'bad/study' is invalid -- passed over until it is fixed: n_trials_screen" in capsys.readouterr().out
+    assert "campaign_queue: entry 'bad/study' is invalid -- passed over until it is fixed: n-trials-screen" in capsys.readouterr().out
 
 
 def test_load_study_config_exits_on_a_missing_config_dir_or_yaml(tmp_path, monkeypatch) -> None:
@@ -3348,7 +3366,7 @@ def test_switched_off_reads_the_raw_yaml(tmp_path, monkeypatch) -> None:
     _add_study_config(dpath_config, "camp/on")
     _add_study_config(dpath_config, "camp/off", text=_OFF_STUDY_YAML)
     _add_study_config(dpath_config, "camp/draft", text=_DRAFT_STUDY_YAML)
-    _add_study_config(dpath_config, "camp/unparseable", text="active: false\nablation_arms: [[{name: s}]\n")
+    _add_study_config(dpath_config, "camp/unparseable", text="active: false\nablation-arms: [[{name: s}]\n")
 
     assert cr._switched_off("camp", "on") is False
     assert cr._switched_off("camp", "off") is True
@@ -3432,12 +3450,12 @@ def test_queue_next_run_raises_for_an_invalid_entry_at_the_sessions_launch_and_p
     # once anything has been launched, an entry that doesn't load is reported -- once per reading of it, not at every
     # trial -- and passed over, however far up the queue it stands; fixed, it is an entry like any other
     dpath_config = _wire_queue(tmp_path, monkeypatch)
-    bad = _VALID_STUDY_YAML.replace("n_trials_screen: 1", "n_trials_screen: 3").replace("n_trials_refine: null", "n_trials_refine: 2")
+    bad = _VALID_STUDY_YAML.replace("n-trials-screen: 1", "n-trials-screen: 3").replace("n-trials-refine: null", "n-trials-refine: 2")
     _add_study_config(dpath_config, "camp/a")
     _add_study_config(dpath_config, "camp/bad", text=bad)
     _write_queue(dpath_config, ["camp"])
     monkeypatch.setattr(cr, "_plan_changed", lambda camp_name, study_name: False)
-    a, report = ("camp", "a", 1), "campaign_queue: entry 'camp/bad' is invalid -- passed over until it is fixed: n_trials_screen"
+    a, report = ("camp", "a", 1), "campaign_queue: entry 'camp/bad' is invalid -- passed over until it is fixed: n-trials-screen"
 
     queue = cr._Queue()
     assert [queue.next_run() for _ in range(3)] == [(a, "launch")] * 3  # behind the entry about to launch
@@ -3446,7 +3464,7 @@ def test_queue_next_run_raises_for_an_invalid_entry_at_the_sessions_launch_and_p
     assert [queue.next_run() for _ in range(3)] == [None] * 3  # passed over, not raised for: a running queue is never taken down
     assert capsys.readouterr().out == ""  # ...nor reported again, as long as it reads the same
 
-    _add_study_config(dpath_config, "camp/bad", text=bad.replace("n_trials_refine: 2", "n_trials_refine: 1"))  # edited, and still invalid
+    _add_study_config(dpath_config, "camp/bad", text=bad.replace("n-trials-refine: 2", "n-trials-refine: 1"))  # edited, and still invalid
     assert [queue.next_run() for _ in range(3)] == [None] * 3
     assert capsys.readouterr().out.count(report) == 1
     _add_study_config(dpath_config, "camp/bad")  # fixed
@@ -3454,7 +3472,7 @@ def test_queue_next_run_raises_for_an_invalid_entry_at_the_sessions_launch_and_p
     assert capsys.readouterr().out == ""
 
     _add_study_config(dpath_config, "camp/a", text=bad)
-    with pytest.raises(ValueError, match="n_trials_screen"):
+    with pytest.raises(ValueError, match="n-trials-screen"):
         cr._Queue().next_run()  # a session that would launch it first
 
 
@@ -3524,7 +3542,7 @@ def test_queue_next_run_relaunches_a_finished_study_only_for_an_edit_that_change
     changed[0] = True  # nothing short of an edit has its plan looked into again
     assert queue.next_run() is None and len(looked) == 2
 
-    _add_study_config(dpath_config, "camp/a", text=_VALID_STUDY_YAML.replace("n_trials_screen: 1", "n_trials_screen: 2"))  # a seed added
+    _add_study_config(dpath_config, "camp/a", text=_VALID_STUDY_YAML.replace("n-trials-screen: 1", "n-trials-screen: 2"))  # a seed added
     assert queue.next_run() == (a, "relaunch")
     assert len(looked) == 3
 
@@ -3585,14 +3603,14 @@ def test_queue_read_keeps_the_last_good_entries_while_the_queue_file_does_not_re
     assert capsys.readouterr().out == ""
 
 
-_PROGRESS_SPEC = {"active": True, "baseline_overrides": {}, "n_trials_screen": 2, "n_trials_refine": 3, "trainval": True, "datasets": ["cub"],
+_PROGRESS_SPEC = {"active": True, "baseline_overrides": [], "n_trials_screen": 2, "n_trials_refine": 3, "trainval": True, "datasets": ["cub"],
                   "ablation_arms": [[{"loss.loss1.targ": "sp", "name": "sp"}, {"loss.loss1.targ": "phylo", "name": "hp"}]],
-                  "hpo_coords": [[{"name": "c0"}, {"name": "c1"}]]}  # 2 arms x 2 coords on cub: 8 screening trials, 2 picks x 3 seeds in refine and in trainval
+                  "hpo_coords": [{"loss.sim": ["cos", "geo"]}]}  # 2 arms x 2 coords on cub: 8 screening trials, 2 picks x 3 seeds in refine and in trainval
 
 
 def _add_progress_study(dpath_config: Path, name: str, **edit) -> None:
     """Write (or rewrite: an edit) the study yaml of `name` ('CAMP/STUDY') as _PROGRESS_SPEC with `edit` laid over it."""
-    _add_study_config(dpath_config, name, text=yaml.safe_dump({**_PROGRESS_SPEC, **edit}))
+    _add_study_config(dpath_config, name, text=yaml.safe_dump(yaml_keys({**_PROGRESS_SPEC, **edit})))
 
 
 def _leave_trials(dpath_phase: Path, arm: str, coord: str, idxs, complete: bool = True) -> None:
@@ -3604,8 +3622,8 @@ def _leave_trials(dpath_phase: Path, arm: str, coord: str, idxs, complete: bool 
 
 
 def test_study_progress_plans_under_the_yaml_as_it_reads_now(tmp_path, monkeypatch) -> None:
-    # planned: every arm x coord on every dataset over n_trials_screen seeds, then each arm's pick per dataset over
-    # n_trials_refine seeds in refine and again in trainval -- the first n_trials_screen of refine's being screening
+    # planned: every arm x coord on every dataset over n-trials-screen seeds, then each arm's pick per dataset over
+    # n-trials-refine seeds in refine and again in trainval -- the first n-trials-screen of refine's being screening
     # trials copied over, which the total counts once. All of it off the yaml as it reads at the call: an edit shows
     # at once, before anything of it has reached the study's tree (here: nothing has run at all)
     dpath_config = _wire_queue(tmp_path, monkeypatch)
@@ -3632,24 +3650,24 @@ def test_study_progress_counts_a_copied_screening_trial_once_across_phases(tmp_p
     dpath_config = _wire_queue(tmp_path, monkeypatch)
     _add_progress_study(dpath_config, "camp/s")
     dpath_phases = tmp_path / "artifacts" / "camp" / "_study" / "s" / "_phase"
-    picks = {"matrix": {"cub": {"sp": ["c0"], "hp": ["c1"]}}}
+    picks = {"matrix": {"cub": {"sp": ["loss.sim--cos"], "hp": ["loss.sim--geo"]}}}
 
     for arm in ("sp", "hp"):
-        for coord in ("c0", "c1"):
+        for coord in ("loss.sim--cos", "loss.sim--geo"):
             _leave_trials(dpath_phases / "screen", arm, coord, (1, 2))
-    _leave_trials(dpath_phases / "screen", "sp", "c0", (3,))  # beyond the yaml's seeds: not planned, not counted
+    _leave_trials(dpath_phases / "screen", "sp", "loss.sim--cos", (3,))  # beyond the yaml's seeds: not planned, not counted
     assert cr._study_progress("camp", "s") == ({"screen": (8, 8), "refine": (0, 6), "trainval": (0, 6)}, (8, 16))  # no pick on record yet
 
     # refine: each pick's two screening trials copied over, then sp's own third trial run and hp's left unfinished
-    _leave_trials(dpath_phases / "refine", "sp", "c0", (1, 2, 3))
-    _leave_trials(dpath_phases / "refine", "hp", "c1", (1, 2))
-    _leave_trials(dpath_phases / "refine", "hp", "c1", (3,), complete=False)
+    _leave_trials(dpath_phases / "refine", "sp", "loss.sim--cos", (1, 2, 3))
+    _leave_trials(dpath_phases / "refine", "hp", "loss.sim--geo", (1, 2))
+    _leave_trials(dpath_phases / "refine", "hp", "loss.sim--geo", (3,), complete=False)
     save_json(picks, dpath_phases / "refine" / "phase_metadata.json")
     # refine's own count holds the copies, as its tree and its manifest do; the total holds each of them once, as the
     # screening trial it is
     assert cr._study_progress("camp", "s") == ({"screen": (8, 8), "refine": (5, 6), "trainval": (0, 6)}, (8 + 1, 16))
 
-    _leave_trials(dpath_phases / "trainval", "sp", "c0", (1, 2))
+    _leave_trials(dpath_phases / "trainval", "sp", "loss.sim--cos", (1, 2))
     save_json(picks, dpath_phases / "trainval" / "phase_metadata.json")
     assert cr._study_progress("camp", "s") == ({"screen": (8, 8), "refine": (5, 6), "trainval": (2, 6)}, (8 + 1 + 2, 16))
 
@@ -3662,7 +3680,7 @@ def test_study_progress_is_none_for_a_yaml_that_does_not_load(tmp_path, monkeypa
     # a draft switched off, a file caught mid-edit, a matrix that doesn't expand (a duplicate arm name), no yaml at all
     dpath_config = _wire_queue(tmp_path, monkeypatch)
     _add_study_config(dpath_config, "camp/draft", text=_DRAFT_STUDY_YAML)
-    _add_study_config(dpath_config, "camp/unparseable", text="active: true\nablation_arms: [[{name: s}]\n")
+    _add_study_config(dpath_config, "camp/unparseable", text="active: true\nablation-arms: [[{name: s}]\n")
     _add_progress_study(dpath_config, "camp/dup", ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}, {"loss.loss1.targ": "phylo", "name": "sp"}]])
 
     for study_name in ("draft", "unparseable", "dup", "gone"):
@@ -3684,12 +3702,12 @@ def test_write_manifests_summarizes_a_campaign_and_its_launched_studies(tmp_path
     dpath_run, dpath_paused = dpath_campaign / "_study" / "run", dpath_campaign / "_study" / "paused"
 
     for arm in ("sp", "hp"):
-        for coord in ("c0", "c1"):
+        for coord in ("loss.sim--cos", "loss.sim--geo"):
             _leave_trials(dpath_run / "_phase" / "screen", arm, coord, (1, 2))
-        _leave_trials(dpath_run / "_phase" / "refine", arm, "c0", (1, 2))  # the pick's two screening trials, copied over
-    _leave_trials(dpath_run / "_phase" / "refine", "sp", "c0", (3,))
-    save_json({"matrix": {"cub": {"sp": ["c0"], "hp": ["c0"]}}}, dpath_run / "_phase" / "refine" / "phase_metadata.json")
-    _leave_trials(dpath_paused / "_phase" / "screen", "sp", "c0", (1, 2))
+        _leave_trials(dpath_run / "_phase" / "refine", arm, "loss.sim--cos", (1, 2))  # the pick's two screening trials, copied over
+    _leave_trials(dpath_run / "_phase" / "refine", "sp", "loss.sim--cos", (3,))
+    save_json({"matrix": {"cub": {"sp": ["loss.sim--cos"], "hp": ["loss.sim--cos"]}}}, dpath_run / "_phase" / "refine" / "phase_metadata.json")
+    _leave_trials(dpath_paused / "_phase" / "screen", "sp", "loss.sim--cos", (1, 2))
 
     cr._write_manifests(["camp"])
 
@@ -3771,16 +3789,16 @@ def _setup_phased_study(tmp_path, monkeypatch, picks: dict) -> list:
 
 
 _ARMS_SP_HP = [[{"loss.loss1.targ": "sp", "name": "sp"}, {"loss.loss1.targ": "phylo", "name": "hp"}]]
-_COORDS_SIM = [[{"loss.sim": ["cos", "geo"]}]]  # -> loss.sim-cos, loss.sim-geo
+_COORDS_SIM = [{"loss.sim": ["cos", "geo"]}]  # -> loss.sim--cos, loss.sim--geo
 
 
 def test_run_study_refine_copies_picks_and_tops_up_seeds(tmp_path, monkeypatch) -> None:
     # after the screening matrix (2 arms x 2 coords x 1 seed) the refine phase takes each arm's pick, copies its
     # screening coord dir wholesale into refine/ (the seed-42 trial arrives complete, with overrides.json) and runs
     # the remaining seeds 43, 44 there -- seed-major, arms in study order -- so the refine tree reads as if
-    # n_trials_refine = 3 trials had run for each pick; the unpicked coords never appear in refine/, and the
+    # n-trials-refine = 3 trials had run for each pick; the unpicked coords never appear in refine/, and the
     # screening tree is left untouched. The refine phase records its own matrix/coords/seeds.
-    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim-geo", ("hp", "cub"): "loss.sim-cos"})
+    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim--geo", ("hp", "cub"): "loss.sim--cos"})
 
     _set_study(
         monkeypatch,
@@ -3789,28 +3807,28 @@ def test_run_study_refine_copies_picks_and_tops_up_seeds(tmp_path, monkeypatch) 
     )
     assert cr.run_study(_CAMP, "cmp_refine", None)[0]
 
-    assert scheduled[:4] == [("screen", "cub", "sp", "loss.sim-cos", 42), ("screen", "cub", "sp", "loss.sim-geo", 42),
-                             ("screen", "cub", "hp", "loss.sim-cos", 42), ("screen", "cub", "hp", "loss.sim-geo", 42)]
-    assert scheduled[4:] == [("refine", "cub", "sp", "loss.sim-geo", 43), ("refine", "cub", "hp", "loss.sim-cos", 43),
-                             ("refine", "cub", "sp", "loss.sim-geo", 44), ("refine", "cub", "hp", "loss.sim-cos", 44)]
+    assert scheduled[:4] == [("screen", "cub", "sp", "loss.sim--cos", 42), ("screen", "cub", "sp", "loss.sim--geo", 42),
+                             ("screen", "cub", "hp", "loss.sim--cos", 42), ("screen", "cub", "hp", "loss.sim--geo", 42)]
+    assert scheduled[4:] == [("refine", "cub", "sp", "loss.sim--geo", 43), ("refine", "cub", "hp", "loss.sim--cos", 43),
+                             ("refine", "cub", "sp", "loss.sim--geo", 44), ("refine", "cub", "hp", "loss.sim--cos", 44)]
 
     dpath_refine = tmp_path / _CAMP / "_study" / "cmp_refine" / "_phase" / "refine"
-    dpath_pick = dpath_refine / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "loss.sim-geo"
+    dpath_pick = dpath_refine / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "loss.sim--geo"
     assert json.loads((dpath_pick / "_trial" / "1" / "trial_metadata.json").read_text())["complete"] is True  # the copied screening trial
     assert not (dpath_pick / "_trial" / "1" / "chkpts").exists()
     for trial in ("2", "3"):
         assert json.loads((dpath_pick / "_trial" / trial / "trial_metadata.json").read_text())["complete"] is True
     assert json.loads((dpath_pick / "overrides.json").read_text()) == {"arm": {"loss.loss1.targ": "sp"}, "coord": {"loss.sim": "geo"},
                                                                        "baseline": {}}
-    assert not (dpath_refine / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "loss.sim-cos").exists()
-    assert (dpath_refine / "_dataset" / "cub" / "_arm" / "hp" / "_coord" / "loss.sim-cos" / "_trial" / "3").exists()
-    assert not (dpath_refine / "_dataset" / "cub" / "_arm" / "hp" / "_coord" / "loss.sim-geo").exists()
+    assert not (dpath_refine / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "loss.sim--cos").exists()
+    assert (dpath_refine / "_dataset" / "cub" / "_arm" / "hp" / "_coord" / "loss.sim--cos" / "_trial" / "3").exists()
+    assert not (dpath_refine / "_dataset" / "cub" / "_arm" / "hp" / "_coord" / "loss.sim--geo").exists()
     meta = json.loads((dpath_refine / "phase_metadata.json").read_text())
-    assert meta["matrix"] == {"cub": {"sp": ["loss.sim-geo"], "hp": ["loss.sim-cos"]}}
+    assert meta["matrix"] == {"cub": {"sp": ["loss.sim--geo"], "hp": ["loss.sim--cos"]}}
     assert meta["seeds"] == [42, 43, 44]
     # the refine manifest: the copied trial counts as completed there, the unpicked coords are not planned
     text = (dpath_refine / "phase_manifest.log").read_text(encoding="utf-8")
-    assert "cub/sp/loss.sim-geo/1 ---" in text and "cub/sp/loss.sim-cos" not in text
+    assert "cub/sp/loss.sim--geo/1 ---" in text and "cub/sp/loss.sim--cos" not in text
     # the refine phase's own stats tree renders on the way out (phase_summary workbooks and dataset_summary
     # pngs): the arms/ workbooks only -- each arm has its single pick there, so no armcoords/
     assert fpath_workbook(dpath_refine, "arms", "native").exists()
@@ -3818,8 +3836,8 @@ def test_run_study_refine_copies_picks_and_tops_up_seeds(tmp_path, monkeypatch) 
     assert not (dpath_refine / "phase_summary" / "armcoords").exists()
     # screening: both coords, still just seed 42
     dpath_screen = tmp_path / _CAMP / "_study" / "cmp_refine" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "_coord"
-    assert (dpath_screen / "loss.sim-cos" / "_trial" / "1").exists() and (dpath_screen / "loss.sim-geo" / "_trial" / "1").exists()
-    assert not (dpath_screen / "loss.sim-geo" / "_trial" / "2").exists()
+    assert (dpath_screen / "loss.sim--cos" / "_trial" / "1").exists() and (dpath_screen / "loss.sim--geo" / "_trial" / "1").exists()
+    assert not (dpath_screen / "loss.sim--geo" / "_trial" / "2").exists()
     assert json.loads((tmp_path / _CAMP / "_study" / "cmp_refine" / "_phase" / "screen" / "phase_metadata.json").read_text())["seeds"] == [42]
 
 
@@ -3829,7 +3847,7 @@ def test_run_study_writes_the_summary_manifests_at_every_plan_application(tmp_pa
     # of it has run, and are right again at refine's -- the pick's screening trial standing copied in the refine tree
     # by then, counted in refine's line and once in the campaign's. (Between plan applications it is the queue that
     # keeps them current, after every trial: test_main_keeps_the_summary_manifests_up_to_date_with_every_trial.)
-    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim-geo"})
+    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim--geo"})
     (tmp_path / "config" / "campaigns").mkdir(parents=True)
     _add_study_config(tmp_path / "config", f"{_CAMP}/cmp_summary", text=_study_yaml("sp", n_trials_refine=2, hpo_coords=_COORDS_SIM))
     _add_study_config(tmp_path / "config", f"{_CAMP}/cmp_unlaunched")  # another study of the campaign: one screening trial, not launched
@@ -3879,8 +3897,8 @@ class _TimedRender:
 
 
 def _setup_refine_entry_render(tmp_path, monkeypatch, pick: str) -> tuple:
-    """Wire a one-arm screen+refine study (coords loss.sim-{cos,geo}, `pick` the stubbed screening best)
-    whose every trial spawns a render, so the LAST screen trial's render (loss.sim-geo's) is in flight when
+    """Wire a one-arm screen+refine study (coords loss.sim--{cos,geo}, `pick` the stubbed screening best)
+    whose every trial spawns a render, so the LAST screen trial's render (loss.sim--geo's) is in flight when
     the refine phase plans. Returns (wait log, _kill_render calls)."""
     _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): pick})
     monkeypatch.setattr(cr, "_trial_has_manif_cache", lambda dpath_trial: True)
@@ -3896,7 +3914,7 @@ def test_refine_entry_lets_a_non_pick_render_ride(tmp_path, monkeypatch) -> None
     # the last screen trial's render rides into the refine phase untouched when its coord is not a pick: the
     # pick-copy doesn't reach its tree, and the old unconditional drain idled the GPUs for the render's
     # duration, past the cluster's 1-hour 0%-utilization cancellation
-    waits, kills = _setup_refine_entry_render(tmp_path, monkeypatch, pick="loss.sim-cos")
+    waits, kills = _setup_refine_entry_render(tmp_path, monkeypatch, pick="loss.sim--cos")
     assert cr.run_study(_CAMP, "cmp_ride", None)[0]
 
     assert kills == []
@@ -3907,18 +3925,18 @@ def test_refine_entry_bounded_waits_on_the_picks_render_before_the_copy(tmp_path
     # when the in-flight render's coord IS the refine pick, _copy_refine_picks is about to copytree the very
     # dir it is writing -- and the copy should carry the finished stills -- so the render gets a BOUNDED wait
     # (under the 1-hour watchdog window; killed on timeout), never an open-ended drain
-    waits, kills = _setup_refine_entry_render(tmp_path, monkeypatch, pick="loss.sim-geo")
+    waits, kills = _setup_refine_entry_render(tmp_path, monkeypatch, pick="loss.sim--geo")
     assert cr.run_study(_CAMP, "cmp_pickwait", None)[0]
 
     assert kills == []  # the render finished within the bound; no kill
-    assert (("cub", "sp", "loss.sim-geo", 42), 1800) in waits  # the pick's render, bounded-waited at refine entry
+    assert (("cub", "sp", "loss.sim--geo", 42), 1800) in waits  # the pick's render, bounded-waited at refine entry
 
 
 def test_refine_entry_kills_the_picks_render_past_the_bound_and_the_copy_redoes_it(tmp_path, monkeypatch) -> None:
     # a pick's render still running when the bounded wait runs out is killed, and the copy made without its remaining
     # stills -- which nobody has to redo by hand: the trial still owes its render (render_owed), the copy carries
     # that, and the refine phase respawns the copy's render as it skips over the copied trial
-    waits, _ = _setup_refine_entry_render(tmp_path, monkeypatch, pick="loss.sim-geo")
+    waits, _ = _setup_refine_entry_render(tmp_path, monkeypatch, pick="loss.sim--geo")
     spawned, killed = [], []
 
     class _OutlastsTheBound(_TimedRender):
@@ -3939,17 +3957,17 @@ def test_refine_entry_kills_the_picks_render_past_the_bound_and_the_copy_redoes_
     monkeypatch.setattr(cr, "_kill_render", kill_render)
     assert cr.run_study(_CAMP, "cmp_pickkill", None)[0]
 
-    cos, geo = ("cub", "sp", "loss.sim-cos", 42), ("cub", "sp", "loss.sim-geo", 42)
+    cos, geo = ("cub", "sp", "loss.sim--cos", 42), ("cub", "sp", "loss.sim--geo", 42)
     assert killed == [("screen", geo)]
     # the two screen trials' renders, then the copied pick's -- redone in the refine tree -- ahead of the top-up seed's
-    assert spawned == [("screen", cos), ("screen", geo), ("refine", geo), ("refine", ("cub", "sp", "loss.sim-geo", 43))]
+    assert spawned == [("screen", cos), ("screen", geo), ("refine", geo), ("refine", ("cub", "sp", "loss.sim--geo", 43))]
 
 
 def test_run_study_refine_prunes_removed_seed(tmp_path, monkeypatch) -> None:
-    # a relaunch that lowers n_trials_refine (3 -> 2) deletes the dropped seed's trial from each refine pick, records
+    # a relaunch that lowers n-trials-refine (3 -> 2) deletes the dropped seed's trial from each refine pick, records
     # the shrunk seed list there and reselects the picks over the trials they have left; nothing new runs, and the
     # screening tree, whose seeds are unchanged, is untouched
-    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim-geo", ("hp", "cub"): "loss.sim-cos"})
+    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim--geo", ("hp", "cub"): "loss.sim--cos"})
     study = dict(n_trials_screen=1, trainval=False, datasets=("cub",), ablation_arms=_ARMS_SP_HP, hpo_coords=_COORDS_SIM)
     _set_study(monkeypatch, n_trials_refine=3, **study)
     assert cr.run_study(_CAMP, "cmp_refine_rm_seed", None)[0]
@@ -3964,22 +3982,22 @@ def test_run_study_refine_prunes_removed_seed(tmp_path, monkeypatch) -> None:
 
     assert scheduled == []
     dpath_refine = tmp_path / _CAMP / "_study" / "cmp_refine_rm_seed" / "_phase" / "refine"
-    for arm, coord in (("sp", "loss.sim-geo"), ("hp", "loss.sim-cos")):
+    for arm, coord in (("sp", "loss.sim--geo"), ("hp", "loss.sim--cos")):
         dpath_pick = dpath_refine / "_dataset" / "cub" / "_arm" / arm / "_coord" / coord
         assert not (dpath_pick / "_trial" / "3").exists()
         assert json.loads((dpath_pick / "_trial" / "2" / "trial_metadata.json").read_text())["complete"] is True
-    assert reselected == [("refine", "loss.sim-geo"), ("refine", "loss.sim-cos")]
+    assert reselected == [("refine", "loss.sim--geo"), ("refine", "loss.sim--cos")]
     assert json.loads((dpath_refine / "phase_metadata.json").read_text())["seeds"] == [42, 43]
     text = (dpath_refine / "phase_manifest.log").read_text(encoding="utf-8")
-    assert "cub/sp/loss.sim-geo/2 ---" in text and "sim-geo/3" not in text and "sim-cos/3" not in text
+    assert "cub/sp/loss.sim--geo/2 ---" in text and "sim-geo/3" not in text and "sim-cos/3" not in text
     dpath_screen = tmp_path / _CAMP / "_study" / "cmp_refine_rm_seed" / "_phase" / "screen"
     assert json.loads((dpath_screen / "phase_metadata.json").read_text())["seeds"] == [42]
-    assert (dpath_screen / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "loss.sim-geo" / "_trial" / "1" / "trial_metadata.json").exists()
+    assert (dpath_screen / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "loss.sim--geo" / "_trial" / "1" / "trial_metadata.json").exists()
 
 
 def test_run_study_refine_null_skips_refine(tmp_path, monkeypatch) -> None:
-    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim-geo"})
-    monkeypatch.setattr(cr, "pick_best_coords", lambda: pytest.fail("no pick with n_trials_refine null"))
+    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim--geo"})
+    monkeypatch.setattr(cr, "pick_best_coords", lambda: pytest.fail("no pick with n-trials-refine null"))
 
     _set_study(
         monkeypatch,
@@ -3993,8 +4011,8 @@ def test_run_study_refine_null_skips_refine(tmp_path, monkeypatch) -> None:
 
 
 def test_run_study_refine_equal_counts_only_copies(tmp_path, monkeypatch) -> None:
-    # n_trials_refine == n_trials_screen: the refine phase is the copy of each pick plus its stats, no new trials
-    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim-cos"})
+    # n-trials-refine == n-trials-screen: the refine phase is the copy of each pick plus its stats, no new trials
+    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim--cos"})
 
     _set_study(
         monkeypatch,
@@ -4005,7 +4023,7 @@ def test_run_study_refine_equal_counts_only_copies(tmp_path, monkeypatch) -> Non
 
     assert [t[0] for t in scheduled] == ["screen", "screen"]
     dpath_refine = tmp_path / _CAMP / "_study" / "cmp_eq" / "_phase" / "refine"
-    assert (dpath_refine / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "loss.sim-cos" / "_trial" / "1" / "trial_metadata.json").exists()
+    assert (dpath_refine / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "loss.sim--cos" / "_trial" / "1" / "trial_metadata.json").exists()
     assert json.loads((dpath_refine / "phase_metadata.json").read_text())["seeds"] == [42]
     assert fpath_workbook(dpath_refine, "arms", "native").exists()
 
@@ -4013,19 +4031,19 @@ def test_run_study_refine_equal_counts_only_copies(tmp_path, monkeypatch) -> Non
 def test_run_study_refine_replaces_pick_on_relaunch(tmp_path, monkeypatch) -> None:
     # a relaunch whose screening best has moved replaces the arm's pick: sp's geo goes from refine/ (copied trial,
     # refine trials and all) and cos comes over from screening and is topped up over the refine seeds; the arm added
-    # on the relaunch is picked fresh; the seeds also top up (n_trials_refine 2 -> 3). Screening keeps both coords.
-    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim-geo"})
+    # on the relaunch is picked fresh; the seeds also top up (n-trials-refine 2 -> 3). Screening keeps both coords.
+    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim--geo"})
     _set_study(
         monkeypatch,
         n_trials_screen=1, n_trials_refine=2, trainval=False, datasets=("cub",),
                            ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=_COORDS_SIM
     )
     assert cr.run_study(_CAMP, "cmp_newpick", None)[0]
-    assert scheduled[2:] == [("refine", "cub", "sp", "loss.sim-geo", 43)]
+    assert scheduled[2:] == [("refine", "cub", "sp", "loss.sim--geo", 43)]
     dpath_refine = tmp_path / _CAMP / "_study" / "cmp_newpick" / "_phase" / "refine"
 
     del scheduled[:]
-    monkeypatch.setattr(cr, "pick_best_coords", lambda: {("sp", "cub"): "loss.sim-cos", ("hp", "cub"): "loss.sim-cos"})
+    monkeypatch.setattr(cr, "pick_best_coords", lambda: {("sp", "cub"): "loss.sim--cos", ("hp", "cub"): "loss.sim--cos"})
     _set_study(
         monkeypatch,
         n_trials_screen=1, n_trials_refine=3, trainval=False, datasets=("cub",),
@@ -4036,31 +4054,31 @@ def test_run_study_refine_replaces_pick_on_relaunch(tmp_path, monkeypatch) -> No
     # screening: only the new arm's two coords run (sp's are complete); refine: sp's new pick cos (screening seed 42
     # copied over, seeds 43, 44 run), hp comes in fresh on cos (seeds 43, 44); nothing more of geo
     assert scheduled == [
-        ("screen", "cub", "hp", "loss.sim-cos", 42), ("screen", "cub", "hp", "loss.sim-geo", 42),
-        ("refine", "cub", "sp", "loss.sim-cos", 43), ("refine", "cub", "hp", "loss.sim-cos", 43),
-        ("refine", "cub", "sp", "loss.sim-cos", 44), ("refine", "cub", "hp", "loss.sim-cos", 44),
+        ("screen", "cub", "hp", "loss.sim--cos", 42), ("screen", "cub", "hp", "loss.sim--geo", 42),
+        ("refine", "cub", "sp", "loss.sim--cos", 43), ("refine", "cub", "hp", "loss.sim--cos", 43),
+        ("refine", "cub", "sp", "loss.sim--cos", 44), ("refine", "cub", "hp", "loss.sim--cos", 44),
     ]
     meta = json.loads((dpath_refine / "phase_metadata.json").read_text())
-    assert meta["matrix"] == {"cub": {"sp": ["loss.sim-cos"], "hp": ["loss.sim-cos"]}}
+    assert meta["matrix"] == {"cub": {"sp": ["loss.sim--cos"], "hp": ["loss.sim--cos"]}}
     assert meta["seeds"] == [42, 43, 44]
     dpath_coords = dpath_refine / "_dataset" / "cub" / "_arm" / "sp" / "_coord"
-    assert not (dpath_coords / "loss.sim-geo").exists()
+    assert not (dpath_coords / "loss.sim--geo").exists()
     # sp's new pick came over from screening with its completed seed-42 trial
-    assert json.loads((dpath_coords / "loss.sim-cos" / "_trial" / "1" / "trial_metadata.json").read_text())["complete"] is True
+    assert json.loads((dpath_coords / "loss.sim--cos" / "_trial" / "1" / "trial_metadata.json").read_text())["complete"] is True
     # the replaced pick stays in screening: coord decisions are screening's, its trials there are kept
-    assert (tmp_path / _CAMP / "_study" / "cmp_newpick" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "loss.sim-geo" / "_trial" / "1").exists()
+    assert (tmp_path / _CAMP / "_study" / "cmp_newpick" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "loss.sim--geo" / "_trial" / "1").exists()
 
 
 def test_run_study_stops_after_incomplete_phase(tmp_path, monkeypatch, capsys) -> None:
     # a phase with a trial that failed for good ends the study there: no refine phase is started (so no pick is
     # ever made from an incomplete screening tree), the runner reports it, and the study still counts as run
     # (True: the queue moves on) -- a relaunch resumes the failed trial first
-    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim-cos", ("hp", "cub"): "loss.sim-cos"})
+    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim--cos", ("hp", "cub"): "loss.sim--cos"})
     monkeypatch.setattr(cr, "pick_best_coords", lambda: pytest.fail("no pick from an incomplete screening phase"))
     fake_ok = cr._run_trial_subprocess
 
     def _fail_hp_geo(cfg_dict, spare_render_pid=None):
-        if (cfg_dict["arm"], cfg_dict["coord"]) == ("hp", "loss.sim-geo"):
+        if (cfg_dict["arm"], cfg_dict["coord"]) == ("hp", "loss.sim--geo"):
             raise subprocess.CalledProcessError(1, ["torchrun"], stderr="boom")
         fake_ok(cfg_dict, spare_render_pid)
 
@@ -4076,32 +4094,32 @@ def test_run_study_stops_after_incomplete_phase(tmp_path, monkeypatch, capsys) -
     assert [t[0] for t in scheduled] == ["screen"] * 3  # the 3 that ran clean; the failed one retried without landing
     assert not (tmp_path / _CAMP / "_study" / "cmp_halt" / "_phase" / "refine").exists()
     assert "screen incomplete -- 1 trial(s) failed" in capsys.readouterr().out
-    assert "cub/hp/loss.sim-geo/1 ---" in (tmp_path / _CAMP / "_study" / "cmp_halt" / "_phase" / "screen" / "phase_manifest.log").read_text(encoding="utf-8").split("Completed")[0]
+    assert "cub/hp/loss.sim--geo/1 ---" in (tmp_path / _CAMP / "_study" / "cmp_halt" / "_phase" / "screen" / "phase_manifest.log").read_text(encoding="utf-8").split("Completed")[0]
 
 
 def test_run_study_removed_coord_drops_its_refine_pick(tmp_path, monkeypatch) -> None:
     # a relaunch that removes a picked coord drops the pick: its refine dir (copied trial + refine trials) and its
     # screening dir go, the arm re-picks from the remaining screening results, and the new pick is copied over and
     # topped up like any other
-    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim-geo"})
+    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim--geo"})
     _set_study(monkeypatch, n_trials_screen=1, n_trials_refine=2, trainval=False, datasets=("cub",),
                  ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=_COORDS_SIM)
     assert cr.run_study(_CAMP, "cmp_rm_pick", None)[0]
-    assert scheduled[2:] == [("refine", "cub", "sp", "loss.sim-geo", 43)]
+    assert scheduled[2:] == [("refine", "cub", "sp", "loss.sim--geo", 43)]
 
     del scheduled[:]
-    monkeypatch.setattr(cr, "pick_best_coords", lambda: {("sp", "cub"): "loss.sim-cos"})
+    monkeypatch.setattr(cr, "pick_best_coords", lambda: {("sp", "cub"): "loss.sim--cos"})
     _set_study(monkeypatch, n_trials_screen=1, n_trials_refine=2, trainval=False, datasets=("cub",),
-                 ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=[[{"loss.sim": ["cos"]}]])
+                 ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=[{"loss.sim": ["cos"]}])
     assert cr.run_study(_CAMP, "cmp_rm_pick", None)[0]
 
-    assert scheduled == [("refine", "cub", "sp", "loss.sim-cos", 43)]
+    assert scheduled == [("refine", "cub", "sp", "loss.sim--cos", 43)]
     dpath_coords_refine = tmp_path / _CAMP / "_study" / "cmp_rm_pick" / "_phase" / "refine" / "_dataset" / "cub" / "_arm" / "sp" / "_coord"
-    assert not (dpath_coords_refine / "loss.sim-geo").exists()
-    assert not (tmp_path / _CAMP / "_study" / "cmp_rm_pick" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "loss.sim-geo").exists()
-    assert json.loads((dpath_coords_refine / "loss.sim-cos" / "_trial" / "1" / "trial_metadata.json").read_text())["complete"] is True
+    assert not (dpath_coords_refine / "loss.sim--geo").exists()
+    assert not (tmp_path / _CAMP / "_study" / "cmp_rm_pick" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "loss.sim--geo").exists()
+    assert json.loads((dpath_coords_refine / "loss.sim--cos" / "_trial" / "1" / "trial_metadata.json").read_text())["complete"] is True
     meta = json.loads((tmp_path / _CAMP / "_study" / "cmp_rm_pick" / "_phase" / "refine" / "phase_metadata.json").read_text())
-    assert meta["matrix"] == {"cub": {"sp": ["loss.sim-cos"]}}
+    assert meta["matrix"] == {"cub": {"sp": ["loss.sim--cos"]}}
 
 
 def test_run_study_live_edit_adds_trials_between_trials(tmp_path, monkeypatch) -> None:
@@ -4134,24 +4152,24 @@ def test_run_study_live_edit_removes_items_between_trials(tmp_path, monkeypatch)
     # trial never runs, and the matrix / manifest drop it
     scheduled = _setup_completing_study(tmp_path, monkeypatch)
     _set_study(monkeypatch, n_trials_screen=2, n_trials_refine=None, trainval=False, datasets=("cub",),
-                 ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=[[{"loss.sim": ["cos", "geo"]}]])
+                 ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=[{"loss.sim": ["cos", "geo"]}])
     fake_ok = cr._run_trial_subprocess
 
     def _drop_geo_during_second(cfg_dict, spare_render_pid=None):
         fake_ok(cfg_dict, spare_render_pid)
         if len(scheduled) == 2:  # saved while geo's seed-42 trial runs
             _set_study(monkeypatch, n_trials_screen=2, n_trials_refine=None, trainval=False, datasets=("cub",),
-                         ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=[[{"loss.sim": ["cos"]}]])
+                         ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=[{"loss.sim": ["cos"]}])
 
     monkeypatch.setattr(cr, "_run_trial_subprocess", _drop_geo_during_second)
     assert cr.run_study(_CAMP, "cmp_live_rm", None)[0]
 
-    assert scheduled == [("sp", "loss.sim-cos", "cub", 42), ("sp", "loss.sim-geo", "cub", 42), ("sp", "loss.sim-cos", "cub", 43)]
+    assert scheduled == [("sp", "loss.sim--cos", "cub", 42), ("sp", "loss.sim--geo", "cub", 42), ("sp", "loss.sim--cos", "cub", 43)]
     dpath_coords = tmp_path / _CAMP / "_study" / "cmp_live_rm" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "_coord"
-    assert not (dpath_coords / "loss.sim-geo").exists()
-    assert (dpath_coords / "loss.sim-cos" / "_trial" / "2" / "trial_metadata.json").exists()
+    assert not (dpath_coords / "loss.sim--geo").exists()
+    assert (dpath_coords / "loss.sim--cos" / "_trial" / "2" / "trial_metadata.json").exists()
     meta = json.loads((tmp_path / _CAMP / "_study" / "cmp_live_rm" / "_phase" / "screen" / "phase_metadata.json").read_text())
-    assert meta["matrix"] == {"cub": {"sp": ["loss.sim-cos"]}}
+    assert meta["matrix"] == {"cub": {"sp": ["loss.sim--cos"]}}
     assert "geo" not in (tmp_path / _CAMP / "_study" / "cmp_live_rm" / "_phase" / "screen" / "phase_manifest.log").read_text(encoding="utf-8")
 
 
@@ -4211,7 +4229,7 @@ def test_run_study_live_edit_during_refine_screens_added_arm_first(tmp_path, mon
     # an arm added while the refine phase runs needs screening before it can be picked: the refine phase hands back, the
     # screening phase runs the new arm's trials (the old ones are complete), then refine resumes with the new arm's
     # pick alongside the recorded one
-    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim-geo", ("hp", "cub"): "loss.sim-cos"})
+    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim--geo", ("hp", "cub"): "loss.sim--cos"})
     _set_study(monkeypatch, n_trials_screen=1, n_trials_refine=2, trainval=False, datasets=("cub",),
                  ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=_COORDS_SIM)
     fake_ok = cr._run_trial_subprocess
@@ -4226,22 +4244,22 @@ def test_run_study_live_edit_during_refine_screens_added_arm_first(tmp_path, mon
     assert cr.run_study(_CAMP, "cmp_live_refine", None)[0]
 
     assert scheduled == [
-        ("screen", "cub", "sp", "loss.sim-cos", 42), ("screen", "cub", "sp", "loss.sim-geo", 42),
-        ("refine", "cub", "sp", "loss.sim-geo", 43),
-        ("screen", "cub", "hp", "loss.sim-cos", 42), ("screen", "cub", "hp", "loss.sim-geo", 42),
-        ("refine", "cub", "hp", "loss.sim-cos", 43),
+        ("screen", "cub", "sp", "loss.sim--cos", 42), ("screen", "cub", "sp", "loss.sim--geo", 42),
+        ("refine", "cub", "sp", "loss.sim--geo", 43),
+        ("screen", "cub", "hp", "loss.sim--cos", 42), ("screen", "cub", "hp", "loss.sim--geo", 42),
+        ("refine", "cub", "hp", "loss.sim--cos", 43),
     ]
     meta = json.loads((tmp_path / _CAMP / "_study" / "cmp_live_refine" / "_phase" / "refine" / "phase_metadata.json").read_text())
-    assert meta["matrix"] == {"cub": {"sp": ["loss.sim-geo"], "hp": ["loss.sim-cos"]}}
+    assert meta["matrix"] == {"cub": {"sp": ["loss.sim--geo"], "hp": ["loss.sim--cos"]}}
     assert json.loads((tmp_path / _CAMP / "_study" / "cmp_live_refine" / "_phase" / "screen" / "phase_metadata.json").read_text())["matrix"] == {
-        "cub": {"sp": ["loss.sim-cos", "loss.sim-geo"], "hp": ["loss.sim-cos", "loss.sim-geo"]}
+        "cub": {"sp": ["loss.sim--cos", "loss.sim--geo"], "hp": ["loss.sim--cos", "loss.sim--geo"]}
     }
 
 
 def test_run_study_live_edit_switches_refine_off(tmp_path, monkeypatch) -> None:
-    # n_trials_refine set to null while the refine phase runs ends the study after the running trial; the refine tree
+    # n-trials-refine set to null while the refine phase runs ends the study after the running trial; the refine tree
     # is left as is
-    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim-geo"})
+    scheduled = _setup_phased_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim--geo"})
     _set_study(monkeypatch, n_trials_screen=1, n_trials_refine=3, trainval=False, datasets=("cub",),
                  ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=_COORDS_SIM)
     fake_ok = cr._run_trial_subprocess
@@ -4255,8 +4273,8 @@ def test_run_study_live_edit_switches_refine_off(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(cr, "_run_trial_subprocess", _switch_refine_off)
     assert cr.run_study(_CAMP, "cmp_live_off", None)[0]
 
-    assert [t for t in scheduled if t[0] == "refine"] == [("refine", "cub", "sp", "loss.sim-geo", 43)]
-    assert (tmp_path / _CAMP / "_study" / "cmp_live_off" / "_phase" / "refine" / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "loss.sim-geo" / "_trial" / "2" / "trial_metadata.json").exists()
+    assert [t for t in scheduled if t[0] == "refine"] == [("refine", "cub", "sp", "loss.sim--geo", 43)]
+    assert (tmp_path / _CAMP / "_study" / "cmp_live_off" / "_phase" / "refine" / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "loss.sim--geo" / "_trial" / "2" / "trial_metadata.json").exists()
 
 
 def test_run_study_live_edit_switches_the_study_off(tmp_path, monkeypatch, capsys) -> None:
@@ -4340,7 +4358,7 @@ def test_run_study_live_edit_invalid_yaml_keeps_last_plan(tmp_path, monkeypatch,
                          ("hp", "base", "cub", 42), ("hp", "base", "cub", 43), ("hp", "base", "cub", 44)]
     out = capsys.readouterr().out
     assert f"study '{_CAMP}/cmp_live_bad': config invalid -- keeping the last good read until it is fixed: mapping values" in out
-    assert "Duplicate ablation_arms name: hp" in out
+    assert "Duplicate ablation-arms name: hp" in out
     meta = json.loads((tmp_path / _CAMP / "_study" / "cmp_live_bad" / "_phase" / "screen" / "phase_metadata.json").read_text())
     assert meta["seeds"] == [42, 43, 44] and meta["matrix"] == {"cub": {"sp": ["base"], "hp": ["base"]}}
 

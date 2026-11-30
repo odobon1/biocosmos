@@ -1,16 +1,16 @@
 """
 Re-render a campaign's (or one trial's) manifold-viz plots from cached projections -- no train/eval rerun.
 Reads each eval's projections.npz under <trial_dir>/eval/all/ and regenerates the plots using the
-CURRENT config/{trial,render}/manifold_viz.yaml (so edits to colors/bg_color/gif.frame_dur/orient.ema_tau,
-to the plot_2panel/plot_7panel/plot_6panel group toggles and to the stills gate (all/marked: which evals get
+CURRENT config/{trial,render}/manifold_viz.yaml (so edits to colors/bg-color/gif.frame-dur/orient.ema-tau,
+to the plot-2panel/plot-7panel/plot-6panel group toggles and to the stills gate (all/marked: which evals get
 per-eval stills) take effect; the cached PCA/t-SNE/UMAP coords are reused, so tsne.* / umap.* cannot change
-here -- a refit needs the raw embeddings (embs.npz), gone under store_cache: false, plus deleting the coords).
+here -- a refit needs the raw embeddings (embs.npz), gone under store-cache: false, plus deleting the coords).
 
 This is also where UMAP is FIT (from each eval's cached embs.npz) on the first pass, since it has no
 sharded GPU implementation and this process is CPU-only; PCA and t-SNE are computed in the training
 loop. The fits are skipped once their coords are cached.
 
-And it is where `manifold_viz.store_cache: false` takes effect: a FULL render's last step deletes each
+And it is where `manifold-viz.store-cache: false` takes effect: a FULL render's last step deletes each
 eval's embs.npz (a partial render -- evo_only/no_evo -- leaves them for the half it skipped). The fitted
 projections stay, so such a trial can still be RE-RENDERED here -- only refit is off the table.
 
@@ -27,7 +27,7 @@ CAMP        e.g. dev -- re-render every trial of every launched study of the cam
             they exist) from each phase's phase_metadata.json matrix x seeds; trials that never ran (or, in test/,
             aren't scored yet) are skipped
 CAMP/_study/STUDY/_phase/PHASE/_dataset/DATASET/_arm/ARM/_coord/COORD/_trial/TRIAL_IDX  e.g.
-            dev/_study/dev40/_phase/screen/_dataset/cub/_arm/mp/_coord/LR-1e-5/_trial/1 -- one trial (its path under
+            dev/_study/dev40/_phase/screen/_dataset/cub/_arm/mp/_coord/LR--1e-5/_trial/1 -- one trial (its path under
             artifacts/). This is the form the study render worker spawns per completed trial.
 evo_only    re-render only the cross-eval evolving GIFs (per-eval plots left as-is; test trials, which have none, skipped)
 no_evo      render only the per-eval plots, skip the cross-eval evolving GIFs
@@ -64,7 +64,7 @@ def _viz_context(dpath_trial):
 
 def trial_viz_cached(dpath_trial):
     """Whether a test trial ran: test.py caches every trial's projections under eval/sel/viz/cache/ (before its score
-    files, so a scored trial's cache is complete). The projections outlive a store_cache: false render (only the
+    files, so a scored trial's cache is complete). The projections outlive a store-cache: false render (only the
     embeddings are dropped), so a rendered trial stays re-renderable here; only one that never ran is skipped."""
     return (dpath_viz_cache(dpath_trial / "eval" / "sel") / "projections.npz").exists()
 
@@ -81,7 +81,7 @@ def render_test_trial(dpath_trial, cfg_manifold_viz=None):
     # the split from the campaign's frozen config snapshot: the coord's config.json copy prunes split.split (an inert
     # param there, train.ArtifactManager.save_metadata_coord), and its chkpt_stop names the eval in the titles
     split = load_json(dpath_phase.parents[3] / "cfg_baseline.json")["train"]["split"]["split"]  # CAMP/_study/STUDY/_phase/PHASE
-    chkpt_stop = load_json(dpath_trial.parents[1] / "config.json")["chkpt_stop"]
+    chkpt_stop = load_json(dpath_trial.parents[1] / "config.json")["chkpt-stop"]
     viz_context = VizContext(
         arm=dpath_trial.parents[3].name,
         coord=dpath_trial.parents[1].name,
@@ -97,7 +97,7 @@ def render_test_trial(dpath_trial, cfg_manifold_viz=None):
     # delete-after-use, as in render_trial: the UMAP is fit, so the lone eval's raw embeddings have no
     # consumer left (a test trial has no partial-render modes); the projections stay re-renderable
     fpath_embs = dpath_viz_cache(dpath_eval) / "embs.npz"
-    if not cfg_manifold_viz["store_cache"] and fpath_embs.exists():
+    if not cfg_manifold_viz["store-cache"] and fpath_embs.exists():
         fpath_embs.unlink()
 
 def render_trial(dpath_trial, evo_only=False, skip_evo=False, cfg_manifold_viz=None):
@@ -135,7 +135,7 @@ def render_trial(dpath_trial, evo_only=False, skip_evo=False, cfg_manifold_viz=N
 
     # pooled shared-frame plots: one t-SNE/PCA fit over all thresholds pooled, each threshold rendered as
     # a masked subset of the single layout (no orientation), under viz/pooled/ (GIFs: viz_dyn/pooled/). Present only when the
-    # end-of-trial pooled compute wrote projections_pooled.npz (manifold_viz.pooled.enabled).
+    # end-of-trial pooled compute wrote projections_pooled.npz (manifold-viz.pooled.enabled).
     if cfg_manifold_viz["pooled"]["enabled"]:
         if not evo_only:
             for d in _ordered_eval_dirs(dpath_evals, "projections_pooled.npz"):
@@ -166,7 +166,7 @@ def render_trial(dpath_trial, evo_only=False, skip_evo=False, cfg_manifold_viz=N
     # a partial one (evo_only / no_evo) still needs them for the half it skipped. The fitted projections
     # (+ orientation refs) stay, so any eval's stills can still be re-rendered (a moved selection's on-demand
     # draw, a hand regen) -- only refits under new tsne.*/umap.* params are off the table.
-    if not (evo_only or skip_evo) and not cfg_manifold_viz["store_cache"]:
+    if not (evo_only or skip_evo) and not cfg_manifold_viz["store-cache"]:
         for d in dpath_evals.iterdir():
             fpath_embs = dpath_viz_cache(d) / "embs.npz"
             if fpath_embs.exists():
@@ -186,7 +186,7 @@ def render_study(camp_name, study_name, evo_only=False, skip_evo=False, cfg_mani
     them under evo_only, having no evolving GIFs."""
     for phase in ("screen", "refine", "test"):  # the trainval phase runs no evals: nothing to select, aggregate or render
         dpath_phase = paths["artifacts"] / camp_name / "_study" / study_name / "_phase" / phase
-        if not dpath_phase.exists() or (phase == "test" and evo_only):  # no refine phase: n_trials_refine null, or not reached yet; no test run yet
+        if not dpath_phase.exists() or (phase == "test" and evo_only):  # no refine phase: n-trials-refine null, or not reached yet; no test run yet
             continue
         metadata = load_json(dpath_phase / "phase_metadata.json")
         for dataset, arms in metadata["matrix"].items():

@@ -58,7 +58,7 @@ def test_pending_skips_fully_scored_trials(tmp_path) -> None:
     # mid-save) leaves it pending, so a relaunch re-runs it
     dpath_test = tmp_path / "test"
     combos = [("cub", "a1", "c1")]
-    groups = {"native": "Standard", "joint_macro": "GZSL"}
+    groups = {"native": "Standard", "joint-macro": "GZSL"}
     dpath_trials = test_script._dpath_coord(dpath_test, "cub", "a1", "c1") / "_trial"
     for group_key in groups:  # seed 42 (trial 1): fully scored
         fpath = group_path(dpath_trials / "1" / "eval" / "sel", group_key, "scores", ".json")

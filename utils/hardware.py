@@ -110,9 +110,9 @@ _RAM_HEADROOM = 0.85
 
 def _img_bytes_per_sample(model_type):
     """uint8 CHW bytes per image sample leaving a dataloader worker. Resolution comes from the
-    model-type naming convention (models.py registries): a trailing _<res> marks non-224px types
-    (e.g. clip_vitl14_336, siglip_vitb16_384); everything else is 224px."""
-    m = re.search(r"_(\d{3})$", model_type)
+    model-type naming convention (models.py registries): a trailing -<res> marks non-224px types
+    (e.g. clip-vitl14-336, siglip-vitb16-384); everything else is 224px."""
+    m = re.search(r"-(\d{3})$", model_type)
     res = int(m.group(1)) if m else 224
     return 3 * res * res
 

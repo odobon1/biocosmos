@@ -20,7 +20,7 @@ from utils.utils import (
 from utils import chkpt
 from utils.paths import paths
 from utils.timing import TimeTracker, Timer
-from utils.config import eval_groups, group_path, targ_dependent_loss
+from utils.config import eval_groups, group_path, targ_dependent_loss, yaml_keys
 from utils.ddp import rank0
 
 import pdb
@@ -100,7 +100,7 @@ class TrialData:
             "sim_median": [],
             "sim_mean": [],
             # sim_margin*: per batch, the mean hard-pair similarity margin at each
-            # reporting.learning_curves.hpsm.kappas value (a list in config order, not a scalar)
+            # reporting.learning-curves.hpsm.kappas value (a list in config order, not a scalar)
             # over the blended targets (sim_targ_batch_stats): the I2T / T2I directions and their mean,
             # each its own curve strip with one line per kappa (the directional strips only under
             # hpsm.multimodal)
@@ -160,7 +160,7 @@ class TrialData:
             # only with none active). Those three are analytic, off the unweighted loss_raw gradient on the blended
             # target distribution; actual is the same trio off the gradient the towers actually received, the
             # retained sims' .grad after the backward (utils.loss.sim_grad_entropies_actual, TrainPipeline._step_train;
-            # so under batch_diagnostics.sim_grad_sums too) -- every weight the loss carries -- its anchor entropy
+            # so under batch-diagnostics.sim-grad-sums too) -- every weight the loss carries -- its anchor entropy
             # over the folded gradient's rows and columns where the analytic reads each anchor's own CE term before
             # the fold. Scalars, one curve strip each (sim_grad_entropy.png). InfoNCE only, like dscale_*.
             **{
@@ -186,15 +186,15 @@ class TrialData:
             # blend off the nominal loss.blend.lambda; a scalar, its own figure (unitless_loss_blend.png). Recorded only under
             # loss.unitless over a live loss blend (loss.blend.type loss), so the series stays empty otherwise.
             "lambda_eff": [],
-            # dlogscale_correction: per batch, the delta loss.xnce.block_res made to model.logit_scale's
+            # dlogscale_correction: per batch, the delta loss.xnce.block-res made to model.logit_scale's
             # gradient, signed so that grad_after = grad_before + dlogscale_correction -- i.e. MINUS the blocked
             # residual, sum_k c_k * d(alpha)/d(log alpha_raw) * (the term's residual scale gradient over the rows
             # the correction was APPLIED to; a skipped row adds zero) (utils.loss.infonce_block_resid). The
             # correction the parameter actually received: zero while logits.scale.clamp holds or the scale is
             # frozen. The exact reading of the intervention: the dlogscale_* family is built from the blended
             # target distribution, which on a loss blend is not what the correction is applied per term against
-            # (see utils.loss.infonce_batch_stats). A scalar; recorded only under loss.xnce.block_res
-            # (utils.loss.InfoNCECriterion.block_stats, whether or not sim_targ_stats is on), so the series stays
+            # (see utils.loss.infonce_batch_stats). A scalar; recorded only under loss.xnce.block-res
+            # (utils.loss.InfoNCECriterion.block_stats, whether or not sim-targ-stats is on), so the series stays
             # empty otherwise. dlogscale_correction2 is the same for logit_scale2 under separate logit scalars
             # (loss.logits.shared: false), the second term's correction; empty otherwise.
             "dlogscale_correction": [],
@@ -493,17 +493,17 @@ class ArtifactManager:
             del metadata["arm"]
             del metadata["coord"]
             del metadata["seed"]
-            del metadata["idx_seed"]
-            del metadata["idx_trial"]
-            del metadata["n_trials_total"]
+            del metadata["idx-seed"]
+            del metadata["idx-trial"]
+            del metadata["n-trials-total"]
             del metadata["dataset"]
-            del metadata["split"]["split"]  # split.train_pt stays: the trainval phase's partition is recorded
+            del metadata["split"]["split"]  # split.train-pt stays: the trainval phase's partition is recorded
             # dataset-resolved duration and checkpoint count (config/trial/train/dataset_specific.yaml fills a null
             # n_epochs / n_chkpts per dataset), not arm/coord params; the duration is recorded in
             # coord_metadata.json's horizon (and each trial's trial_metadata.json progress), the
             # checkpoint count in every eval file's chkpt field
-            del metadata["n_epochs"]
-            del metadata["n_chkpts"]
+            del metadata["n-epochs"]
+            del metadata["n-chkpts"]
 
             del metadata["reporting"]
             # the dev switch and the campaign/run-management knobs (when the runner kills a hopeless trial, and
@@ -511,13 +511,13 @@ class ArtifactManager:
             del metadata["operational"]
 
             # family-specific sections: models.py reads arch.siglip / dropout.siglip only when
-            # is_siglip, and arch.clip.non_causal drives disable_causal_mask_text (CLIPWrapper-only)
+            # is_siglip, and arch.clip.non-causal drives disable_causal_mask_text (CLIPWrapper-only)
             model = metadata["model"]
-            is_siglip = "siglip" in model["arch"]["model_type"].lower()
+            is_siglip = "siglip" in model["arch"]["model-type"].lower()
             if is_siglip:
                 del model["arch"]["clip"]
-                if model["arch"]["siglip"]["vis_proj_head"] is None:
-                    del model["dropout"]["siglip"]["proj_head"]  # head dropout needs a projection head
+                if model["arch"]["siglip"]["vis-proj-head"] is None:
+                    del model["dropout"]["siglip"]["proj-head"]  # head dropout needs a projection head
             else:
                 del model["arch"]["siglip"]
                 del model["dropout"]["siglip"]
@@ -531,10 +531,10 @@ class ArtifactManager:
 
             loss = metadata["loss"]
             crit = loss["crit"]
-            is_bce_family = crit in ("bce", "bif_bce")  # sigmoid-BCE losses; wting.bce applies
+            is_bce_family = crit in ("bce", "bif-bce")  # sigmoid-BCE losses; wting.bce applies
 
             # blend.type: a lone target has nothing to blend, and on shared logit scalars without a loss
-            # factor that reads the target (unitless, focal, DSMR, targ_mass_neut, block_res) the loss
+            # factor that reads the target (unitless, focal, DSMR, targ-mass-neut, block-res) the loss
             # is affine in it -- a loss blend is then the target blend's loss, value and gradients. Taken
             # from the one predicate inert_params reads, so a param this prunes is exactly one a study
             # may not override. logits.shared: only a live loss blend has two terms to give separate scalars
@@ -556,40 +556,42 @@ class ArtifactManager:
                 if key in loss and (is_bce_family or loss[key]["targ"] == "sp"):
                     del loss[key]["xnce"]
 
-            # xnce sub-block (block_res): the BCE losses never read it
+            # xnce sub-block (block-res): the BCE losses never read it
             if is_bce_family:
                 del loss["xnce"]
 
-            # bce sub-block (targ_mass_neut): read only by the bifurcated variant
-            if crit != "bif_bce":
+            # bce sub-block (targ-mass-neut): read only by the bifurcated variant
+            if crit != "bif-bce":
                 del loss["bce"]
 
             # weighting: drop params the loss type never reads (the bce sub-block is BCE-only -- absent
-            # from InfoNCE's 1D weighting), params their own toggle disables (cls_imb.type null;
-            # focal.gamma 0.0 is already pruned from the working config at load), and cls_imb.norm under
+            # from InfoNCE's 1D weighting), params their own toggle disables (cls-imb.type null;
+            # focal.gamma 0.0 is already pruned from the working config at load), and cls-imb.norm under
             # loss.unitless: the unitless rescale (loss / loss.detach()) cancels any per-batch scalar
             # factor on a loss term
             wting = loss["wting"]
-            cls_imb_on = wting["cls_imb"]["type"] is not None
+            cls_imb_on = wting["cls-imb"]["type"] is not None
             focal_on = "focal" in wting
             dsmr_on = is_bce_family and wting["bce"]["dsmr"]
             if not (cls_imb_on or focal_on or dsmr_on):
                 del loss["wting"]  # no active weight factor -> W == ones -> whole block inert
             else:
-                cls_imb = wting["cls_imb"]
+                cls_imb = wting["cls-imb"]
                 if not cls_imb_on:
-                    del wting["cls_imb"]
-                elif cls_imb["type"] == "inv_freq":
-                    del cls_imb["class_bal"]
-                elif cls_imb["type"] == "class_bal":
-                    del cls_imb["inv_freq"]
+                    del wting["cls-imb"]
+                elif cls_imb["type"] == "inv-freq":
+                    del cls_imb["class-bal"]
+                elif cls_imb["type"] == "class-bal":
+                    del cls_imb["inv-freq"]
                 if cls_imb_on and loss["unitless"]:
                     del cls_imb["norm"]
 
                 if not is_bce_family:
                     del wting["bce"]
 
-        metadata = asdict(cfg_train)
+        # config.json spells its keys as every config dict does: the dataclasses' field names, with dashes
+        metadata = yaml_keys(asdict(cfg_train))
+        metadata["hw"] = yaml_keys(metadata["hw"])
         clean_metadata(metadata)
 
         # coord-level config params (the arm's + coord's effective config) live in config.json (write-once;
@@ -667,7 +669,7 @@ class ArtifactManager:
     @staticmethod
     @rank0
     def save_metadata_trial(data: TrialData, idx_epoch: int, time_tracker: TimeTracker, epoch: int, n_epochs, n_chkpts: int, n_samps_seen: int, mem, killed, init_flag=False, base_selected=False):
-        # killed: whether the trial was killed at its kill checkpoint (kill_thresh)
+        # killed: whether the trial was killed at its kill checkpoint (kill-thresh)
         runtime_data = ArtifactManager._get_trial_runtime_data(data, idx_epoch, time_tracker)
         # epoch/n_epochs feed the manifest's progress display; n_samps_seen stays for crash-log keying
         progress_data = {"epoch": epoch, "n_epochs": n_epochs, "n_samps_seen": n_samps_seen}
@@ -720,15 +722,15 @@ class ArtifactManager:
         """Combo key for one base-eval reading: the config settings that determine the base model's
         eval output. Numerics-level knobs (hw mixed_prec, t-SNE perplexity) are
         deliberately not keyed. Family-inert components are normalized to None so equivalent configs
-        share one entry: non_causal is CLIP-only, vis_proj_head is SigLIP-only, and seed only enters
-        through the random init of a linear/mlp vis_proj_head. Dataset-wise image normalization stats
-        are the trained-on partition's, so under img_norm: dataset that partition keys the entry too."""
+        share one entry: non-causal is CLIP-only, vis-proj-head is SigLIP-only, and seed only enters
+        through the random init of a linear/mlp vis-proj-head. Dataset-wise image normalization stats
+        are the trained-on partition's, so under img-norm: dataset that partition keys the entry too."""
         from models import CLIP_MODELS, SIGLIP_MODELS  # local: models pulls open_clip/transformers, too heavy for module import
         arch = cfg_train.model["arch"]
-        model_type = arch["model_type"]
-        img_norm = f"dataset-{cfg_train.split['train_pt']}" if cfg_train.img_norm == "dataset" else "base"
-        non_causal = arch["clip"]["non_causal"] if model_type in CLIP_MODELS else None
-        vis_proj_head = arch["siglip"]["vis_proj_head"] if model_type in SIGLIP_MODELS else None
+        model_type = arch["model-type"]
+        img_norm = f"dataset-{cfg_train.split['train-pt']}" if cfg_train.img_norm == "dataset" else "base"
+        non_causal = arch["clip"]["non-causal"] if model_type in CLIP_MODELS else None
+        vis_proj_head = arch["siglip"]["vis-proj-head"] if model_type in SIGLIP_MODELS else None
         seed = cfg_train.seed if vis_proj_head is not None else None
         return (
             model_type,

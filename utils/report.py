@@ -3,8 +3,8 @@ Study reporting/presentation: per-coord metric-stats aggregation + checkpoint se
 (_dataset/DATASET/_arm/ARM/_coord/COORD/coord_summary/), the per-eval-group composite-score summary
 tables + convergence plots at every cross-coord level -- per arm (_arm/ARM/arm_summary/performance/), per dataset
 (_dataset/DATASET/dataset_summary/performance/, each arm at its best coord) -- each
-{scores,convergence}.png + secondary/{scores,convergence}_GROUP.png (a screening arm's also scores-hpo2d.png: its
-coords' composite mAP All gridded over the two hpo_coords params), beside each level's logit-scale tables
+{scores,convergence}.png + secondary/{scores,convergence}_GROUP.png (a screening arm's also scores-hpo2d_VAR1_VAR2.png:
+its coords' composite mAP All gridded over each pair of the variables hpo-coords sweeps), beside each level's logit-scale tables
 ({scale,logscale}/table.png one dir up over the 1-loss rows, {scale1,scale2,logscale1,logscale2}/table.png over the
 rows under separate logit scalars: the trials' scale at its init / selected / best / final checkpoints), the phase
 workbooks (phase_summary/{armcoords,arms}/CAMP_STUDY_PHASE-<kind>.xlsx + secondary/CAMP_STUDY_PHASE-<kind>_GROUP.xlsx,
@@ -20,10 +20,12 @@ learning curves + eval/{best,sel}/ (_arm/ARM/arm_summary/best_coord/) -- all
 under one phase dir of the study (artifacts/CAMP/_study/STUDY/_phase/PHASE/,
 ArtifactManager.dpath_phase). The phase's phase_metadata.json 'matrix' ({dataset: {arm: [coords]}}) is the
 planned (dataset, arm, coord) set every sweep gate and table row here keys off: every arm x coord in the
-screening phase, each arm's picked coord in the refine phase. Everything here renders from artifacts already
+screening phase, each arm's picked coord in the refine phase; its 'coords' ({coord: overrides}) the planned
+coords' hpo-coords overrides, which the hpo2d tables take their variables off. Everything here renders from artifacts already
 on disk and reads its paths from ArtifactManager; trial/checkpoint state I/O lives in utils/train.py.
 """
 
+import itertools
 import math
 import os
 import shutil
@@ -51,7 +53,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from utils.config import CFG_PARAM_ALIASES, fmt_name_value, group_path, load_manifold_viz_render_config_dict
+from utils.config import fmt_name_value, group_path, load_manifold_viz_render_config_dict, name_value, thaw_aliases
 from utils.ddp import rank0
 from utils.manifold_viz import VizContext, render_eval
 from utils.train import ArtifactManager, arm_lock, copy_viz, dpath_eval_seq, dpath_viz_cache, dpath_viz_plots, fpath_eval_scores
@@ -277,7 +279,7 @@ def _chkpt_dpaths(dpath_trial):
     """[eval/all/0 (the base eval), eval/all/1, .., eval/all/<n_chkpts>] once the trial's FINAL eval is on disk,
     else None -- the trial-completion signal for every coord-level aggregation here. trial_metadata.json
     records n_chkpts, so the highest-numbered eval dir says whether the final eval has landed. A killed
-    trial (kill_thresh; trial_metadata.json's killed flag, written right after its kill eval, which is
+    trial (kill-thresh; trial_metadata.json's killed flag, written right after its kill eval, which is
     then its last) is complete at that eval instead. (trial_metadata.json's `complete` can't serve: the
     runner sets it only after the trial's subprocess -- the selection and aggregation included -- has
     exited, so the trial that just finished would leave itself out.)
@@ -444,7 +446,7 @@ def update_chkpt_selection(eval_groups, cfg_stats):
     (scores.comp.map.all) at every checkpoint of every completed trial (_chkpt_dpaths); the base eval
     (checkpoint 0) competes like any other, the earliest taking ties. Native alone selects: every eval
     group is scored at native's pick, so all of a trial's selected files (and its viz/) are one
-    eval. Killed trials (kill_thresh: stopped at an earlier eval, so their curves are shorter) shape
+    eval. Killed trials (kill-thresh: stopped at an earlier eval, so their curves are shorter) shape
     the mean curve only when every trial of the coord/dataset was killed; either way each is scored at
     its OWN native argmax, since it may have no eval at the coord's index.
 
@@ -566,7 +568,7 @@ def _stats_table_grid(headers, labels, rows, score_key, spread_type, mult=100.0)
     to the last one: 'COORD (n_trials)', with the killed count when any: 'COORD (n_trials, n
     killed)') + each label's _score_cells cell over the entries' `score_key` score maps (`mult` as
     there: the logit-scale tables pass _collect_scales' entries and 1). Also returns
-    the indices of the grid rows holding a killed trial (kill_thresh), which the renderers shade
+    the indices of the grid rows holding a killed trial (kill-thresh), which the renderers shade
     yellow in place of the heatmap ramp."""
     grid = [[*headers, *labels]]
     killed_rows = set()
@@ -614,7 +616,7 @@ def _collect_comps(group_keys, arm_coords, datasets):
     """Per eval group in `group_keys`, each (arm, coord) x dataset's completed-trial score maps, keyed
     by trial number (the trial dir name; empty dict -> no trials yet):
     comps_all[group_key][((arm, coord), dataset)][trial_num] is a _comp_entry plus 'killed' (trial_metadata.json's
-    flag: the trial was killed, kill_thresh). Each group reads its own selected-checkpoint metrics file
+    flag: the trial was killed, kill-thresh). Each group reads its own selected-checkpoint metrics file
     (eval/sel/, looked for by a listing first: _has_sel), whose presence is also the completion signal, same as
     update_metric_stats."""
     comps_all = {group_key: {} for group_key in group_keys}
@@ -655,7 +657,7 @@ def _collect_hw(arm_coords, datasets):
     {_HW_LABELS label -> float} dict per trial -- runtime.trial / runtime.train.mean /
     runtime.eval.mean are float-seconds strings, memory.ram / memory.vram are 'used/total GB'
     strings (numerator taken) -- plus 'killed', the file's flag: whether the trial was killed
-    (kill_thresh). A written selected-checkpoint
+    (kill-thresh). A written selected-checkpoint
     (eval/sel/) metrics file is the completion signal, same as _collect_comps (native's scores.json
     stands in for the set -- all per-group files are materialized together at trial end). Also each
     (arm, coord) x dataset's n_crashes ({'ram'/'vram'/'other' -> int}, summed across its seeds, completed
@@ -735,15 +737,15 @@ def _collect_scales(arm_coords, datasets):
 
 def _score_labels(supp_scores, nshot_names):
     """(mAP labels, acc labels) for the stats tables: the composite columns, then the enabled
-    supplemental groups (supp_scores: {'primitive', 'n_shot'} -> bool) -- primitive appends the
-    per-partition primitive score columns (ID/OOD x modality), n_shot the ID-partition n-shot
+    supplemental groups (supp-scores: {'primitive', 'n-shot'} -> bool) -- primitive appends the
+    per-partition primitive score columns (ID/OOD x modality), n-shot the ID-partition n-shot
     bucket columns (one per name in nshot_names: the bucket's composite mAP / I2T accuracy)."""
     map_labels = ("All", "ID", "OOD", "I2T", "I2I", "T2I")
     acc_labels = ("I2T",)
     if supp_scores["primitive"]:
         map_labels += ("ID I2T", "ID I2I", "ID T2I", "OOD I2T", "OOD I2I", "OOD T2I")
         acc_labels += ("ID I2T", "OOD I2T")
-    if supp_scores["n_shot"]:
+    if supp_scores["n-shot"]:
         map_labels += tuple(nshot_names)
         acc_labels += tuple(nshot_names)
     return map_labels, acc_labels
@@ -838,7 +840,7 @@ def _col_styles(grid, bold_high, n_keys):
         styles[c] = (means, winners)
     return styles
 
-# heatmap shade of a table row holding a killed trial (kill_thresh): a sickly yellow in place of the
+# heatmap shade of a table row holding a killed trial (kill-thresh): a sickly yellow in place of the
 # white -> red score ramp, so the scores still read but visibly come from a run cut short
 _KILLED_HEX = "DCE06E"
 
@@ -854,7 +856,7 @@ def _draw_table(grid, n_keys, title, fpath, means, winners, killed, heatmap, dpi
     """Draw one table png: `grid`'s header row and first n_keys columns bold on grey (the row keys left-aligned), every
     other cell styled by its (row, col): means[(row, col)] its numeric value (no entry for a '-' / 'X' cell), bold where
     in `winners`, and under `heatmap` shaded white -> #ff5533 by that value (_heat_hex) -- the cells in `killed` (a
-    killed trial's, kill_thresh) in the killed yellow instead. The `title` -- stacked, a heading over the arm and
+    killed trial's, kill-thresh) in the killed yellow instead. The `title` -- stacked, a heading over the arm and
     dataset lines (or the dataset's alone) -- sits flush left, its lines left-aligned as a block."""
     # matplotlib lays table rows out at a fixed 10pt * 1.2 = 1/6in apiece whatever the figure size
     # (1/4in after the 1.5x scale below), so the axes is made exactly that tall and fills the
@@ -898,7 +900,7 @@ def _render_stats_table(grid, n_keys, title, fpath, bold_high, heatmap, killed_r
 def _plot_convergence(curves, idx_win, score_name, title, fpath, dpi):
     """[(row key, its checkpoints' epochs, mean curve, its selected index), ...] overlaid on one log-x epoch
     axes -- one point per checkpoint, at its epoch, the axis ticked at whole epochs (_epoch_ticks): every row grey,
-    curves[idx_win] redrawn in black on top (legend: its key's cells joined by '/', e.g. 'hp/LR-1e-5')
+    curves[idx_win] redrawn in black on top (legend: its key's cells joined by '/', e.g. 'hp/LR--1e-5')
     with its selection marked by a diamond and a red dashed line across the plot at its score.
     Checkpoint 0 (the base eval, epoch 0) is a selection candidate like any other but has no place on a log
     axis, so the axis is symlog: its linear stretch below the first checkpoint's epoch holds checkpoint 0, and
@@ -938,7 +940,7 @@ def _render_stats_pngs(dpath_stats, headers, rowset_of, dataset, subject, eval_g
     highest-mean cell (ties included; '-' cells ignored), ordered orders the rows by their mean mAP
     'All' over THIS dataset's completed trials -- localized per dataset and per group, independent of the cross-dataset
     order used in the workbooks -- heatmap shades score cells white->#ff5533 over a fixed
-    0.00->100.00 (as in update_phase_metrics), rows holding a killed trial (kill_thresh) in the
+    0.00->100.00 (as in update_phase_metrics), rows holding a killed trial (kill-thresh) in the
     killed yellow instead. Convergence plots overlay every row's curve on one
     log-scaled checkpoint axis, all grey, with the winner -- the highest mean at its OWN selected
     checkpoint, ties to the first row -- black on top, its selection marked (_plot_convergence, from
@@ -990,48 +992,67 @@ def _render_scale_tables(dpath, headers, rows, comps_native, scales_by, dataset,
                                 dpath / name / "table.png", False, False, killed_rows, cfg_stats.dpi)
 
 def _render_hpo2d_tables(dpath_stats, dataset, arm, coords, comps_all, eval_groups, subject, cfg_stats):
-    """Render the arm's coords' composite mAP All on `dataset` as one 2-D grid per eval group -- dpath_stats/scores-hpo2d.png
-    for native, dpath_stats/secondary/scores-hpo2d_GROUP.png for the rest -- over the two params hpo_coords sweeps:
-    the earlier-declared down the rows, the later across the columns (the coord side of the coords' overrides.json,
-    whose keys keep the study yaml's order; the corner cell names the two by their aliases, CFG_PARAM_ALIASES -- read
-    live, a display label -- or by the key itself where it has none), each axis's values in first-seen order along `coords` (the matrix's: the
-    first combo group varying slowest, so the yaml's order again) and spelled as the coord names spell them
-    (fmt_name_value). Each cell is the coord at that (row, column)'s _score_cells cell over its completed trials -- '-'
-    with none, or where no coord has launched yet (a coord's params are read off its dir, written at its first trial's
-    launch) -- heatmap-shaded like the scores tables (a killed trial's cell in the killed yellow) with, under bold_high,
-    the highest mean of the WHOLE grid in bold (ties included), not one per column as the scores tables bold. Screening
-    phase only (the refine phase has one coord per arm: nothing to grid), and only for a sweep of exactly two params --
-    every launched coord declaring the same two keys: a one-param sweep is scores.png's All column already, and three
-    or more have no single 2-D layout."""
+    """Render the arm's coords' composite mAP All on `dataset` as 2-D grids over the variables hpo-coords sweeps: one
+    grid per PAIR of them and per eval group -- dpath_stats/scores-hpo2d_VAR1_VAR2.png for native,
+    dpath_stats/secondary/scores-hpo2d_VAR1_VAR2_GROUP.png for the rest, VAR a variable's alias or its key where it has
+    none. Variables and values alike go by the campaign's FROZEN aliases (cfg_baseline.json's, the tables its arm /
+    coord names were built from), so a grid's file name and labels never part from the coord dirs and the scores
+    tables' rows when config/trial/aliases.yaml is edited while the campaign runs.
+
+    The variables and their values are the PLAN's: phase_metadata.json's `coords`, the planned coords' overrides,
+    whose keys and values keep the study yaml's order and which the runner rewrites whenever it applies an edit of
+    the yaml (campaign_runner._phase_metadata). So a variable given a second value mid-run gets its grids at the
+    next render, its coords that have not launched yet reading '-'. A variable with a single value is pinned, not
+    swept: it is no axis, and nothing a maximum is taken over. Fewer than two swept variables leave nothing to grid
+    (a one-variable sweep is scores.png's All column already).
+
+    A grid has its earlier-listed variable down the rows and the later across the columns, the values spelled as the
+    coord names spell them (name_value), the corner cell naming the
+    two. A cell stands for the coords at its (row, column) -- one per combination of the OTHER swept variables'
+    values -- and shows the best of them: the _score_cells cell, over its completed trials, of the coord with the
+    highest mean (ties to the first in the plan's order; '-' where none has a completed trial). The title says what
+    the maximum is taken over. Cells are heatmap-shaded like the scores tables (the killed yellow where the coord
+    shown holds a killed trial) with, under bold_high, the highest mean of the WHOLE grid in bold (ties included),
+    not one per column as the scores tables bold.
+
+    Screening phase only (the refine phase has one coord per arm: nothing to grid). Every grid is redrawn at each
+    call, and those of a pair the plan no longer sweeps (a value taken out of the yaml) are deleted."""
     if ArtifactManager.dpath_phase.name != "screen":
         return
-    payloads = {coord: load_json(_dpath_coord(dataset, arm, coord) / "overrides.json")["coord"]
-                for coord in coords if _dpath_coord(dataset, arm, coord).exists()}
-    key_sets = {tuple(payload) for payload in payloads.values()}
-    if len(key_sets) != 1 or len(next(iter(key_sets))) != 2:
+    for dpath in (dpath_stats, dpath_stats / "secondary"):
+        for fpath in dpath.glob("scores-hpo2d*.png"):
+            fpath.unlink(missing_ok=True)  # trials finishing side by side render the same arm
+    payloads = load_json(ArtifactManager.dpath_phase / "phase_metadata.json")["coords"]
+    payloads = {coord: payloads[coord] for coord in coords}
+    values = {key: list(dict.fromkeys(payload[key] for payload in payloads.values())) for key in payloads[coords[0]]}
+    swept = [key for key in values if len(values[key]) > 1]
+    if len(swept) < 2:
         return
-    key_v, key_h = next(iter(key_sets))
-    vals_v = list(dict.fromkeys(payload[key_v] for payload in payloads.values()))
-    vals_h = list(dict.fromkeys(payload[key_h] for payload in payloads.values()))
-    coord_at = {(payload[key_v], payload[key_h]): coord for coord, payload in payloads.items()}
-    for group_key, group_name in eval_groups.items():
-        grid, killed = [[f"{CFG_PARAM_ALIASES.get(key_v, key_v)} \\ {CFG_PARAM_ALIASES.get(key_h, key_h)}",
-                         *map(fmt_name_value, vals_h)]], set()
-        for r, val_v in enumerate(vals_v, 1):
-            grid.append([fmt_name_value(val_v)])
-            for c, val_h in enumerate(vals_h, 1):
-                comps = (list(comps_all[group_key][((arm, coord_at[(val_v, val_h)]), dataset)].values())
-                         if (val_v, val_h) in coord_at else [])
-                grid[r].append(_score_cells([comp["map"] for comp in comps], ("All",), cfg_stats.spread_type)[0])
-                if any(comp["killed"] for comp in comps):
-                    killed.add((r, c))
-        means = {(r, c): mean for c, (col_means, _) in _col_styles(grid, False, 1).items() for r, mean in col_means.items()}
-        top = max(means.values(), default=None)
-        winners = {rc for rc, mean in means.items() if cfg_stats.bold_high and mean == top}
-        fpath = group_path(dpath_stats, group_key, "scores-hpo2d", ".png")
-        fpath.parent.mkdir(parents=True, exist_ok=True)
-        _draw_table(grid, 1, f"Composite mAP ({group_name}; {_agg_label(cfg_stats.spread_type)})\n{subject}", fpath, means,
-                    winners, killed, cfg_stats.heatmap, cfg_stats.dpi)
+    tables = thaw_aliases(load_json(ArtifactManager.dpath_phase.parents[3] / "cfg_baseline.json")["aliases"])["config"]
+    aliases = {key: tables["param"].get(key, key) for key in swept}
+    spell = lambda key, val: name_value(key, val, tables["param-value"], tables["universal-value"])
+    for key_v, key_h in itertools.combinations(swept, 2):
+        others = [aliases[key] for key in swept if key not in (key_v, key_h)]
+        heading = f"{_agg_label(cfg_stats.spread_type)}; max over {', '.join(others)}" if others else _agg_label(cfg_stats.spread_type)
+        for group_key, group_name in eval_groups.items():
+            grid, killed = [[f"{aliases[key_v]} \\ {aliases[key_h]}", *(spell(key_h, val_h) for val_h in values[key_h])]], set()
+            for r, val_v in enumerate(values[key_v], 1):
+                grid.append([spell(key_v, val_v)])
+                for c, val_h in enumerate(values[key_h], 1):
+                    # the coords at this (row, column) with a completed trial, each as its trials' score maps
+                    comps_cell = [comps for coord, payload in payloads.items() if (payload[key_v], payload[key_h]) == (val_v, val_h)
+                                  and (comps := list(comps_all[group_key][((arm, coord), dataset)].values()))]
+                    best = max(comps_cell, key=lambda comps: np.mean([float(comp["map"]["all"]) for comp in comps]), default=[])
+                    grid[r].append(_score_cells([comp["map"] for comp in best], ("All",), cfg_stats.spread_type)[0])
+                    if any(comp["killed"] for comp in best):
+                        killed.add((r, c))
+            means = {(r, c): mean for c, (col_means, _) in _col_styles(grid, False, 1).items() for r, mean in col_means.items()}
+            top = max(means.values(), default=None)
+            winners = {rc for rc, mean in means.items() if cfg_stats.bold_high and mean == top}
+            fpath = group_path(dpath_stats, group_key, f"scores-hpo2d_{aliases[key_v]}_{aliases[key_h]}", ".png")
+            fpath.parent.mkdir(parents=True, exist_ok=True)
+            _draw_table(grid, 1, f"Composite mAP ({group_name}; {heading})\n{subject}", fpath, means, winners, killed,
+                        cfg_stats.heatmap, cfg_stats.dpi)
 
 @rank0
 def update_arm_metrics(dataset, arm, eval_groups, cfg_stats):
@@ -1040,7 +1061,7 @@ def update_arm_metrics(dataset, arm, eval_groups, cfg_stats):
     _render_stats_pngs) -- one 'Coord' row per planned coord of the arm (the phase's matrix) with >= 1
     completed trial in this dataset (coords without local trials are omitted: no blank rows in the pngs), titled
     'mAP (GROUP; mean ± <SPREAD>)' / ARM / DATASET, a line each -- in the screening phase the coords' composite mAP All gridded over
-    the two hpo_coords params as well, performance/scores-hpo2d.png (+ secondary/, _render_hpo2d_tables) -- and, over
+    each pair of the variables hpo-coords sweeps as well, performance/scores-hpo2d_VAR1_VAR2.png (+ secondary/, _render_hpo2d_tables) -- and, over
     the same rows, the logit-scale tables
     arm_summary/{scale,logscale}/table.png (_render_scale_tables). An arm with no dir on this dataset (no trial of it
     launched there) is skipped. Rendered at every completion of a trial of the arm on this dataset (train.py) --
@@ -1228,8 +1249,8 @@ def _render_strips(strips, fpath_plot, best, label, sym, color, unit, plot_title
     alternating left / right down the figure with each strip's y ticks on its caption's side, so neither
     margin carries every label; the captions on a side start at a common x (their pads make up the
     difference between each strip's tick labels and the widest block that side has to clear). The
-    coords' top-level dimension -- combo-group names join with '_' and
-    the first group varies slowest, so LR-5.0e-6_Alpha-{100,10,1} groups under its LR -- boxes each run of
+    coords' top-level dimension -- a coord's name joins its variables' pairs with '_' and
+    the first-listed variable varies slowest, so LR--5.0e-6_Alpha--{100,10,1} groups under its LR -- boxes each run of
     strips sharing it in a double-width border (_finish_curves' axes_blocks). The legend is the figure's,
     not a panel's (the strips draw the same series), pooled by label and laid out in one row above the top
     strip, right-aligned opposite the title."""
@@ -1298,10 +1319,10 @@ def _render_strips(strips, fpath_plot, best, label, sym, color, unit, plot_title
                    axes_blocks=_strip_blocks(strips, axes), box_blocks=True, alternate_sides=False)
 
 def _strip_blocks(strips, axes):
-    """The strip runs to box, grouped by the coords' top-level dimension: combo-group names join with '_'
-    and the study crosses the first group slowest, so the component before the first '_' is the coarsest
-    sweep the names carry -- LR-5.0e-6_Alpha-{100,10,1}, LR-5.0e-5_Alpha-{100,10,1} groups under its LR.
-    A coord set with no such level (one combo group, so every name its own group) gets no boxes rather
+    """The strip runs to box, grouped by the coords' top-level dimension: a coord's name joins its variables'
+    pairs with '_' and the study crosses the first-listed variable slowest, so the component before the first '_'
+    is the coarsest sweep the names carry -- LR--5.0e-6_Alpha--{100,10,1}, LR--5.0e-5_Alpha--{100,10,1} groups under
+    its LR. A coord set with no such level (one variable, so every name its own group) gets no boxes rather
     than a box per strip."""
     blocks, level = [], None
     for (coord, *_), ax in zip(strips, axes):
@@ -1406,7 +1427,7 @@ def update_coord_strips(dataset, arm, cfg_stats, fontsize_axes=12, fontsize_tick
     against each other on one epoch axis instead of one figure apiece. trials/TRIAL_IDX/ draws trial n per coord
     (a scale over its target-implied bound trio), agg/ the series alone -- no trio -- as the mean over the
     coord's trials with a spread band (_strip_data, _render_strips). A coord whose trials don't record a
-    series (the pair entropy is an InfoNCE trial's with sim_grad_sums on) drops out of that figure, and an
+    series (the pair entropy is an InfoNCE trial's with sim-grad-sums on) drops out of that figure, and an
     arm with none gets no such figure. Each strip's caption carries its Native mAP composite All at the
     selected checkpoint under the coord's name -- on trials/TRIAL_IDX/ the trial's own, on agg/ the mean ± spread
     over the strip's trials, the cell the arm's scores table prints (_score_cells) -- and one caption is
@@ -1442,7 +1463,7 @@ def update_coord_strips(dataset, arm, cfg_stats, fontsize_axes=12, fontsize_tick
 
     for key, req_key, sym, label, color, unit, name, heading in _STRIP_FIGURES:
         # the trials recording the series, per batch (every trial its logit scale; the pair entropy an InfoNCE
-        # trial's with sim_grad_sums on, empty otherwise): a coord without it drops out of this figure
+        # trial's with sim-grad-sums on, empty otherwise): a coord without it drops out of this figure
         recorded = {coord: {trial_num: panel for trial_num, panel in by_trial.items() if len(panel[1][key]) == len(panel[0])}
                     for coord, by_trial in panels.items()}
         recorded = {coord: by_trial for coord, by_trial in recorded.items() if by_trial}
@@ -1533,7 +1554,7 @@ def _map_groups(supp_scores, nshot_names):
     groups = [("Composite Scores", 6)]
     if supp_scores["primitive"]:
         groups.append(("Primitive Scores", 6))
-    if supp_scores["n_shot"] and nshot_names:
+    if supp_scores["n-shot"] and nshot_names:
         groups.append(("N-Shot Scores", len(nshot_names)))
     return groups if len(groups) > 1 else None
 
@@ -1552,7 +1573,7 @@ def _write_sheet(ws, blocks, groups, bands, banner, n_keys, bold_high, heatmap, 
     so the Mean's key columns label their rows; band cells likewise get no winner-bold/heatmap
     styling. styled=False skips the winner-bold/heatmap styling of data cells altogether (the
     hardware sheet's readings aren't scores). A table's killed rows (those holding a killed trial,
-    kill_thresh) take the killed yellow in place of the heatmap ramp."""
+    kill-thresh) take the killed yellow in place of the heatmap ramp."""
     bold = Font(bold=True)
     center = Alignment(horizontal="center", vertical="center")
     left = Alignment(horizontal="left", vertical="center")
@@ -1656,7 +1677,7 @@ def fpath_workbook(dpath_phase, kind, group_key):
     group; phase_summary/<kind>/secondary/CAMP_STUDY_PHASE-<kind>_GROUP.xlsx for every other."""
     stem = f"{dpath_phase.parents[3].name}_{dpath_phase.parents[1].name}_{dpath_phase.name}-{kind}"
     dpath = dpath_phase / "phase_summary" / kind
-    return dpath / f"{stem}.xlsx" if group_key == "native" else dpath / "secondary" / f"{stem}_{group_key.replace('_', '-')}.xlsx"
+    return dpath / f"{stem}.xlsx" if group_key == "native" else dpath / "secondary" / f"{stem}_{group_key}.xlsx"
 
 @rank0
 def update_phase_metrics(eval_groups, cfg_stats):
@@ -1677,7 +1698,7 @@ def update_phase_metrics(eval_groups, cfg_stats):
     Each workbook has the sheets 'mAP' (comp map scores, All/ID/OOD/I2T/I2I/T2I score
     columns), 'Acc' (comp acc, single I2T column), 'scale' / 'logscale' and/or their numbered 1 / 2 pairs (by
     the rows' logit scales, see below) and 'HW' -- both score sheets source the selected checkpoints (eval/sel/), so the accuracy
-    sheet holds the acc scores at the best-mAP checkpoint. supp_scores ({'primitive', 'n_shot'} -> bool) appends the
+    sheet holds the acc scores at the best-mAP checkpoint. supp_scores ({'primitive', 'n-shot'} -> bool) appends the
     enabled supplemental score columns (_score_labels: the per-partition primitive scores, then the
     ID-partition n-shot bucket scores -- one column per bucket, '-' where a dataset's files lack the
     bucket) to the right of both sheets' tables, and splits each mAP-sheet table banner into the
@@ -1711,7 +1732,7 @@ def update_phase_metrics(eval_groups, cfg_stats):
     sheet, in a left column band that the score blocks shift right past (one blank separator column
     between each), vertically aligned with the aggregate block's bottom Mean table so the Mean's key
     columns label their rows: one column per param declared on that side of the study matrix
-    (ablation_arms for the arm band, hpo_coords for the coord band: the union of the rows' overrides.json
+    (ablation-arms for the arm band, hpo-coords for the coord band: the union of the rows' overrides.json
     'arm' / 'coord' keys, first-seen order), each cell the row's effective value resolved from its
     config.json (an arms/ row reads its best coord's; the arms/ workbooks carry the coord band only
     while every row's best coord is the same in each dataset it has trials in -- a row whose pick differs
@@ -1732,7 +1753,7 @@ def update_phase_metrics(eval_groups, cfg_stats):
     per-dataset trial means -- plus Total Crashes RAM / VRAM / Other columns (Mean table only, since
     they don't decompose per dataset/trial), each cell the row's crash total of that cause across all
     its trials (seeds + datasets, completed or not; an arms/ row sums its best coords'), read from
-    coord_metadata.json's n_crashes. A row holding a killed trial (kill_thresh; the score sheets'
+    coord_metadata.json's n_crashes. A row holding a killed trial (kill-thresh; the score sheets'
     yellow rows) reads 'X' across its readings -- a run cut short, its wall-clock not comparable --
     in every table it is killed in (its trial's block, its dataset's table, the Mean table), the crash
     totals still counted. Hardware cells get no winner-bold/heatmap styling. The 'scale' and 'logscale'
@@ -1788,7 +1809,7 @@ def update_phase_metrics(eval_groups, cfg_stats):
         the armcoords workbooks, the arm + its best coord there in the arms ones. Rows are shared
         across all blocks -- when ordered (and `reorder`), pinned to the aggregate Mean-table's first score column
         (labels[0]), descending. Each table carries the indices of its rows holding a killed trial
-        (kill_thresh; in the Mean table, one from any dataset) for _write_sheet's yellow
+        (kill-thresh; in the Mean table, one from any dataset) for _write_sheet's yellow
         shading. Also returns the sheet's row order. The logit-scale sheets build the same blocks off
         _collect_scales' entries (`mult` 1, as _score_cells'), over the mAP sheet's rows as given (reorder False)."""
         xmeans = _cross_dataset_means(rows, datasets, comps_by, score_key, labels, mult)
@@ -1838,7 +1859,7 @@ def update_phase_metrics(eval_groups, cfg_stats):
         the hw readings (hw_by[(row, dataset)][trial_num]): header key columns + _HW_LABELS (the Mean
         table appends the _HW_CRASH_LABELS crash totals, crash_totals[row]), cells the rounded mean
         of the row's per-trial readings ('-' when the row has none there; 'X' across the readings when
-        the row holds a killed trial, kill_thresh -- the score sheets' yellow rows -- a run cut
+        the row holds a killed trial, kill-thresh -- the score sheets' yellow rows -- a run cut
         short, its readings not comparable; the Mean table's crash totals stand); the Mean table means
         the per-dataset trial means across datasets."""
 
@@ -1975,9 +1996,9 @@ def _collect_test_scores(group_keys, arm_coords, datasets):
                     for group_key in group_keys:
                         fpath_scores = fpath_eval_scores(dpath_trial / "eval" / "sel", group_key)
                         if fpath_scores.exists():
-                            # never killed: trainval runs no evals, so kill_thresh never fires
+                            # never killed: trainval runs no evals, so kill-thresh never fires
                             comps[group_key][dpath_trial.name] = {**_comp_entry(load_json(fpath_scores)), "killed": False}
-                            chkpts[((arm, coord), dataset)] = load_json(dpath_coord / "config.json")["chkpt_stop"]
+                            chkpts[((arm, coord), dataset)] = load_json(dpath_coord / "config.json")["chkpt-stop"]
             for group_key in group_keys:
                 comps_all[group_key][((arm, coord), dataset)] = comps[group_key]
     return comps_all, chkpts
@@ -2034,7 +2055,7 @@ def update_test_stats(eval_groups, cfg_stats):
     'mAP' + 'Acc' sheets of stacked per-dataset tables + bottom Mean
     summary, per-trial blocks, and the 'Arm Overrides' / 'Coord Overrides' config bands (read from
     the test tree's coord config.json/overrides.json copies), with all of stats.yaml's styling
-    (spread_type/bold_high/ordered/heatmap/supp_scores/overrides/dpi) applied the same way -- except
+    (spread-type/bold-high/ordered/heatmap/supp-scores/overrides/dpi) applied the same way -- except
     that a third 'Chkpt' key column carries each (row, dataset)'s saved-checkpoint index
     (_build_test_blocks) and there is no 'HW' sheet (the readings describe
     training trials; test runs none). Rows and scores come from the test tree's per-trial score
@@ -2278,7 +2299,7 @@ def plot_metrics(
         # bias only) -- bias2 is loss2's term's own under separate logit scalars (loss.logits.shared false). The
         # logit scales have their own figures (plot_scale_curves)
         ("bias", [("bias", r"$b$", dict(color="blue")), ("bias2", r"$b_2$", dict(color="blue"))]),
-        # the effective lambda (sim_targ_stats on; loss.unitless over a live loss blend only): loss2's term's share
+        # the effective lambda (sim-targ-stats on; loss.unitless over a live loss blend only): loss2's term's share
         # of the unitless blend coefficients, lambda L_1 / (lambda L_1 + (1 - lambda) L_2)
         # (utils.loss.Criterion.term_coeffs) -- where unitless moves the blend off the nominal loss.blend.lambda,
         # batch by batch
@@ -2428,7 +2449,7 @@ def plot_optim_curves(
     output_filename,
 ):
     # the optimizer's own view of the run, batch by batch: the loss (the evals' raw val losses overlaid), the
-    # whole-model gradient it was handed, the step it took and the step size. A reporting.batch_diagnostics
+    # whole-model gradient it was handed, the step it took and the step size. A reporting.batch-diagnostics
     # component that was off never recorded its series, and its panel is omitted outright: model grad norm,
     # ||delta theta||
     has_grad_norm = len(data_epoch["grad_norm_model"]) == len(x_train)
@@ -2523,7 +2544,7 @@ def plot_sim_targ_curves(
     # filling its point stats in, P Hist. (a BCE-family loss) and Q Hist. `hist_columns` turns a series of
     # per-point histograms into a strip's (columns, x edges) (_train_hist_columns / _eval_hist_columns);
     # `line_style` is the line panels' extra plot kwargs (markers over the evals' few points). A series the source
-    # doesn't hold at every point -- a reporting.batch_diagnostics component that was off, a BCE-only stat under
+    # doesn't hold at every point -- a reporting.batch-diagnostics component that was off, a BCE-only stat under
     # InfoNCE -- gets no panel, and a source holding none of them gets no figure.
     def recorded(key):
         return key in data and len(data[key]) == len(x)
@@ -2540,8 +2561,8 @@ def plot_sim_targ_curves(
     # Q's [0, 1] axis so predictions and targets read against each other. Recorded only for a BCE-family loss,
     # so under InfoNCE there is no series and no panel.
     p_panels = [("p_hist", "P Hist.")] if recorded("p_hist") else []
-    # the mean hard-pair similarity margin strips (sim_targ_stats on) sit directly above the S panels,
-    # each drawing one line per reporting.learning_curves.hpsm.kappas value: with
+    # the mean hard-pair similarity margin strips (sim-targ-stats on) sit directly above the S panels,
+    # each drawing one line per reporting.learning-curves.hpsm.kappas value: with
     # hpsm.multimodal the I2T and T2I directions and then their mean, else the mean alone
     hpsm_kappas = hpsm["kappas"]
     margin_dirs = [("_i2t", "I2T "), ("_t2i", "T2I ")] if hpsm["multimodal"] else []
@@ -2735,7 +2756,7 @@ def plot_scale_curves(
     # It is the measurement; the dscale / dlogscale panels further down are an analytical
     # decomposition off the blended target distribution, which carries neither a term's blend coefficient nor
     # loss.unitless' 1 / L and so need not agree with it. Each scale panel also draws
-    # loss.xnce.block_res' correction where recorded (dlogscale_correction, dlogscale_correction2 for
+    # loss.xnce.block-res' correction where recorded (dlogscale_correction, dlogscale_correction2 for
     # logit_scale2: the delta it made, so the gradient without it is the black line minus the orange one), in
     # the figure's units alike
     # The caption says actual because the first dscale panel below is captioned with the same nabla: that
@@ -2745,7 +2766,7 @@ def plot_scale_curves(
         for suffix, sub in (("", ""), ("2", "_2"))
         if len(data_epoch[f"{scale_key}{suffix}"]) == len(x_train)
     }
-    # below, the InfoNCE logit-scale gradient decomposition (sim_targ_stats on; an InfoNCE loss only,
+    # below, the InfoNCE logit-scale gradient decomposition (sim-targ-stats on; an InfoNCE loss only,
     # since only it records the series), twenty-five panels: the per-pair dL/dscale terms summed, summed in
     # magnitude (A) with the coherence ratio |sum| / A, then summed in magnitude per anchor row (C =
     # sum_i |sum_j .|, each direction over its own anchors) with its ratio |sum| / C, each for the full
@@ -2779,7 +2800,7 @@ def plot_scale_curves(
     # the residual terms' mark, on all five of a term's aggs -- where the magnitudes are unvalidated, so are the
     # signed sum and the coherence ratios taken over them
     unvalidated = _resid_unvalidated(data_epoch) if len(data_epoch["resid_paths"]) == len(x_train) else None
-    # loss.xnce.block_res' coverage, one panel per loss term beside the correction the scale panels draw:
+    # loss.xnce.block-res' coverage, one panel per loss term beside the correction the scale panels draw:
     # the anchor-row fractions the correction was applied to / found feasible / skipped, so a zero correction
     # reads as no residual or as an intervention that did not happen (utils.loss.infonce_train_resid)
     coverage_panels = (list(range(len(data_epoch["block_coverage"][0])))
@@ -2922,7 +2943,7 @@ def plot_kl_curves(
     plot_title,
     output_filename,
 ):
-    # the InfoNCE KL decomposition (sim_targ_stats on; an InfoNCE loss only, since only it records the
+    # the InfoNCE KL decomposition (sim-targ-stats on; an InfoNCE loss only, since only it records the
     # series -- any other trial gets no figure), five panels (utils.loss.infonce_kl_terms, both anchor
     # directions averaged, batch-meaned): D_KL(y || p) -- the raw loss less the targets' entropy -- then
     # its three parts, the structural E_U = D_KL(p* || p) (what the model could still remove at this
@@ -2985,7 +3006,7 @@ def plot_sim_grad_entropy_curves(
     plot_title,
     output_filename,
 ):
-    # the concentration of the InfoNCE similarity-level gradient's magnitude (sim_targ_stats on; an InfoNCE loss
+    # the concentration of the InfoNCE similarity-level gradient's magnitude (sim-targ-stats on; an InfoNCE loss
     # only, since only it records the series -- any other trial gets no figure), twelve panels
     # (utils.loss.infonce_sim_grad_entropies): the normalized Shannon entropy of |dL/dS| over the batch's pairs,
     # then per anchor row and averaged over both directions' active anchors (those with any gradient mass), then
@@ -2993,7 +3014,7 @@ def plot_sim_grad_entropy_curves(
     # at exactly zero and drop out), so a diffuse reading over every anchor is told from one over the few that
     # push -- each opening on the (actual) reading, the same statistic off the gradient the towers actually
     # received (the retained sims' .grad, utils.loss.sim_grad_entropies_actual: every weight the loss carries,
-    # recorded under sim_grad_sums), then the analytic full gradient (the unweighted loss_raw gradient off the
+    # recorded under sim-grad-sums), then the analytic full gradient (the unweighted loss_raw gradient off the
     # blended target distribution) and its structural / residual parts (the scale figures' dscale split, short of
     # the residual's own, which is the scale gradient's alone). The actual anchor entropy reads the folded
     # gradient's rows and columns, the analytic ones each anchor's own CE term before the fold (see

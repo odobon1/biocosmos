@@ -34,7 +34,7 @@ Do NOT run this while jobs are training from the packs: a job that already stage
 pair the new pack.bin with an already-loaded old index -- misaligned offsets, loud decode errors). Rebuild
 between studies.
 
-Reading a sample later (this is what utils/data.py does when hw.use_img_cache is enabled, after staging the
+Reading a sample later (this is what utils/data.py does when hw.use-img-cache is enabled, after staging the
 pack to node-local scratch -- see stage_img_cache in utils/data.py; os.pread rather than an mmap so pack
 pages never enter process RSS, which SLURM's proc-summed accounting would double-count across workers):
     import io, os, pickle

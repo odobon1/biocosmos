@@ -15,7 +15,7 @@ holds the parameter above its cap. The KL decomposition: per anchor, D_KL(y || p
 D_KL(p* || p) + <y - p*, log(p* / p)> = E_ir + E_u + E_ur, batch-meaned. Both averaged over the I2T /
 T2I anchor directions.
 
-loss.xnce.block_res acts on that decomposition: utils.loss.infonce_block_resid contributes a
+loss.xnce.block-res acts on that decomposition: utils.loss.infonce_block_resid contributes a
 zero-valued loss term whose scale gradient is minus the residual, so on a hard binary target the
 criterion's logit scale follows the structural part alone -- exactly so on a lone target, while on a
 loss blend of two the strips are built from the BLENDED distribution and the correction from each
@@ -366,7 +366,7 @@ def test_batch_stats_row_wise_scale_bounds():
     Q, Y_lin = _targets(B, 4, seed=6)
     S = _sims(B, seed=7)
     logits = (alpha * S).float()
-    Y = torch.softmax(6.0 * Q, dim=1)  # the softmax tsm at sm_scale 6: zero-free, every row finite
+    Y = torch.softmax(6.0 * Q, dim=1)  # the softmax tsm at sm-scale 6: zero-free, every row finite
     stats = L.infonce_batch_stats(S.float(), Q.float(), Y.float(), logits, _log_scale(alpha), False)
     Yf = Y.float().double()
     scale_req = 0.5 * torch.log(Yf.amax(1) / Yf.amin(1))  # == 3 * (max_j Q_ij - min_j Q_ij) per row
@@ -537,7 +537,7 @@ def test_block_resid_reads_the_sims_not_the_logits():
     # The live path no longer builds such logits (InfoNCE carries no bias, and the head runs in float32
     # -- models.py), so they are built by hand here: the correction must not depend on that staying true
     L = import_loss_module()
-    B, bias = 16, -12.9324  # siglip_vitb16's pretrained logit bias
+    B, bias = 16, -12.9324  # siglip-vitb16's pretrained logit bias
     g = torch.Generator().manual_seed(31)
     embs_i = F.normalize(torch.randn(B, 16, generator=g), dim=1)
     embs_t = F.normalize(torch.randn(B, 16, generator=g), dim=1)
@@ -751,15 +751,15 @@ def test_feasibility_branch_is_continuous_at_the_boundary():
 
 def _hard_targ_crit(L, targ, B, K, block, specs=None, lambda_=0.0, blend_type="targ", unitless=False, type_res="res"):
     """An InfoNCE criterion over hard binary targets under the linear tsm (or over `specs`), unweighted
-    -- as loss.xnce.block_res requires."""
+    -- as loss.xnce.block-res requires."""
     crit = L.InfoNCECriterion.__new__(L.InfoNCECriterion)  # bypass build_wting (no dataset needed)
     crit.cfg = {
         "crit": "xnce", "sim": "cos", "blend": {"lambda": lambda_, "type": blend_type}, "unitless": unitless,
-        "xnce": {"block_res": None if block is None else f"{block}_{type_res}"},
-        "wting": {"cls_imb": {"type": None, "norm": False}},
+        "xnce": {"block-res": None if block is None else f"{block}-{type_res}"},
+        "wting": {"cls-imb": {"type": None, "norm": False}},
         "logits": {"shared": True, "scale": {"clamp": False}},
     }
-    linear = lambda t: {"targ": t, "xnce": {"tsm": {"type": "linear", "sm_scale": "pinned"}}}
+    linear = lambda t: {"targ": t, "xnce": {"tsm": {"type": "linear", "sm-scale": "pinned"}}}
     crit.targ_specs = specs or [(1.0, linear(targ))]
     crit.device = torch.device("cpu")
     crit.batch_size = B
@@ -835,7 +835,7 @@ def test_block_res_full_leaves_the_whole_model_only_its_structural_gradient(targ
 @pytest.mark.parametrize("block", ["alpha", "full"])
 @pytest.mark.parametrize("targ", ["mp", "sp"])
 def test_block_res_type_res_blocks_one_part_of_the_residual_along_s_opt(block, targ):
-    # loss.xnce.block_res.type_res: the residual's scale gradient (p* - y) s splits along s* into the
+    # loss.xnce.block-res.type_res: the residual's scale gradient (p* - y) s splits along s* into the
     # structural-residual interaction (p* - y)(s - s*) and the irreducible residual (p* - y) s* -- the dscale
     # strips' ures and ires, here from the reference decomposition off the solve's p*. ires blocks the second
     # alone, ures the first alone, the two corrections sum to res's, the recorded correction is each one's own
@@ -886,7 +886,7 @@ def test_blocked_stat_is_the_correction_a_loss_blend_actually_applies(unitless):
 
     def run(block):
         log_scale = torch.tensor(log_alpha, dtype=torch.float64, requires_grad=True)
-        linear = lambda t: {"targ": t, "xnce": {"tsm": {"type": "linear", "sm_scale": "pinned"}}}
+        linear = lambda t: {"targ": t, "xnce": {"tsm": {"type": "linear", "sm-scale": "pinned"}}}
         specs = L.targ_specs(lambda_, linear("sp"), linear("mp"))
         crit = _hard_targ_crit(L, None, B, K, block, specs=specs, lambda_=lambda_,
                                blend_type="loss", unitless=unitless)
@@ -1007,13 +1007,13 @@ def test_two_level_closed_form_matches_the_reference_on_the_intended_row(alpha, 
     # binary memberships under a softmax tsm past the band: the two-level closed form (R_top = -M (r - t) / D,
     # R_bottom = K (r - t) / D) against the independent mpmath reference on the intended row, at scales from
     # where the residual is order one to where it is ~1e-174 and a subtraction would read only noise; a fixed
-    # sm_scale c is s itself, so at c = 8 the row is feasible once alpha reaches 4 and there is no residual
+    # sm-scale c is s itself, so at c = 8 the row is feasible once alpha reaches 4 and there is no residual
     L = import_loss_module()
     B, K = 12, 3
     M = B - K
     Q = torch.zeros(B, B, dtype=torch.float64)
     Q[:, :K] = 1.0  # every row: the same K positives
-    tsm = {"type": "softmax", "sm_scale": sm_scale}
+    tsm = {"type": "softmax", "sm-scale": sm_scale}
     s = L.tsm_target_scale(tsm, alpha)
     Y = torch.softmax(s * Q, dim=1)  # what _tsm stores (its softmax(Q * c) at a fixed c)
 
@@ -1211,7 +1211,7 @@ def test_block_res_on_the_pinned_family(block, targ, sm_scale, type_res):
     class_encs = torch.arange(B) % K
     S = _sims(B, seed=23)
     Q = _phylo_like_targs(B) if targ == "phylo" else (class_encs[:, None] == class_encs[None, :]).double()
-    spec = {"targ": targ, "xnce": {"tsm": {"type": "softmax", "sm_scale": sm_scale}}}
+    spec = {"targ": targ, "xnce": {"tsm": {"type": "softmax", "sm-scale": sm_scale}}}
 
     def run(block):
         log_scale = torch.tensor(math.log(alpha), dtype=torch.float64, requires_grad=True)
@@ -1272,7 +1272,7 @@ def test_block_bound_is_recorded_and_holds():
 
     Q = (torch.arange(B)[:, None] % 4 == torch.arange(B)[None, :] % 4).double()
     Y_soft = torch.softmax(4 * alpha * Q, dim=1)
-    spec = {"targ": "mp", "xnce": {"tsm": {"type": "softmax", "sm_scale": "pinned4"}}}
+    spec = {"targ": "mp", "xnce": {"tsm": {"type": "softmax", "sm-scale": "pinned4"}}}
     _, correction, coverage, bound = L.infonce_block_resid(Y_soft, S, log_scale, clamp=False, full=False, coeff=coeff, spec=spec)
     assert coverage.tolist() == [1.0, 0.0, 0.0]
     R, *_ = L.infonce_train_resid(Y_soft, alpha, 4 * alpha, binary=True, inside=False)
@@ -1303,7 +1303,7 @@ def test_block_res_under_unitless_apply_the_coefficient_to_the_reference_residua
     B, K, alpha = 16, 4, 3.0
     class_encs = torch.arange(B) % K
     S = _sims(B, seed=23)
-    linear = lambda t: {"targ": t, "xnce": {"tsm": {"type": "linear", "sm_scale": "pinned"}}}
+    linear = lambda t: {"targ": t, "xnce": {"tsm": {"type": "linear", "sm-scale": "pinned"}}}
     specs = L.targ_specs(0.3, linear("sp"), linear("mp")) if blend else [(1.0, linear("mp"))]
 
     def run(block):
@@ -1403,7 +1403,7 @@ def test_block_res_mixed_batch_applies_resolved_rows_and_skips_the_rest(block, m
 
 
 def test_block_res_resolve_the_high_scale_unitless_case_exactly():
-    # the case that broke the subtraction path: a nearly one-hot graded target (softmax tsm at a fixed sm_scale
+    # the case that broke the subtraction path: a nearly one-hot graded target (softmax tsm at a fixed sm-scale
     # 165 -- 3 alpha at alpha 55, the x3 pinned mapping the case was found under) fitted to a raw loss ~ 1e-12,
     # so loss.unitless' coefficient sits at its 1e12 floor.
     # The solve's noise on a cap entry (~1e-14, against a true residual ~1e-48) times that coefficient made a
@@ -1415,7 +1415,7 @@ def test_block_res_resolve_the_high_scale_unitless_case_exactly():
     Q = torch.tensor([[1.0, 0.81, 0.0], [0.81, 1.0, 0.0], [0.0, 0.0, 1.0]], dtype=torch.float64)
     alpha = 55.0
     S = torch.eye(3, dtype=torch.float64)  # orthonormal embeddings: the fitted geometry
-    spec = {"targ": "phylo", "xnce": {"tsm": {"type": "softmax", "sm_scale": 165.0}}}  # 3 alpha at alpha 55
+    spec = {"targ": "phylo", "xnce": {"tsm": {"type": "softmax", "sm-scale": 165.0}}}  # 3 alpha at alpha 55
 
     def run(block):
         log_scale = torch.tensor(math.log(alpha), dtype=torch.float64, requires_grad=True)
@@ -1496,10 +1496,10 @@ def test_block_resid_runs_the_solver_only_where_the_spec_leaves_rows_to_it(monke
     S = _sims(B, seed=5)
     log_scale = torch.tensor(math.log(alpha), dtype=torch.float64, requires_grad=True)
     for targ, Y, cfg_tsm, expected, n_calls in (
-        ("mp", Y_hard, {"type": "linear", "sm_scale": "pinned"}, [1.0, 0.0, 0.0], 0),
-        ("mp", torch.softmax(4 * alpha * Q_mp, dim=1), {"type": "softmax", "sm_scale": "pinned4"}, [1.0, 0.0, 0.0], 0),
-        ("tax", torch.softmax(alpha * Q, dim=1), {"type": "softmax", "sm_scale": "pinned1"}, [0.0, 1.0, 0.0], 0),
-        ("tax", Q / Q.sum(dim=1, keepdim=True), {"type": "linear", "sm_scale": "pinned"}, [1.0, 0.0, 0.0], 1),
+        ("mp", Y_hard, {"type": "linear", "sm-scale": "pinned"}, [1.0, 0.0, 0.0], 0),
+        ("mp", torch.softmax(4 * alpha * Q_mp, dim=1), {"type": "softmax", "sm-scale": "pinned4"}, [1.0, 0.0, 0.0], 0),
+        ("tax", torch.softmax(alpha * Q, dim=1), {"type": "softmax", "sm-scale": "pinned1"}, [0.0, 1.0, 0.0], 0),
+        ("tax", Q / Q.sum(dim=1, keepdim=True), {"type": "linear", "sm-scale": "pinned"}, [1.0, 0.0, 0.0], 1),
     ):
         calls.clear()
         spec = {"targ": targ, "xnce": {"tsm": cfg_tsm}}
@@ -1515,7 +1515,7 @@ def test_block_stats_cover_separate_logit_scalars():
     B, K, lambda_ = 16, 4, 0.3
     class_encs = torch.arange(B) % K
     S = _sims(B, seed=29)
-    linear = lambda t: {"targ": t, "xnce": {"tsm": {"type": "linear", "sm_scale": "pinned"}}}
+    linear = lambda t: {"targ": t, "xnce": {"tsm": {"type": "linear", "sm-scale": "pinned"}}}
     specs = L.targ_specs(lambda_, linear("sp"), linear("mp"))
 
     def run(block):
@@ -1739,7 +1739,7 @@ def test_sim_grad_entropies_read_nan_where_the_residual_is_exactly_zero():
     L = import_loss_module()
     B, alpha = 8, 6.0
     Q, _ = _targets(B, 4, seed=6)
-    Y = torch.softmax(2 * Q, dim=1)  # the softmax tsm at sm_scale 2: a row's log range is at most 2 < 2 alpha
+    Y = torch.softmax(2 * Q, dim=1)  # the softmax tsm at sm-scale 2: a row's log range is at most 2 < 2 alpha
     S = _sims(B, seed=5)
     stats = L.infonce_batch_stats(S, Q, Y, alpha * S, _log_scale(alpha), False)
     assert stats["resid_paths"] == [0.0, 1.0, 0.0]
@@ -1772,7 +1772,7 @@ def test_anchor_entropy_is_the_mean_over_the_active_anchors_with_their_fraction_
 def test_actual_sim_grad_entropies_read_the_gradient_the_towers_received():
     # the (actual) trio off the criterion's own dL/dS: on an unweighted lone hard target the pair entropy is the
     # analytic full one exactly (the same folded gradient, the loss carrying no weight the stats leave out), and
-    # under block_res full_res it is the analytic STRUCTURAL one -- the residual the towers never received is
+    # under block-res full-res it is the analytic STRUCTURAL one -- the residual the towers never received is
     # not in it -- while the anchor entropy reads the fold's rows and columns, its own construction (every row and
     # column active here: each entry of the fold pushes)
     L = import_loss_module()

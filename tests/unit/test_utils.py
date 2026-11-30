@@ -56,7 +56,7 @@ def test_printlog_eval_handles_missing_loss_key() -> None:
                 "id": {"map": {"i2t": 0.1, "i2i": 0.2, "t2i": 0.3}, "acc": {"i2t": 0.4}},
                 "comp": {"map": {"all": 0.2, "i2i": 0.2, "id": 0.2}},
             },
-            "joint_macro": {
+            "joint-macro": {
                 "id": {"map": {"i2t": 0.13, "i2i": 0.23, "t2i": 0.33}, "acc": {"i2t": 0.43}},
                 "comp": {"map": {"all": 0.23, "i2i": 0.23, "id": 0.23}},
             },
@@ -65,7 +65,7 @@ def test_printlog_eval_handles_missing_loss_key() -> None:
         "sim_targ": {"id": None, "comb": None},
     }
 
-    PrintLog.eval(eval_metrics, _EvalPipe(), {"native": "Standard", "joint_macro": "GZSL"})
+    PrintLog.eval(eval_metrics, _EvalPipe(), {"native": "Standard", "joint-macro": "GZSL"})
 
 
 def test_printlog_eval_prints_the_combined_sim_targ_point_stats(capsys) -> None:
@@ -95,13 +95,13 @@ def test_printlog_eval_blocks_follow_the_eval_groups_in_play(capsys) -> None:
     eval_metrics = {
         "scores": {
             "native": {"comp": {"map": {"all": 0.2, "i2i": 0.2, "id": 0.2}}},
-            "joint_macro": {"comp": {"map": {"all": 0.23, "i2i": 0.23, "id": 0.23}}},
+            "joint-macro": {"comp": {"map": {"all": 0.23, "i2i": 0.23, "id": 0.23}}},
         },
         "loss_raw": {"id": None},
         "sim_targ": {"id": None, "comb": None},
     }
 
-    PrintLog.eval(eval_metrics, _EvalPipe(), {"native": "Standard", "joint_macro": "GZSL"})
+    PrintLog.eval(eval_metrics, _EvalPipe(), {"native": "Standard", "joint-macro": "GZSL"})
 
     printout = capsys.readouterr().out
     assert "Standard Composite mAP" in printout

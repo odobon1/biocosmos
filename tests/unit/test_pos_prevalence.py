@@ -1,7 +1,7 @@
 """
-pos_prevalence: the expected weighted positive prevalence of a BCE-family loss's B x B target matrix, the
-p behind logits.bce.bias.init: pos_prevalence (bias = log(p / (1 - p))). Closed forms (sp: 1/B; mp: the
-same-class pair probability; inv_freq gamma 1 on pairs: 1/K; DSMR on binary targets: 1/2) plus Monte Carlo
+pos-prevalence: the expected weighted positive prevalence of a BCE-family loss's B x B target matrix, the
+p behind logits.bce.bias.init: pos-prevalence (bias = log(p / (1 - p))). Closed forms (sp: 1/B; mp: the
+same-class pair probability; inv-freq gamma 1 on pairs: 1/K; DSMR on binary targets: 1/2) plus Monte Carlo
 agreement with uniform without-replacement batch sampling.
 """
 import random
@@ -41,9 +41,9 @@ def make_cfg_loss(crit="bce", wting_type=None, gamma=1.0, dsmr=False, targ_mass_
     return {
         "crit": crit,
         "blend": {"lambda": lambda_, "type": blend_type},
-        "bce": {"targ_mass_neut": targ_mass_neut},
+        "bce": {"targ-mass-neut": targ_mass_neut},
         "wting": {
-            "cls_imb": {"type": wting_type, "inv_freq": {"gamma": gamma}, "class_bal": {"beta": 0.9999}, "norm": False},
+            "cls-imb": {"type": wting_type, "inv-freq": {"gamma": gamma}, "class-bal": {"beta": 0.9999}, "norm": False},
             "bce": {"dsmr": dsmr},
         },
     }
@@ -86,12 +86,12 @@ def monte_carlo_prevalence(targ, n_batches=20000, seed=0):
     return total / n_batches
 
 
-@pytest.mark.parametrize("crit", ["bce", "bif_bce"])
+@pytest.mark.parametrize("crit", ["bce", "bif-bce"])
 def test_sp_is_one_over_batch_size(crit):
     assert prevalence(make_cfg_loss(crit=crit), "sp") == pytest.approx(1 / BATCH_SIZE)
 
 
-@pytest.mark.parametrize("crit", ["bce", "bif_bce"])
+@pytest.mark.parametrize("crit", ["bce", "bif-bce"])
 def test_mp_is_same_class_pair_probability(crit):
     assert prevalence(make_cfg_loss(crit=crit), "mp") == pytest.approx(homog_pair_prob_sum() / BATCH_SIZE)
 
@@ -122,19 +122,19 @@ def test_soft_targets_exceed_binary_and_stay_in_range():
 def test_inv_freq_gamma_one_pair_weighting_equalizes_class_pairs():
     # W = 1 / P_full on every class pair -> every (present) class pair counts equally -> 1 / K under mp
     K = len(present_counts())
-    assert prevalence(make_cfg_loss(crit="bce", wting_type="inv_freq", gamma=1.0), "mp") == pytest.approx(1 / K)
+    assert prevalence(make_cfg_loss(crit="bce", wting_type="inv-freq", gamma=1.0), "mp") == pytest.approx(1 / K)
 
 
 def test_inv_freq_gamma_one_anchor_weighting_equalizes_anchor_classes():
-    # bif_bce: row weight 1 / n_r -> every anchor class counts equally; row prevalence is its expected same-class
+    # bif-bce: row weight 1 / n_r -> every anchor class counts equally; row prevalence is its expected same-class
     # slot fraction (1 + (B - 1)(n_r - 1) / (N - 1)) / B
     n = np.array(present_counts())
     N = n.sum()
     expected = float(np.mean((1 + (BATCH_SIZE - 1) * (n - 1) / (N - 1)) / BATCH_SIZE))
-    assert prevalence(make_cfg_loss(crit="bif_bce", wting_type="inv_freq", gamma=1.0), "mp") == pytest.approx(expected)
+    assert prevalence(make_cfg_loss(crit="bif-bce", wting_type="inv-freq", gamma=1.0), "mp") == pytest.approx(expected)
 
 
-@pytest.mark.parametrize("crit", ["bce", "bif_bce"])
+@pytest.mark.parametrize("crit", ["bce", "bif-bce"])
 @pytest.mark.parametrize("targ", ["sp", "mp"])
 def test_dsmr_balances_binary_targets_to_half(crit, targ):
     assert prevalence(make_cfg_loss(crit=crit, dsmr=True), targ) == pytest.approx(0.5)
@@ -146,21 +146,21 @@ def test_dsmr_on_soft_targets_is_not_half():
 
 
 def test_targ_mass_neut_weights_rows_by_inverse_expected_mass():
-    # bif_bce, mp: row weight 1 / m_r with m_r the anchor class's expected row target mass -> every anchor row
+    # bif-bce, mp: row weight 1 / m_r with m_r the anchor class's expected row target mass -> every anchor row
     # contributes unit positive mass, so p = 1 / (B * E_anchor[1 / m_r])
     n = np.array(present_counts())
     N = n.sum()
     m = 1 + (BATCH_SIZE - 1) * (n - 1) / (N - 1)
     expected = 1 / (BATCH_SIZE * float(((n / N) / m).sum()))
-    assert prevalence(make_cfg_loss(crit="bif_bce", targ_mass_neut=True), "mp") == pytest.approx(expected)
+    assert prevalence(make_cfg_loss(crit="bif-bce", targ_mass_neut=True), "mp") == pytest.approx(expected)
 
 
 def test_targ_mass_neut_is_inert_under_sp():
-    assert prevalence(make_cfg_loss(crit="bif_bce", targ_mass_neut=True), "sp") == pytest.approx(1 / BATCH_SIZE)
+    assert prevalence(make_cfg_loss(crit="bif-bce", targ_mass_neut=True), "sp") == pytest.approx(1 / BATCH_SIZE)
 
 
 @pytest.mark.parametrize("blend_type", ["targ", "loss"])
-@pytest.mark.parametrize("crit", ["bce", "bif_bce"])
+@pytest.mark.parametrize("crit", ["bce", "bif-bce"])
 def test_blend_is_linear_in_the_targets_under_constant_weights(crit, blend_type):
     # the blended matrix Y = (1 - lambda) Y1 + lambda Y2 enters p = sum(W * Y) / sum(W) linearly when W is
     # target-independent (no DSMR / neutralization), so the prevalence is the blend of the two prevalences --
@@ -183,7 +183,7 @@ def test_blend_dsmr_reads_the_blended_masses():
     assert 0.0 < p_blend < 1.0
 
 
-@pytest.mark.parametrize("crit", ["bce", "bif_bce"])
+@pytest.mark.parametrize("crit", ["bce", "bif-bce"])
 def test_loss_blend_dsmr_reads_each_terms_own_masses(crit):
     # blend.type loss: each term's DSMR weights read its own target, so the binary sp / mp terms each balance to
     # 1/2 and so does their blend -- where the target blend's soft sp / mp matrix (test above) does not

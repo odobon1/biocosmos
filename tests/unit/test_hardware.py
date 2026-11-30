@@ -37,8 +37,8 @@ def test_tres_mem_gib_suffixes():
 
 def test_auto_n_workers_cpu_bound_at_small_batch():
     # tiny batches: RAM bound is huge, the CPU reserve rule decides
-    assert _auto_n_workers(n_cpus=16, n_gpus=2, ram_gib=128, batch_size=512, prefetch_factor=2, model_type="siglip_vitb16") == 6
-    assert _auto_n_workers(n_cpus=32, n_gpus=4, ram_gib=512, batch_size=512, prefetch_factor=2, model_type="siglip_vitb16") == 6
+    assert _auto_n_workers(n_cpus=16, n_gpus=2, ram_gib=128, batch_size=512, prefetch_factor=2, model_type="siglip-vitb16") == 6
+    assert _auto_n_workers(n_cpus=32, n_gpus=4, ram_gib=512, batch_size=512, prefetch_factor=2, model_type="siglip-vitb16") == 6
 
 
 def test_auto_n_workers_ram_bound_at_large_batch():
@@ -46,19 +46,19 @@ def test_auto_n_workers_ram_bound_at_large_batch():
     # worker cost = 3 sub-batches (~14.8 GB) x2 for the train+eval loader overlap; the 0.85
     # budget less the main processes' 3 sub-batches each fits 1 worker/GPU -- the CPU
     # bound (6) would OOM
-    assert _auto_n_workers(n_cpus=16, n_gpus=2, ram_gib=128, batch_size=65_536, prefetch_factor=1, model_type="siglip_vitb16") == 1
+    assert _auto_n_workers(n_cpus=16, n_gpus=2, ram_gib=128, batch_size=65_536, prefetch_factor=1, model_type="siglip-vitb16") == 1
     # doubling the alloc's RAM lifts the RAM bound
-    assert _auto_n_workers(n_cpus=16, n_gpus=2, ram_gib=256, batch_size=65_536, prefetch_factor=1, model_type="siglip_vitb16") == 3
+    assert _auto_n_workers(n_cpus=16, n_gpus=2, ram_gib=256, batch_size=65_536, prefetch_factor=1, model_type="siglip-vitb16") == 3
     # the verified 16k config stays CPU-bound: RAM bound (7) > CPU bound (6)
-    assert _auto_n_workers(n_cpus=16, n_gpus=2, ram_gib=128, batch_size=16_384, prefetch_factor=1, model_type="siglip_vitb16") == 6
+    assert _auto_n_workers(n_cpus=16, n_gpus=2, ram_gib=128, batch_size=16_384, prefetch_factor=1, model_type="siglip-vitb16") == 6
 
 
 def test_auto_n_workers_scales_with_model_resolution():
     # 384px samples are ~2.94x the 224px bytes: the same 16k config drops from 6 workers to 2
-    assert _auto_n_workers(n_cpus=16, n_gpus=2, ram_gib=128, batch_size=16_384, prefetch_factor=1, model_type="siglip_vitb16_384") == 2
+    assert _auto_n_workers(n_cpus=16, n_gpus=2, ram_gib=128, batch_size=16_384, prefetch_factor=1, model_type="siglip-vitb16-384") == 2
     # trailing _<res> is the marker; other digits in the name don't parse as a resolution
-    assert _auto_n_workers(n_cpus=16, n_gpus=2, ram_gib=128, batch_size=16_384, prefetch_factor=1, model_type="siglip_vitso400m14") == 6
+    assert _auto_n_workers(n_cpus=16, n_gpus=2, ram_gib=128, batch_size=16_384, prefetch_factor=1, model_type="siglip-vitso400m14") == 6
 
 
 def test_auto_n_workers_floors_at_one():
-    assert _auto_n_workers(n_cpus=16, n_gpus=2, ram_gib=128, batch_size=1_048_576, prefetch_factor=1, model_type="siglip_vitb16") == 1
+    assert _auto_n_workers(n_cpus=16, n_gpus=2, ram_gib=128, batch_size=1_048_576, prefetch_factor=1, model_type="siglip-vitb16") == 1

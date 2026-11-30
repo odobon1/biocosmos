@@ -31,13 +31,13 @@ import pdb
 
 def resolve_bias_init(config):
     """
-    loss.logits.bce.bias.init as a float (or None): pos_prevalence -> logit of the loss's expected weighted
+    loss.logits.bce.bias.init as a float (or None): pos-prevalence -> logit of the loss's expected weighted
     positive prevalence over its blended target matrix (utils.loss.pos_prevalence), so the initial sigmoid
     matches the target prior where the scaled sims average to zero.
     """
     init = config.loss["logits"]["bce"]["bias"]["init"]
-    if init == "pos_prevalence":
-        p = pos_prevalence(config.loss, config.loss["loss1"], config.loss["loss2"], config.dataset, config.split["split"], config.split["train_pt"], config.batch_size)
+    if init == "pos-prevalence":
+        p = pos_prevalence(config.loss, config.loss["loss1"], config.loss["loss2"], config.dataset, config.split["split"], config.split["train-pt"], config.batch_size)
         init = math.log(p / (1 - p))
         if dist.get_rank() == 0:
             print(f"logit bias init from positive prevalence: p = {p:.4g} -> bias = {init:.4f}")
@@ -48,23 +48,23 @@ def resolve_bias_init(config):
 CLIP_MODELS = {
     "bioclip":               ("hf-hub:imageomics/bioclip",   None,     False),
     "bioclip2":              ("hf-hub:imageomics/bioclip-2", None,     False),
-    "clip_vitb16":           ("ViT-B-16",                    "openai", True),
-    "clip_vitb32":           ("ViT-B-32",                    "openai", True),
-    "clip_vitl14":           ("ViT-L-14",                    "openai", True),
-    "clip_vitl14_336":       ("ViT-L-14-336",                "openai", True),
+    "clip-vitb16":           ("ViT-B-16",                    "openai", True),
+    "clip-vitb32":           ("ViT-B-32",                    "openai", True),
+    "clip-vitl14":           ("ViT-L-14",                    "openai", True),
+    "clip-vitl14-336":       ("ViT-L-14-336",                "openai", True),
 }
 SIGLIP_MODELS = {
-    "siglip_vitb16":         ("ViT-B-16-SigLIP",             "webli",  False),
-    "siglip_vitb16_256":     ("ViT-B-16-SigLIP-256",         "webli",  False),
-    "siglip_vitb16_384":     ("ViT-B-16-SigLIP-384",         "webli",  False),
-    "siglip_vitl16_256":     ("ViT-L-16-SigLIP-256",         "webli",  False),
-    "siglip_vitl16_384":     ("ViT-L-16-SigLIP-384",         "webli",  False),
-    "siglip_vitso400m14":    ("ViT-SO400M-14-SigLIP",        "webli",  False),
-    "siglip2_vitb16":        ("ViT-B-16-SigLIP2",            "webli",  False),
-    "siglip2_vitb16_384":    ("ViT-B-16-SigLIP2-384",        "webli",  False),
-    "siglip2_vitl16_384":    ("ViT-L-16-SigLIP2-384",        "webli",  False),
-    "siglip2_vitso400m14":   ("ViT-SO400M-14-SigLIP2",       "webli",  False),
-    "siglip2_vitgopt16_384": ("ViT-gopt-16-SigLIP2-384",     "webli",  False),
+    "siglip-vitb16":         ("ViT-B-16-SigLIP",             "webli",  False),
+    "siglip-vitb16-256":     ("ViT-B-16-SigLIP-256",         "webli",  False),
+    "siglip-vitb16-384":     ("ViT-B-16-SigLIP-384",         "webli",  False),
+    "siglip-vitl16-256":     ("ViT-L-16-SigLIP-256",         "webli",  False),
+    "siglip-vitl16-384":     ("ViT-L-16-SigLIP-384",         "webli",  False),
+    "siglip-vitso400m14":    ("ViT-SO400M-14-SigLIP",        "webli",  False),
+    "siglip2-vitb16":        ("ViT-B-16-SigLIP2",            "webli",  False),
+    "siglip2-vitb16-384":    ("ViT-B-16-SigLIP2-384",        "webli",  False),
+    "siglip2-vitl16-384":    ("ViT-L-16-SigLIP2-384",        "webli",  False),
+    "siglip2-vitso400m14":   ("ViT-SO400M-14-SigLIP2",       "webli",  False),
+    "siglip2-vitgopt16-384": ("ViT-gopt-16-SigLIP2-384",     "webli",  False),
 }
 
 class _AllGather(torch.autograd.Function):
@@ -94,7 +94,7 @@ class _AllGather(torch.autograd.Function):
 class _ZeroSumGrad(torch.autograd.Function):
     """
     Identity forward; backward projects the incoming gradient to zero-sum (g - g.mean()), the
-    minimal L2 modification satisfying sum(g) = 0 (logits.bce.center: grad_proj/grad_proj2).
+    minimal L2 modification satisfying sum(g) = 0 (logits.bce.center: grad-proj/grad-proj2).
     """
 
     @staticmethod
@@ -136,8 +136,8 @@ def sim_targ_batch_stats(sim: torch.Tensor, targs: torch.Tensor, hpsm_kappas: Li
                 predicted pair probability -- on [0, 1] like the targets, so the P and Q strips
                 are directly comparable. Under InfoNCE the row-softmax carries no such reading.
     - hpsm_kappas -- the kappa values the mean hard-pair similarity margins are reported at
-                (reporting.learning_curves.hpsm.kappas; one curve-strip line each).
-    - hist_bins --- the bins of each *_hist entry (reporting.learning_curves.hist_bins).
+                (reporting.learning-curves.hpsm.kappas; one curve-strip line each).
+    - hist_bins --- the bins of each *_hist entry (reporting.learning-curves.hist-bins).
 
     Returns min/max/median/mean for sim/targ as flat keys (the batch logs read those), the mean
     hard-pair similarity margins (hard_pair_similarity_margin averaged over anchors, each a list
@@ -193,7 +193,7 @@ def stat_logits(logits, cfg_loss):
     """The logits sim_targ_batch_stats should derive p_hist from: the branch tuple's first entry
     (identical values across branches) for a BCE-family loss, else None -- sigmoid is only the
     model's pair probability under the sigmoid-BCE path."""
-    return logits[0] if cfg_loss["crit"] in ("bce", "bif_bce") else None
+    return logits[0] if cfg_loss["crit"] in ("bce", "bif-bce") else None
 
 def text_tok_counts(tokenizer, toks: torch.Tensor) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
     """Per-text token counts of a tokenized batch (toks: pt[L, T], padded out to the context length T):
@@ -216,7 +216,7 @@ def text_tok_counts(tokenizer, toks: torch.Tensor) -> Tuple[torch.Tensor, Option
 
 class VLMWrapper(abc.ABC):
     """
-    Base class for all vision-language model wrappers. Dispatches to an appropriate subclass based on model_type and
+    Base class for all vision-language model wrappers. Dispatches to an appropriate subclass based on model-type and
     centralizes common initialization logic (e.g. device, tokenizer, checkpoint, etc.)
     """
     def __init__(
@@ -237,28 +237,28 @@ class VLMWrapper(abc.ABC):
 
         # Vision-tower overrides, merged into one vision_cfg passed via model_kwargs (which replaces vision_cfg
         # wholesale, so every override is folded into a copy of the base config).
-        #   - vis_proj_head -> timm_proj: an ARCHITECTURE choice, applied for train AND eval so a checkpoint's
+        #   - vis-proj-head -> timm_proj: an ARCHITECTURE choice, applied for train AND eval so a checkpoint's
         #     projection head reloads with a matching module.
         #   - patch/head/stochastic-depth dropout: parameterless and train-only (applied only when the model is in
         #     train mode; eval runs in eval mode regardless).
-        # Native CLIP takes only patch_dropout, via open_clip's force_patch_dropout.
+        # Native CLIP takes only patch-dropout, via open_clip's force_patch_dropout.
         force_patch_dropout = None
         vision_cfg_extra = {}
         arch = config.model["arch"]
-        is_siglip = arch["model_type"] in SIGLIP_MODELS
+        is_siglip = arch["model-type"] in SIGLIP_MODELS
 
-        if is_siglip and arch["siglip"]["vis_proj_head"] is not None:
-            vision_cfg_extra["timm_proj"] = arch["siglip"]["vis_proj_head"]
+        if is_siglip and arch["siglip"]["vis-proj-head"] is not None:
+            vision_cfg_extra["timm_proj"] = arch["siglip"]["vis-proj-head"]
 
         if "dropout" in config.model:
             dropout = config.model["dropout"]
             if is_siglip:
-                vision_cfg_extra["patch_dropout"] = dropout["patch_dropout"]
-                vision_cfg_extra["timm_drop"] = dropout["siglip"]["proj_head"]
-                if dropout["siglip"]["stoch_depth"] is not None:
-                    vision_cfg_extra["timm_drop_path"] = dropout["siglip"]["stoch_depth"]
+                vision_cfg_extra["patch-dropout"] = dropout["patch-dropout"]
+                vision_cfg_extra["timm_drop"] = dropout["siglip"]["proj-head"]
+                if dropout["siglip"]["stoch-depth"] is not None:
+                    vision_cfg_extra["timm_drop_path"] = dropout["siglip"]["stoch-depth"]
             else:
-                force_patch_dropout = dropout["patch_dropout"]
+                force_patch_dropout = dropout["patch-dropout"]
 
         model_kwargs = {}
         if vision_cfg_extra:
@@ -295,7 +295,7 @@ class VLMWrapper(abc.ABC):
         self.world_size = dist.get_world_size()
 
         self.device = config.device
-        self.type = config.model["arch"]["model_type"]
+        self.type = config.model["arch"]["model-type"]
         self.model = model.to(self.device).eval()
         self.img_pp_train = img_pp_train
         self.img_pp_inf = img_pp_inf
@@ -379,16 +379,16 @@ class VLMWrapper(abc.ABC):
             print("Loading base model...")
 
         arch = config.model["arch"]
-        if arch["model_type"] in CLIP_MODELS:
+        if arch["model-type"] in CLIP_MODELS:
             modelw = CLIPWrapper(config)
-        elif arch["model_type"] in SIGLIP_MODELS:
+        elif arch["model-type"] in SIGLIP_MODELS:
             modelw = SigLIPWrapper(config)
         else:
-            raise ValueError(f"Unknown model_type: '{arch['model_type']}'")
+            raise ValueError(f"Unknown model-type: '{arch['model-type']}'")
 
         modelw.set_image_preprocessors()
 
-        if arch["clip"]["non_causal"]:
+        if arch["clip"]["non-causal"]:
             modelw.disable_causal_mask_text()
 
         if verbose:
@@ -510,16 +510,16 @@ class VLMWrapper(abc.ABC):
         - None ---------- no centering (plain scale + bias).
         - "sim" --------- centers the scaled sims about their mean before the bias; changes the forward
           (batch-dependent operating-point shift), and the zero-sum backward follows from it.
-        - "grad_proj" --- forward untouched; backward-only global-mean projection of the gradient
+        - "grad-proj" --- forward untouched; backward-only global-mean projection of the gradient
           entering sim (_ZeroSumGrad), so logit scale AND bias learn from the raw BCE gradient.
-        - "grad_proj2" -- forward untouched; projection applied at the scaled sims instead: bias keeps
+        - "grad-proj2" -- forward untouched; projection applied at the scaled sims instead: bias keeps
           its raw gradient, logit scale receives the projected gradient.
-        The encoder gradient is identical for both grad_proj variants.
+        The encoder gradient is identical for both grad-proj variants.
 
         `center_global` (chunked path only) carries the precomputed full-batch quantity that makes tiled
         centering exact instead of per-tile: for "sim" the IN-GRAPH global sim mean (from the cos mean
         factorization mean(sim) = mean(img) . mean(txt), computed from the embedding leaves -- config
-        rejects center: sim + chunking for geo sims); for grad_proj/grad_proj2 the DETACHED full-batch
+        rejects center: sim + chunking for geo sims); for grad-proj/grad-proj2 the DETACHED full-batch
         mean of the incoming gradient at the projection node (_ZeroSumGradConst). None (full-batch path)
         -> the full BxB reductions computed here.
         """
@@ -535,13 +535,13 @@ class VLMWrapper(abc.ABC):
         if clamp_scale:
             logit_scale = logit_scale.clamp(max=math.log(100))
 
-        if center == "grad_proj":
+        if center == "grad-proj":
             # scale + bias see raw grads
             sim = _ZeroSumGrad.apply(sim) if center_global is None else _ZeroSumGradConst.apply(sim, center_global)
 
         sim_scaled = sim * logit_scale.exp()
 
-        if center == "grad_proj2":
+        if center == "grad-proj2":
             # bias raw; scale sees projected grad
             sim_scaled = _ZeroSumGrad.apply(sim_scaled) if center_global is None else _ZeroSumGradConst.apply(sim_scaled, center_global)
 
@@ -620,7 +620,7 @@ class VLMWrapper(abc.ABC):
         # loss.logits.bce.* is the sigmoid / BCE path's and declared inert under InfoNCE (utils.config.inert_params),
         # so it is not read there. It is a no-op there in exact arithmetic -- a row softmax is shift-invariant, so
         # dL/dsim has zero row (i2t) and column (t2i) sums under any weighting that reads the logits through p:
-        # grad_proj* would subtract a mean that is zero, `sim` shift every logit alike -- but not a BIT-exact one
+        # grad-proj* would subtract a mean that is zero, `sim` shift every logit alike -- but not a BIT-exact one
         # (the mean comes out ~1e-8), and an inert setting should leave a run bit-identical
         center = crit.cfg["logits"]["bce"]["center"] if crit.cfg["crit"] != "xnce" else None
         secondaries = (False, True) if crit.sep_scalars else (False,)
@@ -664,8 +664,8 @@ class VLMWrapper(abc.ABC):
         parameter's own gradient, whether the clamp holds it.
         """
         cfg_loss = self.cfg.loss
-        cfg_curves = self.cfg.reporting["learning_curves"]
-        stats = sim_targ_batch_stats(sims[0], targs, cfg_curves["hpsm"]["kappas"], cfg_curves["hist_bins"],
+        cfg_curves = self.cfg.reporting["learning-curves"]
+        stats = sim_targ_batch_stats(sims[0], targs, cfg_curves["hpsm"]["kappas"], cfg_curves["hist-bins"],
                                      logits=stat_logits(logits, cfg_loss))
         if cfg_loss["crit"] == "xnce":
             logit_scale = self._unwrapped_model.logit_scale
@@ -675,7 +675,7 @@ class VLMWrapper(abc.ABC):
         return stats
 
     def _text_toks(self, toks_sb: torch.Tensor) -> Dict[str, int]:
-        """The train batch's text-token stats (text_toks.log's line; reporting.batch_diagnostics.text_toks),
+        """The train batch's text-token stats (text_toks.log's line; reporting.batch-diagnostics.text-toks),
         over the full global batch: this rank's sub-batch counts reduced across ranks, so every rank holds
         the same dict. The UNK keys (n_unk_samps, batch_size, min_unk_toks, max_unk_toks) are a tokenizer
         with an UNK token's alone -- under CLIP's they are neither computed nor carried."""
@@ -714,11 +714,11 @@ class VLMWrapper(abc.ABC):
         )
         # the gathered embeddings are what batch_step returns to the grad-norm logger; retain so
         # .grad carries the full-batch dL/dembs after backward (same quantity the chunked path
-        # all-reduces into its returned leaves). Each reporting.batch_diagnostics component gates only its
-        # own retains/stats (emb_logit_grads the embedding+logit retains, sim_grad_sums the sim
-        # retains, sim_targ_stats the batch stats) -- the loss/gradient path is untouched
-        diag = self.cfg.reporting["batch_diagnostics"]
-        if diag["emb_logit_grads"]:
+        # all-reduces into its returned leaves). Each reporting.batch-diagnostics component gates only its
+        # own retains/stats (emb-logit-grads the embedding+logit retains, sim-grad-sums the sim
+        # retains, sim-targ-stats the batch stats) -- the loss/gradient path is untouched
+        diag = self.cfg.reporting["batch-diagnostics"]
+        if diag["emb-logit-grads"]:
             if embs_img_b.requires_grad:
                 embs_img_b.retain_grad()
             if embs_txt_b.requires_grad:
@@ -730,11 +730,11 @@ class VLMWrapper(abc.ABC):
         loss, loss_raw, logits, sims, targs, y = self._loss_full_batch(embs_img_b, embs_txt_b, class_encs_b, targ_data_b, self.model.training)
         # retain every branch's grad for the aggregate (branch-summed) grad logging: logits for the
         # logit= log field, sims for the sim-grad-sum curve strip
-        for t in (*(logits if diag["emb_logit_grads"] else ()), *(sims if diag["sim_grad_sums"] else ())):
+        for t in (*(logits if diag["emb-logit-grads"] else ()), *(sims if diag["sim-grad-sums"] else ())):
             if t.requires_grad:
                 t.retain_grad()
 
-        batch_stats = self._batch_stats(sims, targs, y, logits) if diag["sim_targ_stats"] else None
+        batch_stats = self._batch_stats(sims, targs, y, logits) if diag["sim-targ-stats"] else None
         return loss, loss_raw, embs_img_b, embs_txt_b, logits, class_encs_b, batch_stats, sims
 
     def _gather_batch(
@@ -835,7 +835,7 @@ class VLMWrapper(abc.ABC):
         """
         toks_sb = self.txt_pp(txts_sb)
         # text_toks.log is all these feed (no curve panel), so with reporting.logging off they are not computed
-        if self.cfg.reporting["batch_diagnostics"]["text_toks"] and self.cfg.reporting["logging"]:
+        if self.cfg.reporting["batch-diagnostics"]["text-toks"] and self.cfg.reporting["logging"]:
             self.text_toks = self._text_toks(toks_sb)
         output = self.model(imgs_sb, toks_sb)
 
@@ -854,7 +854,7 @@ class VLMWrapper(abc.ABC):
 
     def batch_step_chunked(self, imgs_sb, txts_sb, class_encs_sb, targ_data_sb):
         """
-        Memory-tiled training step for the global-batch loss (hardware.loss_chunk_size: the criterion's
+        Memory-tiled training step for the global-batch loss (hardware.loss-chunk-size: the criterion's
         own entry, TrainConfig.loss_chunk_size), used in place of batch_step + loss.backward() when chunking
         is on. Does the encoder forward, the tiled loss, AND the full backward internally, so the caller
         must NOT call loss.backward() afterwards.
@@ -878,16 +878,16 @@ class VLMWrapper(abc.ABC):
         (carrying full-batch dL/dembs in .grad after a post-backward all-reduce) in place of
         embs_img_b / embs_txt_b for grad-norm logging, and -- since the backward already ran and the
         sim matrices are gone -- the sims slot carries the grad_sum_sim float accumulated
-        tile-by-tile by the tiled loss. With reporting.batch_diagnostics.sim_targ_stats
-        off batch_stats is None; with .sim_grad_sums off the sims slot carries None. Under InfoNCE
+        tile-by-tile by the tiled loss. With reporting.batch-diagnostics.sim-targ-stats
+        off batch_stats is None; with .sim-grad-sums off the sims slot carries None. Under InfoNCE
         batch_stats already holds the measured sim-grad entropies (sim_grad_entropies_actual's keys), which
         the full-batch path's caller reads off the retained sims instead.
         """
         chunk = self.cfg.loss_chunk_size
         mixed_prec = self.cfg.hw.mixed_prec
         device = self.cfg.device
-        diag = self.cfg.reporting["batch_diagnostics"]
-        cfg_curves = self.cfg.reporting["learning_curves"]
+        diag = self.cfg.reporting["batch-diagnostics"]
+        cfg_curves = self.cfg.reporting["learning-curves"]
 
         # DDP.forward must run under no_sync too, so the reducer is never armed for this step (we sync
         # gradients manually below); otherwise DDP would expect a matching synced backward. The reducer
@@ -896,7 +896,7 @@ class VLMWrapper(abc.ABC):
         with self.model.no_sync():
             with torch.autocast(device_type=device.type, dtype=torch.bfloat16) if mixed_prec else nullcontext():
                 toks_sb = self.txt_pp(txts_sb)
-                if diag["text_toks"] and self.cfg.reporting["logging"]:  # log-only: see batch_step
+                if diag["text-toks"] and self.cfg.reporting["logging"]:  # log-only: see batch_step
                     self.text_toks = self._text_toks(toks_sb)
                 output = self.model(imgs_sb, toks_sb)
                 embs_img_sb = F.normalize(output[0], dim=1)
@@ -909,8 +909,8 @@ class VLMWrapper(abc.ABC):
             txt = embs_txt_b.detach().requires_grad_(True)
 
             rank = dist.get_rank() if self.world_size > 1 else 0
-            diag_kwargs = dict(sim_grad_sums=diag["sim_grad_sums"], sim_targ_stats=diag["sim_targ_stats"],
-                               hpsm_kappas=cfg_curves["hpsm"]["kappas"], hist_bins=cfg_curves["hist_bins"])
+            diag_kwargs = dict(sim_grad_sums=diag["sim-grad-sums"], sim_targ_stats=diag["sim-targ-stats"],
+                               hpsm_kappas=cfg_curves["hpsm"]["kappas"], hist_bins=cfg_curves["hist-bins"])
             if self.cfg.loss["crit"] == "xnce":
                 model = self._unwrapped_model
                 # the log-scale parameter(s) the criterion takes, as _loss_full_batch hands them over
@@ -947,8 +947,8 @@ class VLMWrapper(abc.ABC):
                     dist.all_reduce(p.grad)
             # the representation backward has consumed the leaves' band-partial grads; fold them so the
             # returned leaves carry full-batch dL/dembs for grad-norm logging (diagnostics-only, so
-            # skipped when reporting.batch_diagnostics.emb_logit_grads is off)
-            if diag["emb_logit_grads"]:
+            # skipped when reporting.batch-diagnostics.emb-logit-grads is off)
+            if diag["emb-logit-grads"]:
                 dist.all_reduce(img.grad)
                 dist.all_reduce(txt.grad)
 
@@ -1021,7 +1021,7 @@ class VLMWrapper(abc.ABC):
 
         loss_total = 0.0
         chunk_stats = []
-        cfg_curves = self.cfg.reporting["learning_curves"]
+        cfg_curves = self.cfg.reporting["learning-curves"]
         for i in range(0, N - chunk_size_loss + 1, chunk_size_loss):
             sl = slice(i, i + chunk_size_loss)
             # the chunk's embeddings become leaves so its sims sit in a graph (the caller runs under no_grad), the
@@ -1032,7 +1032,7 @@ class VLMWrapper(abc.ABC):
                 txt = embs_txt[sl].detach().requires_grad_(True)
                 loss, loss_raw, logits, sims, targs, _ = self._loss_full_batch(img, txt, class_encs[sl], targ_data[sl], True)
                 grads_sim = torch.autograd.grad(loss, sims)
-            stats = sim_targ_batch_stats(sims[0], targs, cfg_curves["hpsm"]["kappas"], cfg_curves["hist_bins"],
+            stats = sim_targ_batch_stats(sims[0], targs, cfg_curves["hpsm"]["kappas"], cfg_curves["hist-bins"],
                                          logits=stat_logits(logits, self.cfg.loss))
             stats["grad_sum_sim"] = sum(g.float().sum().item() for g in grads_sim)
             chunk_stats.append(stats)
@@ -1042,7 +1042,7 @@ class VLMWrapper(abc.ABC):
 
 class CLIPWrapper(VLMWrapper):
     def __init__(self, config: TrainConfig) -> None:
-        model_name, pretrained, quick_gelu = CLIP_MODELS[config.model["arch"]["model_type"]]
+        model_name, pretrained, quick_gelu = CLIP_MODELS[config.model["arch"]["model-type"]]
         super().__init__(config, model_name, pretrained, quick_gelu)
 
         self.img_res = self.img_pp_inf.transforms[1].size[0]
@@ -1069,7 +1069,7 @@ class CLIPWrapper(VLMWrapper):
 
 class SigLIPWrapper(VLMWrapper):
     def __init__(self, config: TrainConfig) -> None:
-        model_name, pretrained, quick_gelu = SIGLIP_MODELS[config.model["arch"]["model_type"]]
+        model_name, pretrained, quick_gelu = SIGLIP_MODELS[config.model["arch"]["model-type"]]
         super().__init__(config, model_name, pretrained, quick_gelu)
 
         self.img_res = self.img_pp_inf.transforms[0].size[0]

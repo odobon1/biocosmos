@@ -122,7 +122,7 @@ def test_a_stop_request_checkpoints_and_releases_and_the_next_worker_resumes_tha
     assert queue.view(pool).outlook() == "complete"
 
 def test_the_no_progress_retry_allowance_is_not_renewed_by_a_new_session(sandbox, slurm) -> None:
-    # the study allows 2 consecutive attempts without progress (hardware.max_retries: the third is fatal). Session A
+    # the study allows 2 consecutive attempts without progress (hardware.max-retries: the third is fatal). Session A
     # uses up two -- one crash, one attempt that dies with the session -- so session B gets ONE, not a fresh three
     # (queue snapshots go stale at once here: the one A took at its startup, showing A alive, is not what B judges it by)
     sandbox.configure(IDLE_EXIT_S=30.0, REPLENISH_INTERVAL_S=0.5)
@@ -245,19 +245,19 @@ def test_a_value_added_to_a_coord_list_under_a_running_chain_is_run_by_it(sandbo
     # config/campaigns/CAMP/STUDY.yaml edited while the chain trains, as it may be under campaign_runner: the session
     # takes the edit up between its trials, and runs the added coord's trials in the plan's launch order -- nothing
     # that was done or under way is run again, and nothing is relaunched
-    sandbox.study("camp", hpo_coords=[[{"loss.sim": ["cos", "geo"]}]])
+    sandbox.study("camp", hpo_coords=[{"loss.sim": ["cos", "geo"]}])
     pool = sandbox.prepare("p1", "camp")
-    first = Trial(CAMP, "camp", "screen", "cub", "sp", "loss.sim-cos", 1)
-    sandbox.script(**{"camp_screen_cub_sp_loss.sim-cos_1": [{"do": "complete", "sleep": 3}]})
+    first = Trial(CAMP, "camp", "screen", "cub", "sp", "loss.sim--cos", 1)
+    sandbox.script(**{"camp_screen_cub_sp_loss.sim--cos_1": [{"do": "complete", "sleep": 3}]})
     job = slurm.add("vs-tunnel")
 
     proc = sandbox.worker(pool, job)
     _wait_until_owned(sandbox, pool, first, job)
-    sandbox.study("camp", hpo_coords=[[{"loss.sim": ["cos", "geo", "euc"]}]])  # saved while the first trial trains
+    sandbox.study("camp", hpo_coords=[{"loss.sim": ["cos", "geo", "euc"]}])  # saved while the first trial trains
     assert proc.wait(timeout=120) == 0, sandbox.output(job)
 
     assert [rec["trial"].removeprefix(f"{CAMP}/camp/screen/cub/") for rec in sandbox.attempts()] == \
-        ["sp/loss.sim-cos/1", "sp/loss.sim-geo/1", "sp/loss.sim-euc/1", "hp/loss.sim-cos/1", "hp/loss.sim-geo/1", "hp/loss.sim-euc/1"]
+        ["sp/loss.sim--cos/1", "sp/loss.sim--geo/1", "sp/loss.sim--euc/1", "hp/loss.sim--cos/1", "hp/loss.sim--geo/1", "hp/loss.sim--euc/1"]
     view = queue.view(pool)
     assert len(view.trials) == 6 and view.outlook() == "complete" and f"study '{CAMP}/camp': edit taken up" in sandbox.output(job)
 
@@ -280,7 +280,7 @@ def test_a_study_added_to_the_queue_under_a_running_chain_is_run_after_those_bef
     assert view.phases == [(0, CAMP, "camp", "screen", "complete"), (1, CAMP, "later", "screen", "complete")] and view.outlook() == "complete"
 
 def test_a_chains_sessions_need_not_have_the_same_number_of_gpus(sandbox, slurm) -> None:
-    # slurm.n_gpus (1 here) is what the chain's submissions ask for, not a condition on its sessions: a chain started
+    # slurm.n-gpus (1 here) is what the chain's submissions ask for, not a condition on its sessions: a chain started
     # in a 2-GPU allocation runs, and one started later on a single GPU takes the study up where that left it --
     # the phase launched on 2 GPUs, a trial stopped there -- and finishes it
     sandbox.queue(CAMP)
@@ -492,14 +492,14 @@ def test_a_setting_of_the_wrong_type_is_a_bad_read_and_the_last_good_one_stands(
     # ending the session and, one by one, every other. It is refused at the read, like a file that doesn't parse
     good = worker.cfg
     monkeypatch.setitem(paths, "config", tmp_path)
-    for text in ("max_jobs:\nspawn_size: 2\nslurm: {gpu: h200}\n", "max_jobs: 4x\nspawn_size: 2\nslurm: {gpu: h200}\n",
-                 "max_jobs: 4\nspawn_size:\nslurm: {gpu: h200}\n", "max_jobs: 4\nspawn_size: 2\nslurm:\n"):
+    for text in ("max-jobs:\nspawn-size: 2\nslurm: {gpu: h200}\n", "max-jobs: 4x\nspawn-size: 2\nslurm: {gpu: h200}\n",
+                 "max-jobs: 4\nspawn-size:\nslurm: {gpu: h200}\n", "max-jobs: 4\nspawn-size: 2\nslurm:\n"):
         (tmp_path / "job_chain.yaml").write_text(text)
         worker._reload_cfg()
         assert worker.cfg is good
 
     assert len(events(worker.pool, event="config-invalid")) == 4
-    (tmp_path / "job_chain.yaml").write_text("max_jobs: 9\nspawn_size: 2\nslurm: {gpu: h200}\n")
+    (tmp_path / "job_chain.yaml").write_text("max-jobs: 9\nspawn-size: 2\nslurm: {gpu: h200}\n")
     worker._reload_cfg()
     assert worker.cfg.continuation_budget == 9  # a good read is taken up
 

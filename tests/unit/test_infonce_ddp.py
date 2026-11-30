@@ -1,6 +1,6 @@
 """
 DDP equivalence tests for the InfoNCE global-batch paths -- the full-batch one and the tiled one
-(hardware.loss_chunk_size.xnce) -- in particular loss.xnce.block_res and the actual sim-grad
+(hardware.loss-chunk-size.xnce) -- in particular loss.xnce.block-res and the actual sim-grad
 diagnostics.
 
 The single-process tests in test_infonce_scale_grad.py pin down the residual/blocking math; the 2-rank
@@ -16,7 +16,7 @@ wraps a toy dual encoder in DDP, and per case compares four paths on every rank:
 
   (GT)    single-process full-batch batch_step + backward on the full global batch  -- ground truth
   (REF)   production DDP path: per-rank slice -> batch_step (gather) + loss.backward()
-  (CTRL)  REF's weights and data with block_res: None  -- for the correction-semantics check
+  (CTRL)  REF's weights and data with block-res: None  -- for the correction-semantics check
   (CHUNK) batch_step_chunked: no_sync + the tiled InfoNCE loss + manual all-reduce, multi- and single-tile bands
 
 asserting: the full-batch loss reading and every DDP-synced param grad match GT; block_stats identical
@@ -34,7 +34,7 @@ measured entropies the fold pass rebuilds) and the block_stats record, identical
 Cases: a no-block target-blend baseline (plain DDP equivalence of the InfoNCE path), alpha/full on hard
 binary targets (every row the hard closed form), a graded tax target through the active sets and a
 target blend's spec-less rows (the continuous-target paths), a softmax-pinned control (inside the band:
-all feasible, correction exactly zero), binary memberships under a fixed sm_scale c past the band (the
+all feasible, correction exactly zero), binary memberships under a fixed sm-scale c past the band (the
 soft two-level closed form), a unitless loss blend (per-term tensor coefficients inside the term), and
 separate logit scalars (per-term corrections on logit_scale / logit_scale2). Requires >= 2 CUDA devices;
 skipped otherwise. An assertion failure in any rank propagates out of mp.spawn and fails the test.
@@ -54,15 +54,15 @@ from tests.unit.test_chunked_loss_ddp import _free_port
 
 
 def cfg_infonce(lambda_=0.0, blend_type="targ", block=None, type_res="res", unitless=False, shared=True, clamp=False):
-    """The loss-level config (train.yaml's `loss` block, as InfoNCECriterion reads it); block_res
+    """The loss-level config (train.yaml's `loss` block, as InfoNCECriterion reads it); block-res
     forbids class-imbalance and focal weighting (utils.config), so those sit at their off values."""
     return {
         "crit": "xnce", "sim": "cos",
         "blend": {"lambda": lambda_, "type": blend_type},
         "unitless": unitless,
-        "xnce": {"block_res": None if block is None else f"{block}_{type_res}"},
+        "xnce": {"block-res": None if block is None else f"{block}-{type_res}"},
         "wting": {
-            "cls_imb": {"type": None, "inv_freq": {"gamma": 0.5}, "class_bal": {"beta": 0.9999}, "norm": False},
+            "cls-imb": {"type": None, "inv-freq": {"gamma": 0.5}, "class-bal": {"beta": 0.9999}, "norm": False},
             "focal": {"gamma": 0.0},
         },
         "logits": {"shared": shared, "scale": {"clamp": clamp}, "bce": {"center": None, "bias": {}}},
@@ -70,7 +70,7 @@ def cfg_infonce(lambda_=0.0, blend_type="targ", block=None, type_res="res", unit
 
 
 def spec(targ, tsm_type="linear", sm_scale="pinned"):
-    return {"targ": targ, "xnce": {"tsm": {"type": tsm_type, "sm_scale": sm_scale}}}
+    return {"targ": targ, "xnce": {"tsm": {"type": tsm_type, "sm-scale": sm_scale}}}
 
 
 # (name, cfg, spec1, spec2, log_scale_init, expect) -- expect: term-0 coverage expectation
@@ -86,7 +86,7 @@ CASES = [
     ("full_targ_blend", cfg_infonce(lambda_=0.3, block="full"), spec("mp"), spec("tax"), 0.5, "some_applied"),
     # softmax tsm pinned: inside the band by construction -> all feasible, correction exactly zero
     ("alpha_pinned_control", cfg_infonce(block="alpha"), spec("mp", "softmax", "pinned"), spec("sp"), 0.5, "all_feasible"),
-    # binary memberships under a fixed sm_scale c past the band -> the soft two-level closed form
+    # binary memberships under a fixed sm-scale c past the band -> the soft two-level closed form
     ("full_softmax_c", cfg_infonce(block="full"), spec("mp", "softmax", 6.0), spec("sp"), 0.5, "all_applied"),
     # loss blend + unitless: per-term tensor coefficients applied inside the term, in float64
     ("full_loss_blend_unitless", cfg_infonce(lambda_=0.3, blend_type="loss", block="full", unitless=True),
@@ -94,7 +94,7 @@ CASES = [
     # separate logit scalars: per-term corrections on logit_scale / logit_scale2
     ("full_sep_scalars", cfg_infonce(lambda_=0.3, blend_type="loss", block="full", shared=False),
      spec("mp"), spec("tax"), 0.5, "some_applied"),
-    # block_res *_ires / *_ures: the scale's correction against s* (ires) / the sims standing off it (ures), s* off each
+    # block-res *-ires / *-ures: the scale's correction against s* (ires) / the sims standing off it (ures), s* off each
     # rank's tiles; under full the sims' residual goes with ures and stays under ires
     ("alpha_ires_hard_mp", cfg_infonce(block="alpha", type_res="ires"), spec("mp"), spec("sp"), 0.5, "all_applied"),
     ("full_ures_tax_active_sets", cfg_infonce(block="full", type_res="ures"), spec("tax"), spec("sp"), 0.5, "some_applied"),
@@ -144,9 +144,9 @@ def build_harness(model, crit, world_size, device):
         loss=crit.cfg,
         loss_chunk_size=None,
         hw=SimpleNamespace(mixed_prec=False),
-        reporting={"batch_diagnostics": {"emb_logit_grads": True, "sim_grad_sums": True, "sim_targ_stats": True,
-                                     "text_toks": False},
-                   "learning_curves": {"hpsm": {"kappas": [0.0]}, "hist_bins": 20}},
+        reporting={"batch-diagnostics": {"emb-logit-grads": True, "sim-grad-sums": True, "sim-targ-stats": True,
+                                     "text-toks": False},
+                   "learning-curves": {"hpsm": {"kappas": [0.0]}, "hist-bins": 20}},
         device=device,
     )
     return h
@@ -203,7 +203,7 @@ def run(rank, world_size, port):
     fi, ft, fc = full_imgs.to(device), full_txts.to(device), full_cls.to(device)
 
     for name, cfg, spec1, spec2, log_scale, expect in CASES:
-        block_res = cfg["xnce"]["block_res"]
+        block_res = cfg["xnce"]["block-res"]
         block, type_res = block_res.split("_") if block_res is not None else (None, None)
         sep = not cfg["logits"]["shared"]
         torch.manual_seed(0)
@@ -333,7 +333,7 @@ def run(rank, world_size, port):
 
         # (CTRL) same weights and data, blocking off
         cfg_off = copy.deepcopy(cfg)
-        cfg_off["xnce"]["block_res"] = None
+        cfg_off["xnce"]["block-res"] = None
         toy_ctrl = copy.deepcopy(base).to(device).train()
         ddp_ctrl = nn.parallel.DistributedDataParallel(toy_ctrl, device_ids=[rank])
         crit_ctrl = make_crit(L, cfg_off, spec1, spec2, K, B, device)

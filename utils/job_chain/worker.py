@@ -26,7 +26,7 @@ How an attempt ends, and what the worker does about it:
                     other worker is told: each finds out for itself, and the continuation budget bounds them all
     crashed         retried with resume, as the campaign runner does -- but the count of consecutive attempts that
                     did not advance the committed checkpoint lives in the trial's pool state, so it survives the
-                    worker, the session and the job. Past the study's hardware.max_retries the trial is failed
+                    worker, the session and the job. Past the study's hardware.max-retries the trial is failed
                     (error.log, status 'failed'). An attempt that died with its owner without advancing counts too
 
 Leaving. A worker starts leaving once -- on its allocation's warning margin (SLURM_JOB_END_TIME less

@@ -12,7 +12,7 @@ def build_wting(cfg_wting, dataset, split, train_pt, dim, batch_size):
     discarded.
 
     Args:
-    - cfg_wting ---- `wting.cls_imb` block of a loss config
+    - cfg_wting ---- `wting.cls-imb` block of a loss config
     - dim ---------- 1 for per-class weights, 2 for per-class-pair weights
     - batch_size --- Global train batch size; only consumed by the 2D (pair-probability) path
 
@@ -42,7 +42,7 @@ def compute_cls_imb_wts(cfg_wting, counts, class_encs_b, dim, wt_mean, batch_siz
     row-block/tile of the pair matrix (rows = `class_encs_b`, cols = `class_encs_cols`); None -> square
     (cols == rows), the full-batch case.
 
-    Computed in float64 (`class_bal` evaluates 1 - beta^n, as -expm1(n log beta) since the direct form
+    Computed in float64 (`class-bal` evaluates 1 - beta^n, as -expm1(n log beta) since the direct form
     cancels catastrophically for small counts / pair probabilities) and cast to float32, since a float64
     result would promote the whole weighted loss reduction to float64.
     """
@@ -82,11 +82,11 @@ def _compute_wts(cfg_wting, freqs):
     """
     if cfg_wting["type"] is None:
         wts = torch.ones_like(freqs)
-    elif cfg_wting["type"] == "inv_freq":
-        gamma = cfg_wting["inv_freq"]["gamma"]
+    elif cfg_wting["type"] == "inv-freq":
+        gamma = cfg_wting["inv-freq"]["gamma"]
         wts = 1.0 / freqs.pow(gamma)
-    elif cfg_wting["type"] == "class_bal":
-        beta = cfg_wting["class_bal"]["beta"]
+    elif cfg_wting["type"] == "class-bal":
+        beta = cfg_wting["class-bal"]["beta"]
         log_beta = torch.log(torch.tensor(beta, dtype=freqs.dtype))
         wts = (1.0 - beta) / (-torch.expm1(freqs * log_beta))  # (1 - β) / (1 - β^n_c); expm1 form stays exact for freqs << 1 (2D pair probabilities)
 

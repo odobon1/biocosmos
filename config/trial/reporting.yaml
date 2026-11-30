@@ -1,35 +1,35 @@
 # FROZEN at campaign launch, into artifacts/CAMP/cfg_baseline.json --
 # edits never reach an existing campaign; every trial of it, original or added later, reads this snapshot.
 
-batch_diagnostics:  # Per-batch train diagnostics, toggled per component; (false) Skip that component's
+batch-diagnostics:  # Per-batch train diagnostics, toggled per component; (false) Skip that component's
 # compute -- its log fields and learning-curve panels are omitted, and a batch log left with no fields is
 # not created (loss/LR/logit-scalar curves and evals unaffected)
-  grad_norm_model: true  # {true, false}; Whole-model grad norm (model= in grad_norm.log + its curve panel)
-  delta_norm_model: true  # {true, false}; ||delta theta|| update norm via pre-step param snapshot
+  grad-norm-model: true  # {true, false}; Whole-model grad norm (model= in grad_norm.log + its curve panel)
+  delta-norm-model: true  # {true, false}; ||delta theta|| update norm via pre-step param snapshot
   # (step= in grad_norm.log + its curve panel)
-  emb_logit_grads: true  # {true, false}; Retained embedding/logit grads (img=/txt=/logit= in grad_norm.log;
+  emb-logit-grads: true  # {true, false}; Retained embedding/logit grads (img=/txt=/logit= in grad_norm.log;
   # no curve panel)
-  sim_grad_sums: true  # {true, false}; Retained sim grads' full-batch sums (the sim-grad-sum curve strips and,
-  # with sim_targ_stats under an InfoNCE loss, the similarity-gradient entropy strips' (actual) panels; no log fields)
-  sim_targ_stats: true  # {true, false}; Batch sim/targ distribution stats (sim_targ.log + the S/P/Q
+  sim-grad-sums: true  # {true, false}; Retained sim grads' full-batch sums (the sim-grad-sum curve strips and,
+  # with sim-targ-stats under an InfoNCE loss, the similarity-gradient entropy strips' (actual) panels; no log fields)
+  sim-targ-stats: true  # {true, false}; Batch sim/targ distribution stats (sim_targ.log + the S/P/Q
   # curve panels, the mean hard-pair similarity margin strips, a unitless loss blend's lambda_eff figure and,
   # for InfoNCE losses, the scale panels' target bound lines, the logit-scale gradient decomposition, KL
   # decomposition and similarity-gradient entropy strips + kl.log)
-  text_toks: true  # {true, false}; Batch text-token stats (text_toks.log: the fewest / most tokens of a
+  text-toks: true  # {true, false}; Batch text-token stats (text_toks.log: the fewest / most tokens of a
   # text over the tokenizer's context length and, under a tokenizer with an UNK token (SigLIP's, not
   # CLIP's), its UNK-token counts; no curve panel, so with `logging: false` it is not computed either)
-learning_curves:
+learning-curves:
   hpsm:  # hard-pair similarity margin
     kappas: [0, 1, 10, 100, 1_000, 10_000, 100_000]
     multimodal: false  # {true, false}
-  hist_bins: 40  # Bins of the S Hist. / P Hist. / Q Hist. heatmap strips, spanning [-1, 1] for S and [0, 1] for P / Q
+  hist-bins: 40  # Bins of the S Hist. / P Hist. / Q Hist. heatmap strips, spanning [-1, 1] for S and [0, 1] for P / Q
 logging: true  # {true, false}; (false) No logs/ dir files are written (console output unaffected)
-plot_every: trial  # {chkpt, trial}; (chkpt) Render learning-curve plots at every checkpoint (incl. base);
+plot-every: trial  # {chkpt, trial}; (chkpt) Render learning-curve plots at every checkpoint (incl. base);
 # (trial) Only at the final checkpoint
 eval:  # Eval groups in play, toggled per group; native is always in and so is not listed. (false)
 # The group is never scored -- no eval/all/<chkpt>/secondary/scores_GROUP.json, no checkpoint selection, no
 # coord/arm/dataset/phase/test stats, no learning-curve figure, no eval-printout block. Each group is
-# labelled by its aliases.yaml `eval_groups` alias in all of them
-  native_macro: false  # {true, false}
+# labelled by its aliases.yaml `eval-groups` alias in all of them
+  native-macro: false  # {true, false}
   joint: false  # {true, false}
-  joint_macro: true  # {true, false}
+  joint-macro: true  # {true, false}

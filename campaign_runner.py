@@ -42,7 +42,10 @@ from utils.config import (
     apply_dev_overrides,
     inject_snapshots,
     eval_groups,
-    fmt_name_value,
+    field_kwargs,
+    freeze_aliases,
+    name_value,
+    thaw_aliases,
     get_config_stats,
     get_config_train, 
     load_train_config_dict, 
@@ -270,30 +273,6 @@ def _is_dirty(camp_name: str, study_name: str) -> bool:
         return subprocess.run(["git", *args], cwd=Path(__file__).parent, capture_output=True, text=True, check=True).stdout.strip()
     return bool(git("status", "--porcelain", "--untracked-files=no")) or not git("ls-files", "--", f"config/campaigns/{camp_name}/{study_name}.yaml")
 
-def _freeze_aliases(aliases: dict) -> dict:
-    """The alias tables in json-safe form for cfg_baseline.json: config.param_value's per-key tables and
-    config.universal_value are keyed by override VALUES -- floats/ints (lr.init, batch_size), bools/null
-    (universal_value) -- and json object keys are strings, so a plain dump would silently stringify them.
-    The reloaded tables would then no longer match the values they alias: every aliased arm / coord name
-    shifts on the campaign's first from-disk read, and the plan diff takes the renames for removals +
-    additions (completed trials deleted and rerun). Held as [value, alias] pair lists on disk instead;
-    _thaw_aliases rebuilds the dicts."""
-    cfg = aliases["config"]
-    return {**aliases, "config": {
-        **cfg,
-        "param_value": {param: [[v, a] for v, a in table.items()] for param, table in cfg["param_value"].items()},
-        "universal_value": [[v, a] for v, a in cfg["universal_value"].items()],
-    }}
-
-def _thaw_aliases(aliases: dict) -> dict:
-    """Inverse of _freeze_aliases: the pair-list tables back to dicts, non-string keys intact."""
-    cfg = aliases["config"]
-    return {**aliases, "config": {
-        **cfg,
-        "param_value": {param: dict(pairs) for param, pairs in cfg["param_value"].items()},
-        "universal_value": dict(cfg["universal_value"]),
-    }}
-
 def _load_or_create_campaign_config(camp_name: str) -> dict:
     """Load the campaign's frozen config snapshot, creating it on the campaign's first launch.
 
@@ -304,25 +283,25 @@ def _load_or_create_campaign_config(camp_name: str) -> dict:
     overrides folded in when `dev` is on); the other eight are `config/trial/hardware.yaml`, `config/{trial,render}/manifold_viz.yaml`,
     `config/trial/train/model_specific.yaml`, `config/trial/train/dataset_specific.yaml`, `config/trial/train/augmentation.yaml`,
     `config/trial/reporting.yaml`, `config/trial/train/dev.yaml` and `config/trial/train/htargs.yaml` verbatim. Every trial
-    starts from the `train` snapshot and has the sibling snapshots injected per trial (as `hw`, `manifold_viz`,
-    `model_specific`, `dataset_specific`, `augmentation`, `reporting`, `dev_overrides`, `htarg`). `htarg` is injected
+    starts from the `train` snapshot and has the sibling snapshots injected per trial (as `hw`, `manifold-viz`,
+    `model-specific`, `dataset-specific`, `augmentation`, `reporting`, `dev-overrides`, `htarg`). `htarg` is injected
     before the arm / coord overrides are applied, since `htarg.*` is a swept dimension. Re-applying the frozen
     `dev` overrides per trial is idempotent -- they are already folded into `train` -- but keeps a later
     `config/trial/train/dev.yaml` edit out of the campaign.
     Model-family `opt` defaults are left unresolved in `train` (kept `null`) and filled per trial from the
-    `model_specific` snapshot, so a per-arm/coord `model.arch.model_type` override still picks up the matching
-    family's defaults; a null `n_epochs` / `n_chkpts` is likewise left unresolved and filled per trial from the
+    `model_specific` snapshot, so a per-arm/coord `model.arch.model-type` override still picks up the matching
+    family's defaults; a null `n-epochs` / `n-chkpts` is likewise left unresolved and filled per trial from the
     `dataset_specific` snapshot as per the trial's dataset. The `augmentation` snapshot is read only by a trial
     whose `aug` is `custom`. Every later launch -- a relaunch (resume or matrix extension), another study of the
     campaign, a study added to it since -- reloads that
     snapshot rather than re-reading the YAML, so edits to any config file after a campaign's first launch
     never alter that campaign -- all of its studies' trials, original or added later, train against the same
     frozen config. The alias tables ride as [value, alias] pairs on disk and are rebuilt on load
-    (_freeze_aliases / _thaw_aliases), so their non-string keys survive the json round trip."""
+    (utils.config.freeze_aliases / thaw_aliases), so their non-string keys survive the json round trip."""
     fpath = _dpath_campaign(camp_name) / "cfg_baseline.json"
     if fpath.exists():
         cfg_snapshot = load_json(fpath)
-        cfg_snapshot["aliases"] = _thaw_aliases(cfg_snapshot["aliases"])
+        cfg_snapshot["aliases"] = thaw_aliases(cfg_snapshot["aliases"])
         return cfg_snapshot
 
     cfg_dev = load_dev_config_dict()
@@ -340,7 +319,7 @@ def _load_or_create_campaign_config(camp_name: str) -> dict:
         "aliases": load_aliases_config_dict(),
     }
     fpath.parent.mkdir(parents=True, exist_ok=True)
-    save_json({**cfg_snapshot, "aliases": _freeze_aliases(cfg_snapshot["aliases"])}, fpath)
+    save_json({**cfg_snapshot, "aliases": freeze_aliases(cfg_snapshot["aliases"])}, fpath)
     return cfg_snapshot
 
 def _alias_tables(aliases: dict | None):
@@ -349,26 +328,20 @@ def _alias_tables(aliases: dict | None):
     if aliases is None:
         return CFG_PARAM_ALIASES, CFG_PARAM_VALUE_ALIASES, CFG_UNIVERSAL_VALUE_ALIASES
     cfg_aliases = aliases["config"]
-    return cfg_aliases["param"], cfg_aliases["param_value"], cfg_aliases["universal_value"]
+    return cfg_aliases["param"], cfg_aliases["param-value"], cfg_aliases["universal-value"]
 
 def _alias_pair(k: str, v, aliases: dict | None = None) -> str:
-    """Render one override as a 'key-value' name component, with the key mapped through
-    CFG_PARAM_ALIASES and the value through CFG_PARAM_VALUE_ALIASES (per original key), falling
-    back to CFG_UNIVERSAL_VALUE_ALIASES (key-independent) when no per-key alias exists,
-    e.g. ('batch_size', 2048) -> 'bs-2k'."""
+    """Render one override as a 'key--value' name component -- a double dash between the two, since either may
+    carry single ones of its own (loss.logits.scalar-lr-factor--1000, LR--1e-4) -- with the key mapped through
+    CFG_PARAM_ALIASES and the value spelled by utils.config.name_value: through CFG_PARAM_VALUE_ALIASES (per
+    original key), falling back to CFG_UNIVERSAL_VALUE_ALIASES (key-independent) when no per-key alias exists,
+    e.g. ('batch-size', 2048) -> 'BS--2k'."""
     param, param_value, universal = _alias_tables(aliases)
-    if v in param_value.get(k, {}):
-        v_aliased = param_value[k][v]
-    # identity guard: dict lookup uses ==, and True == 1 / False == 0 would alias numeric values
-    elif v is None or isinstance(v, bool):
-        v_aliased = universal[v]
-    else:
-        v_aliased = v
-    return f"{param.get(k, k)}-{fmt_name_value(v_aliased)}"
+    return f"{param.get(k, k)}--{name_value(k, v, param_value, universal)}"
 
 def _derive_item_name(item: dict, aliases: dict | None = None) -> str:
-    """Name an unnamed `ablation_arms` / `hpo_coords` item by its overrides: _alias_pair components
-    joined by '_', e.g. {'loss1.targ': 'mp', 'batch_size': 2048} -> 'Targ-MP_BS-2k'."""
+    """Name an unnamed `ablation-arms` item by its overrides: _alias_pair components
+    joined by '_', e.g. {'loss1.targ': 'mp', 'batch-size': 2048} -> 'Targ--MP_BS--2k'."""
     return "_".join(_alias_pair(k, v, aliases) for k, v in item.items())
 
 def _item_name(item: dict, aliases: dict | None = None) -> str | None:
@@ -380,8 +353,8 @@ def _item_name(item: dict, aliases: dict | None = None) -> str | None:
 def _expand_combo_lists(item: dict, aliases: dict | None = None) -> list[dict]:
     """Expand an item's combo lists (list-valued overrides) into scalar items, one per combination
     of list values; several combo lists in one item cross with each other, the last-listed key
-    varying fastest. The chosen 'key-value' pairs always show in the name: appended to an
-    explicit 'name' (e.g. {'batch_size': [1024, 2048], 'name': 'hp'} -> 'hp_BS-1k', 'hp_BS-2k'),
+    varying fastest. The chosen 'key--value' pairs always show in the name: appended to an
+    explicit 'name' (e.g. {'batch-size': [1024, 2048], 'name': 'hp'} -> 'hp_BS--1k', 'hp_BS--2k'),
     or picked up by _derive_item_name like any other override when the item is unnamed."""
     list_keys = [k for k, v in item.items() if k != "name" and isinstance(v, list)]
     if not list_keys:
@@ -396,12 +369,12 @@ def _expand_combo_lists(item: dict, aliases: dict | None = None) -> list[dict]:
     return expanded
 
 def _expand_combo_groups(combo_groups: list[list[dict]], param: str, aliases: dict | None = None) -> list[tuple[str, dict]]:
-    """Expand one study-yaml override list (`param`: 'ablation_arms' -> the arms, 'hpo_coords' -> the
-    coords) from its combo groups into the full list of (name, overrides) members.
+    """Expand the study yaml's `ablation-arms` (`param`, the name the errors give the list) from its combo
+    groups into the full list of (name, overrides) members, the arms.
 
     The list is a list of combo groups; each combo group is a list of partial members (a dict of
     dotted-key overrides plus an optional 'name'; an item without one is named from its overrides
-    via _derive_item_name, e.g. {'loss1.targ': 'mp'} -> 'Targ-MP'). An override value given as a
+    via _derive_item_name, e.g. {'loss1.targ': 'mp'} -> 'Targ--MP'). An override value given as a
     list is a combo list: the item is first expanded into one partial member per combination of its
     list values, named per _expand_combo_lists. The members are the Cartesian product across combo
     groups: one partial member is drawn from each combo group and merged into one member, its name
@@ -461,26 +434,52 @@ def _expand_combo_groups(combo_groups: list[list[dict]], param: str, aliases: di
         members.append((name, payload))
     return members
 
-def _expand_matrix(ablation_arms: list[list[dict]], hpo_coords: list[list[dict]], aliases: dict | None = None,
+def _expand_hpo_coords(hpo_coords: list[dict], aliases: dict | None = None) -> list[tuple[str, dict]]:
+    """Expand the study yaml's `hpo-coords` into the full list of (name, overrides) coords.
+
+    The list is flat, one sweep variable per entry: a single override key assigned the list of values it takes (a
+    one-value list pins it; StudyConfig checks the shape, and that no key is listed twice). The coords are the
+    Cartesian product of the variables' values -- always a full grid, the first-listed variable varying slowest --
+    each named by its 'key--value' pairs (_alias_pair) joined by '_' in the yaml's order, its overrides keyed in
+    that order too: [{'lr.init': [2.0e-5, 2.0e-4]}, {'batch-size': [1024, 2048]}] -> 'LR--2e-5_BS--1k',
+    'LR--2e-5_BS--2k', 'LR--2e-4_BS--1k', 'LR--2e-4_BS--2k'. A coord takes no explicit name, and no entry ties two keys'
+    values together.
+
+    An empty list is a study with no sweep: the one coord 'base', with no overrides."""
+    if not hpo_coords:
+        return [("base", {})]
+    variables = {k: values for variable in hpo_coords for k, values in variable.items()}
+    coords = []
+    seen_names: set[str] = set()
+    for combo in itertools.product(*variables.values()):
+        payload = dict(zip(variables, deepcopy(combo)))
+        name = "_".join(_alias_pair(k, v, aliases) for k, v in payload.items())
+        if name in seen_names:
+            raise ValueError(f"Duplicate hpo-coords name: {name}")
+        seen_names.add(name)
+        coords.append((name, payload))
+    return coords
+
+def _expand_matrix(ablation_arms: list[list[dict]], hpo_coords: list[dict], aliases: dict | None = None,
                    baseline_overrides: dict | None = None) -> tuple[list[tuple[str, dict]], list[tuple[str, dict]]]:
-    """(arms, coords): the study's arms expanded from `ablation_arms` and its coords from `hpo_coords`
-    (each per _expand_combo_groups). Every arm is crossed with every coord and both are laid over
-    `baseline_overrides`, the three override sets merging into one trial config, so they form ONE override
+    """(arms, coords): the study's arms expanded from `ablation-arms` (_expand_combo_groups) and its coords from
+    `hpo-coords` (_expand_hpo_coords). Every arm is crossed with every coord and both are laid over
+    `baseline-overrides`, the three override sets merging into one trial config, so they form ONE override
     space: a key may appear in exactly one of them (a key in two would have two values fighting to define
-    it). baseline_overrides is nameless -- it is not expanded and never reaches a name, so the arms and
+    it). baseline-overrides is nameless -- it is not expanded and never reaches a name, so the arms and
     coords read exactly as they would with it empty."""
-    arms = _expand_combo_groups(ablation_arms, "ablation_arms", aliases)
-    coords = _expand_combo_groups(hpo_coords, "hpo_coords", aliases)
-    keys = {"ablation_arms": {k for _, payload in arms for k in payload},
-            "hpo_coords": {k for _, payload in coords for k in payload},
-            "baseline_overrides": set(baseline_overrides or {})}
-    for a, b in (("ablation_arms", "hpo_coords"), ("baseline_overrides", "ablation_arms"),
-                 ("baseline_overrides", "hpo_coords")):
+    arms = _expand_combo_groups(ablation_arms, "ablation-arms", aliases)
+    coords = _expand_hpo_coords(hpo_coords, aliases)
+    keys = {"ablation-arms": {k for _, payload in arms for k in payload},
+            "hpo-coords": {k for _, payload in coords for k in payload},
+            "baseline-overrides": set(baseline_overrides or {})}
+    for a, b in (("ablation-arms", "hpo-coords"), ("baseline-overrides", "ablation-arms"),
+                 ("baseline-overrides", "hpo-coords")):
         shared = keys[a] & keys[b]
         if shared:
             raise ValueError(
                 f"override key(s) {sorted(shared)} appear in both {a} and {b}; "
-                f"each override key must belong to exactly one of baseline_overrides / ablation_arms / hpo_coords."
+                f"each override key must belong to exactly one of baseline-overrides / ablation-arms / hpo-coords."
             )
     return arms, coords
 
@@ -489,8 +488,8 @@ def _write_overrides(dpath_coord: Path, arm_payload: dict, coord_payload: dict, 
     (the stats overrides bands read the arm and coord sides separately; the study-wide baseline side is
     uniform across every row, so it names nothing -- it is recorded so test.py and tools.regen_learning_curves
     can rebuild a trial's effective config from this file alone), each side's keys in declaration order -- the study
-    yaml's, combo groups first to last (_expand_combo_groups' payload order): the arm's hpo2d tables take their axes off
-    the coord side's two keys (report._render_hpo2d_tables)."""
+    yaml's, the arm's combo groups first to last and the coord's variables as listed (_expand_combo_groups' /
+    _expand_hpo_coords' payload order)."""
     dpath_coord.mkdir(parents=True, exist_ok=True)
     with atomic_write(dpath_coord / "overrides.json", "w") as f:  # rewritten at every trial launch of the coord, under its readers
         json.dump({"arm": arm_payload, "coord": coord_payload, "baseline": baseline_payload}, f, indent=2)
@@ -637,7 +636,7 @@ def _build_trial_cfg_dict(cfg_snapshot: dict, camp_name: str, study_name: str, p
                           overrides: dict, seed: int, dataset: str, idx_seed: int,
                           idx_trial: int | None = None, n_trials_total: int | None = None, chkpt_stop: int | None = None) -> dict:
     """Effective per-trial config dict: frozen campaign snapshot + trial identity (incl. the phase whose tree the
-    trial writes to) + the trainval phase's `chkpt_stop` (phase-level settings laid over the snapshot: the trainval
+    trial writes to) + the trainval phase's `chkpt-stop` (phase-level settings laid over the snapshot: the trainval
     partition, and the checkpoint training stops at; not overrides, so not recorded as such) + the merged arm +
     coord overrides."""
     cfg_dict = deepcopy(cfg_snapshot["train"])
@@ -648,14 +647,14 @@ def _build_trial_cfg_dict(cfg_snapshot: dict, camp_name: str, study_name: str, p
     cfg_dict["coord"] = coord
     cfg_dict["seed"] = seed
     cfg_dict["dataset"] = dataset
-    cfg_dict["idx_seed"] = idx_seed
-    cfg_dict["idx_trial"] = idx_trial
-    cfg_dict["n_trials_total"] = n_trials_total
+    cfg_dict["idx-seed"] = idx_seed
+    cfg_dict["idx-trial"] = idx_trial
+    cfg_dict["n-trials-total"] = n_trials_total
     inject_snapshots(cfg_dict, cfg_snapshot)
     cfg_dict["_overrides"] = overrides
     if chkpt_stop is not None:
-        cfg_dict["split"]["train_pt"] = "trainval"
-        cfg_dict["chkpt_stop"] = chkpt_stop
+        cfg_dict["split"]["train-pt"] = "trainval"
+        cfg_dict["chkpt-stop"] = chkpt_stop
     return apply_overrides(cfg_dict, overrides)
 
 def _run_trial_subprocess(cfg_dict: dict, spare_render_pid: int | None = None) -> None:
@@ -886,7 +885,7 @@ def _del_base_eval_cache() -> None:
     dpath = paths["root"] / "base_eval_cache"
     if dpath.exists():
         shutil.rmtree(dpath)
-        print("deleted base_eval_cache/ (del_base_eval_cache)", flush=True)
+        print("deleted base_eval_cache/ (del-base-eval-cache)", flush=True)
 
 def _study_metadata(camp_name: str, study_name: str, runner: str) -> None:
     """Put a study's launch on record -- its campaign's, then its own.
@@ -921,12 +920,15 @@ def _study_metadata(camp_name: str, study_name: str, runner: str) -> None:
             raise SystemExit(f"study '{camp_name}/{study_name}' was started with python -m {started_with}: "
                              f"python -m {runner} can't pick it up.")
 
-def _phase_metadata(camp_name: str, study_name: str, phase: str, seeds: list[int], matrix: dict, groups: dict,
-                    same_gpus: bool = True) -> tuple[dict, Path]:
-    """Load (or, on the phase's first launch, create) the phase's phase_metadata.json and record its plan: `seeds` and
+def _phase_metadata(camp_name: str, study_name: str, phase: str, seeds: list[int], matrix: dict, coords: list,
+                    groups: dict, same_gpus: bool = True) -> tuple[dict, Path]:
+    """Load (or, on the phase's first launch, create) the phase's phase_metadata.json and record its plan: `seeds`,
     `matrix` ({dataset: {arm: [coords]}} -- the phase's planned (dataset, arm, coord) combos in study order: every
     coord under every arm for the screening phase, each arm's picked coord for the refine and trainval phases -- the
-    shape the stats code keys its sweep gates and table rows off). A plan that differs from the recorded one (a
+    shape the stats code keys its sweep gates and table rows off) and `coords` (the plan's (name, overrides) coords,
+    recorded as {coord: overrides} with the keys and values in the study yaml's order: the variables the arms' hpo2d
+    tables are gridded over, report._render_hpo2d_tables -- known for every planned coord, launched or not, and
+    rewritten with every plan, so an edit of the yaml reaches the tables at their next render). A plan that differs from the recorded one (a
     relaunch, or a live edit of the study yaml) is reconciled with the tree: its additions are announced, and whatever
     the recorded plan has that it drops is deleted (_prune_removed) and the phase's cross-coord tables re-rendered
     without it. The GPU count must match the phase's first launch -- unless `same_gpus` is False (a job chain, whose
@@ -955,6 +957,7 @@ def _phase_metadata(camp_name: str, study_name: str, phase: str, seeds: list[int
         with update_json(fpath_meta) as metadata:
             metadata["seeds"] = seeds
             metadata["matrix"] = matrix
+            metadata["coords"] = dict(coords)
     else:
         now = central_now()
         metadata = {
@@ -969,6 +972,7 @@ def _phase_metadata(camp_name: str, study_name: str, phase: str, seeds: list[int
             "n_crashes": {"ram": 0, "vram": 0, "other": 0},  # running totals of crashes across all trials, bucketed by cause (see _classify_crash / _bump_crash_counts)
             "seeds": seeds,
             "matrix": matrix,
+            "coords": dict(coords),
         }
         save_json(metadata, fpath_meta)
     if pruned:  # the tables' rows changed: render them over the recorded matrix now rather than at the next trial end (the workbooks a sweep later)
@@ -991,7 +995,7 @@ def _copy_refine_picks(camp_name: str, study_name: str, matrix: dict) -> None:
     """Seed the refine tree from the screening tree: for each pick of the refine `matrix`
     ({dataset: {arm: [coord]}}) its coord dir wholesale -- every screening
     seed's trial, config/overrides/coord_metadata and coord_summary -- so the refine tree reads as if the coord had run
-    there from the start; the refine phase then tops it up to n_trials_refine seeds. Copy-once per coord: an existing
+    there from the start; the refine phase then tops it up to n-trials-refine seeds. Copy-once per coord: an existing
     refine coord dir (a relaunch, or an earlier plan of this run) is left as is, so only a new pick's dir (a first
     pick, or one replacing a superseded pick) comes over."""
     dpath_refine = _dpath_phase(camp_name, study_name, "refine")
@@ -1041,9 +1045,9 @@ class _Plan(NamedTuple):
 
 def _plan_phase(camp_name: str, study_name: str, phase: str, cfg: StudyConfig, arms: list, coords: list) -> _Plan:
     """`phase`'s plan under one read of the study yaml (`cfg`, with its `arms` / `coords` expanded): the screening
-    phase plans every coord under every arm on every dataset over n_trials_screen seeds; the refine phase each arm's
+    phase plans every coord under every arm on every dataset over n-trials-screen seeds; the refine phase each arm's
     pick per dataset (_refine_picks -- from the screening results, so the screening phase must be complete) over
-    n_trials_refine seeds; the trainval phase the refine matrix again, each pick stopped at its refine-selected checkpoint
+    n-trials-refine seeds; the trainval phase the refine matrix again, each pick stopped at its refine-selected checkpoint
     (_trainval_stops -- from the refine results, so the refine phase must be complete)."""
     datasets = list(cfg.datasets)
     arm_names = [name for name, _ in arms]
@@ -1060,7 +1064,7 @@ def _plan_phases(camp_name: str, study_name: str, phase: str, cfg: StudyConfig, 
                  coords: list) -> list[_Plan] | None:
     """The plans of every phase up to and including `phase` -- [screening], [screening, refine] or [screening, refine,
     trainval], each derived from the earlier ones' results (_plan_phase) -- or None when `phase` can't run under
-    this read of the study yaml: the read switched it off (n_trials_refine: null / trainval: false), or an earlier
+    this read of the study yaml: the read switched it off (n-trials-refine: null / trainval: false), or an earlier
     phase has a planned trial that isn't complete -- an arm, coord, dataset or seed added while a later phase ran
     needs its screening (and refine) trials before that phase can plan over it."""
     if (phase == "refine" and cfg.n_trials_refine is None) or (phase == "trainval" and not cfg.trainval):
@@ -1134,7 +1138,7 @@ def _apply_plan(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict,
     dpath_phase = _dpath_phase(camp_name, study_name, phase)
     if phase == "refine":
         _copy_refine_picks(camp_name, study_name, plan.matrix)
-    _, fpath_meta = _phase_metadata(camp_name, study_name, phase, plan.seeds, plan.matrix,
+    _, fpath_meta = _phase_metadata(camp_name, study_name, phase, plan.seeds, plan.matrix, plan.coords,
                                     eval_groups(cfg_snapshot["reporting"]), same_gpus)
 
     # a plan that grows an arm (a coord or a seed added) leaves it short of its trials again: its arm_summary/best_coord/ mirror
@@ -1147,19 +1151,19 @@ def _apply_plan(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict,
 
     # Node-local image-cache staging, up front: fail fast (before any trial) if a pack is missing, and record
     # per-dataset staging seconds. null = dataset unused this study, or img caching off in every arm and
-    # coord. Effective per trial = frozen hw baseline overlaid with its arm's / coord's hw.use_img_cache
+    # coord. Effective per trial = frozen hw baseline overlaid with its arm's / coord's hw.use-img-cache
     # override, so an override-level enable is still checked/staged at startup rather than erroring
     # mid-study.
     cfg_hardware = cfg_snapshot["hardware"]
     runtime_img_cache = {ds: None for ds in sorted(paths["imgs"])}
     use_img_cache = any(
-        payload.get("hw.use_img_cache", cfg_hardware["use_img_cache"]) for _, payload in [*plan.arms, *plan.coords]
+        payload.get("hw.use-img-cache", cfg_hardware["use-img-cache"]) for _, payload in [*plan.arms, *plan.coords]
     )
     if use_img_cache:
         missing = [ds for ds in plan.datasets if not (paths["img_cache"] / ds / "meta.json").exists()]
         if missing:
             raise FileNotFoundError(
-                f"use_img_cache is enabled but no image pack exists for {missing} under {paths['img_cache']} "
+                f"use-img-cache is enabled but no image pack exists for {missing} under {paths['img_cache']} "
                 f"-- build first: python -m tools.build_img_cache"
             )
         for dataset in plan.datasets:
@@ -1200,8 +1204,8 @@ def _phase_steps(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict
     duration (~1.5 h on leps), past the cluster's 1-hour 0%-utilization cancellation, so the caller overlaps it
     with the next phase/study's trials instead."""
     dpath_phase = _dpath_phase(camp_name, study_name, phase)
-    max_retries = cfg_snapshot["hardware"]["max_retries"]  # consecutive no-progress trial retries before giving up
-    del_base_eval_cache = cfg_snapshot["train"]["operational"]["del_base_eval_cache"]  # null / 'campaign' / 'trial'
+    max_retries = cfg_snapshot["hardware"]["max-retries"]  # consecutive no-progress trial retries before giving up
+    del_base_eval_cache = cfg_snapshot["train"]["operational"]["del-base-eval-cache"]  # null / 'campaign' / 'trial'
     # the eval groups every table/plot of the phase is rendered per -- off the FROZEN snapshot, the set
     # its trials actually scored, so a later reporting.yaml edit can't ask for a group never written
     groups = eval_groups(cfg_snapshot["reporting"])
@@ -1231,7 +1235,7 @@ def _phase_steps(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict
             # never an unconditional blocking drain (_reconcile_render)
             render_proc = _reconcile_render(render_proc, camp_name, study_name, phase, plans_new)
             for earlier, plan_earlier in zip(_PHASES, plans_new[:-1]):
-                _phase_metadata(camp_name, study_name, earlier, plan_earlier.seeds, plan_earlier.matrix, groups)
+                _phase_metadata(camp_name, study_name, earlier, plan_earlier.seeds, plan_earlier.matrix, plan_earlier.coords, groups)
             plans = plans_new
             plan = plans[-1]
             _apply_plan(camp_name, study_name, phase, cfg_snapshot, plan)
@@ -1443,16 +1447,16 @@ def _study_steps(camp_name: str, study_name: str, render_proc: subprocess.Popen 
     """Run, under artifacts/CAMP/_study/STUDY/, the study config/campaigns/CAMP/STUDY.yaml defines -- as a generator that hands
     control back after every trial (_phase_steps), so the queue can run the trials of several studies in turn
     (main); run_study runs it through to its end. The phases: the screening phase -- every arm x
-    coord on every dataset for n_trials_screen seeds, under _phase/screen/ -- then, unless n_trials_refine is null, the refine
+    coord on every dataset for n-trials-screen seeds, under _phase/screen/ -- then, unless n-trials-refine is null, the refine
     phase under _phase/refine/: each arm's refine pick per dataset -- its current screening best, replacing any earlier pick
     (_refine_picks) -- each pick's screening trials copied over (_copy_refine_picks) and topped up to
-    n_trials_refine seeds, so the refine tree reads as if n_trials_refine trials had run for each pick -- then, with
+    n-trials-refine seeds, so the refine tree reads as if n-trials-refine trials had run for each pick -- then, with
     `trainval`, the trainval phase under _phase/trainval/: every pick again over the refine seeds, each run on the trainval
     partition and stopped at the pick's refine-selected checkpoint (_trainval_stops) with its weights saved there
     (train.py); no evals.
     The yaml is re-read before every trial and at every phase transition (_Study), so it may be edited while the
-    study runs, as between launches: arms, coords and datasets added or removed, seeds added (n_trials_screen /
-    n_trials_refine raised), the refine and trainval phases switched on or off -- each phase re-plans between its trials
+    study runs, as between launches: arms, coords and datasets added or removed, seeds added (n-trials-screen /
+    n-trials-refine raised), the refine and trainval phases switched on or off -- each phase re-plans between its trials
     (_phase_steps) -- and the study itself switched off (`active: false`), which ends the run at the trial in
     flight: no further trial is launched, and its tree is left as it is. An addition that needs screening (or refine) trials while a later phase runs hands the study back
     to the screening phase, which runs them (completed trials are skipped) before the later phases resume. A phase
@@ -1478,7 +1482,7 @@ def _study_steps(camp_name: str, study_name: str, render_proc: subprocess.Popen 
     new_campaign = not (_dpath_campaign(camp_name) / "camp_metadata.json").exists()
     _study_metadata(camp_name, study_name, "campaign_runner")
     cfg_snapshot = _load_or_create_campaign_config(camp_name)
-    if new_campaign and cfg_snapshot["train"]["operational"]["del_base_eval_cache"] == "campaign":
+    if new_campaign and cfg_snapshot["train"]["operational"]["del-base-eval-cache"] == "campaign":
         _del_base_eval_cache()
 
     study = _Study(camp_name, study_name, cfg_snapshot)
@@ -1538,7 +1542,7 @@ def _load_study_config(camp_name: str, study_name: str | None) -> StudyConfig:
         avail = ", ".join(sorted(p.stem for p in dpath.glob("*.yaml")))
         raise SystemExit(f"Study config not found: {fpath}\nAvailable studies of '{camp_name}': {avail}")
     with open(fpath) as f:
-        return StudyConfig(**yaml.safe_load(f))
+        return StudyConfig(**field_kwargs(yaml.safe_load(f)))
 
 def _switched_off(camp_name: str, study_name: str) -> bool:
     """Whether the study is not to be run, as its yaml reads now: it says `active: false` -- or is gone. Read
@@ -1695,10 +1699,10 @@ def _study_progress(camp_name: str, study_name: str) -> tuple[dict, tuple] | Non
     """A study's trial completion progress under its yaml AS IT READS NOW -- so arms, coords, datasets, seeds and
     phases added or pruned by an edit show at once, whether or not the edit has reached the study's tree yet:
     ({phase: (n complete, n planned)} over the phases the yaml names, in phase order, (n complete, n planned) across
-    them). Planned: every arm x coord on every dataset over n_trials_screen seeds in the screening phase; each
-    arm's pick per dataset over n_trials_refine seeds in the refine and the trainval phase. Complete: those of them
+    them). Planned: every arm x coord on every dataset over n-trials-screen seeds in the screening phase; each
+    arm's pick per dataset over n-trials-refine seeds in the refine and the trainval phase. Complete: those of them
     complete on disk -- in the refine and trainval phases, of the picks their trees record (phase_metadata.json's
-    matrix: none before the phase has been planned). The refine phase's first n_trials_screen seeds are its picks'
+    matrix: none before the phase has been planned). The refine phase's first n-trials-screen seeds are its picks'
     screening trials, copied over (_copy_refine_picks): its own count holds them, as its tree and its manifest do,
     while the count across phases holds each of them once, as the screening trial it is. None for a yaml that
     doesn't load (one caught mid-edit, or a draft switched off)."""
@@ -1706,7 +1710,7 @@ def _study_progress(camp_name: str, study_name: str) -> tuple[dict, tuple] | Non
         cfg = _load_study_config(camp_name, study_name)
         # the arm / coord names are their dirs': a launched campaign's come off its frozen aliases (_alias_tables)
         fpath_snapshot = _dpath_campaign(camp_name) / "cfg_baseline.json"
-        aliases = _thaw_aliases(load_json(fpath_snapshot)["aliases"]) if fpath_snapshot.exists() else None
+        aliases = thaw_aliases(load_json(fpath_snapshot)["aliases"]) if fpath_snapshot.exists() else None
         arms, coords = _expand_matrix(cfg.ablation_arms, cfg.hpo_coords, aliases, cfg.baseline_overrides)
     except (SystemExit, yaml.YAMLError, TypeError, ValueError):
         return None

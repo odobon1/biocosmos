@@ -54,13 +54,13 @@ def _build(monkeypatch, model_type, crit, bias_init=None, bias_freeze=False, sep
                    "bce": {"bias": {"init": bias_init, "freeze": bias_freeze}}},
     }
     config = SimpleNamespace(
-        model={"arch": {"model_type": model_type, "siglip": {"vis_proj_head": None}}}, device=torch.device("cpu"),
+        model={"arch": {"model-type": model_type, "siglip": {"vis-proj-head": None}}}, device=torch.device("cpu"),
         hw=SimpleNamespace(act_chkpt=False), loss=loss, img_norm="base",
     )
     return (SigLIPWrapper if siglip else CLIPWrapper)(config).model
 
 
-@pytest.mark.parametrize("model_type", ["clip_vitb16", "siglip_vitb16"])
+@pytest.mark.parametrize("model_type", ["clip-vitb16", "siglip-vitb16"])
 def test_infonce_carries_no_bias_whichever_the_family(monkeypatch, model_type):
     model = _build(monkeypatch, model_type, "xnce", bias_init=-10.0)  # bias.init is never read here
     assert model.logit_bias is None
@@ -70,28 +70,28 @@ def test_infonce_carries_no_bias_whichever_the_family(monkeypatch, model_type):
 
 
 def test_infonce_separate_scalars_copy_the_scale_alone(monkeypatch):
-    model = _build(monkeypatch, "siglip_vitb16", "xnce", sep=True)
+    model = _build(monkeypatch, "siglip-vitb16", "xnce", sep=True)
     assert model.logit_bias is None and model.logit_bias2 is None
     assert sorted(name for name, _ in model.named_parameters()) == ["logit_scale", "logit_scale2"]
 
 
-@pytest.mark.parametrize("crit", ["bce", "bif_bce"])
+@pytest.mark.parametrize("crit", ["bce", "bif-bce"])
 def test_a_clip_model_gets_a_bias_under_a_bce_family_loss(monkeypatch, crit):
     # bias.init: null -> a fixed 0.0 buffer (nothing to learn from: logits = sim * scale.exp() + 0)
-    model = _build(monkeypatch, "clip_vitb16", crit)
+    model = _build(monkeypatch, "clip-vitb16", crit)
     assert not isinstance(model.logit_bias, nn.Parameter) and model.logit_bias.item() == 0.0
     assert "logit_bias" in dict(model.named_buffers())
     # a set init -> a learnable parameter at that value, which bias.freeze then holds
-    model = _build(monkeypatch, "clip_vitb16", crit, bias_init=-10.0)
+    model = _build(monkeypatch, "clip-vitb16", crit, bias_init=-10.0)
     assert isinstance(model.logit_bias, nn.Parameter) and model.logit_bias.requires_grad
     assert model.logit_bias.item() == pytest.approx(-10.0)
-    assert not _build(monkeypatch, "clip_vitb16", crit, bias_init=-10.0, bias_freeze=True).logit_bias.requires_grad
+    assert not _build(monkeypatch, "clip-vitb16", crit, bias_init=-10.0, bias_freeze=True).logit_bias.requires_grad
 
 
 def test_a_siglip_model_keeps_its_own_bias_under_bce(monkeypatch):
-    model = _build(monkeypatch, "siglip_vitb16", "bce")
+    model = _build(monkeypatch, "siglip-vitb16", "bce")
     assert isinstance(model.logit_bias, nn.Parameter) and model.logit_bias.item() == pytest.approx(SIGLIP_BIAS)
-    assert _build(monkeypatch, "siglip_vitb16", "bce", bias_init=-5.0).logit_bias.item() == pytest.approx(-5.0)
+    assert _build(monkeypatch, "siglip-vitb16", "bce", bias_init=-5.0).logit_bias.item() == pytest.approx(-5.0)
     # separate scalars: the second pair starts as a copy of the first, bias included
-    model = _build(monkeypatch, "siglip_vitb16", "bce", sep=True)
+    model = _build(monkeypatch, "siglip-vitb16", "bce", sep=True)
     assert isinstance(model.logit_bias2, nn.Parameter) and model.logit_bias2.item() == pytest.approx(SIGLIP_BIAS)

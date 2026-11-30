@@ -9,7 +9,7 @@ only for the datasets in DATASETS -- into one zip
 under temp/:
 temp/biocosmos_<YYYYMMDD-HHMMSS>[_CAMP | _CAMP_STUDY ...].zip, laid out as a checkout (everything under a top-level
 biocosmos/ dir, studies at biocosmos/artifacts/CAMP/_study/STUDY/). Which of a study's bulky contents ship is
-governed by config/render/zip.yaml's toggles (weights, manifold_viz, manifold_viz_cache, batch_logs); the rest of a study --
+governed by config/render/zip.yaml's toggles (weights, manifold-viz, manifold-viz-cache, batch-logs); the rest of a study --
 metrics, metadata, stats tables and plots, learning curves, the epoch/eval/init logs -- is always included.
 .pkl files are never included.
 """
@@ -41,11 +41,11 @@ def _bulky_toggle(rel):
     if sub[0] in ("model.pt", "chkpts"):  # trainval product weights; in-progress resume state (model + optimizer)
         return "weights"
     if sub[0] == "eval" and sub[-2:-1] == ("cache",) and sub[-1] in MANIF_VIZ_CACHE:  # eval/all/EVAL_IDX/viz/cache/, a test trial's eval/sel/viz/cache/ (the eval/{sel,best}/viz/ copies + mirrors carry no cache/)
-        return "manifold_viz_cache"
+        return "manifold-viz-cache"
     if "viz" in sub[:-1] or sub[0] == "viz_dyn":  # per-eval plots (eval/all/EVAL_IDX/viz/{vanilla,pooled}/, a test trial's eval/sel/viz/vanilla/, their eval/{sel,best}/viz/ copies + best_coord/ mirrors of those) + evolving GIFs (TRIAL_IDX/viz_dyn/{vanilla,pooled}/)
-        return "manifold_viz"
+        return "manifold-viz"
     if sub[:2] == ("logs", "batch"):
-        return "batch_logs"
+        return "batch-logs"
     return None
 
 def source_files(cfg_zip):

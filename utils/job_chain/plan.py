@@ -58,7 +58,7 @@ import yaml
 import campaign_runner as cr
 import utils.hardware
 from utils import chkpt
-from utils.config import StudyConfig, eval_groups
+from utils.config import StudyConfig, eval_groups, field_kwargs
 from utils.log import PrintLog
 from utils.job_chain import queue
 from utils.job_chain.queue import Trial
@@ -98,7 +98,7 @@ def _read_text(camp_name: str, study_name: str) -> str | None:
 def _defn(text: str, camp_name: str, study_name: str) -> tuple:
     """(StudyConfig, arms, coords, cfg_snapshot) of a study under one read of its yaml (`text`): the read
     expanded over its campaign's frozen config snapshot, which never changes."""
-    cfg = StudyConfig(**yaml.safe_load(text))
+    cfg = StudyConfig(**field_kwargs(yaml.safe_load(text)))
     cfg_snapshot = cr._load_or_create_campaign_config(camp_name)
     arms, coords = cr._expand_matrix(cfg.ablation_arms, cfg.hpo_coords, cfg_snapshot["aliases"], cfg.baseline_overrides)
     return cfg, arms, coords, cfg_snapshot
@@ -113,7 +113,7 @@ def _phases(cfg: StudyConfig) -> list[str]:
 def _check(camp_name: str, study_name: str, text: str) -> None:
     """Validate a read of a study's yaml as campaign_runner validates one (_Study.read): it parses, its matrix
     expands, and every arm x coord's effective config is constructed for every dataset -- on THIS session's
-    allocation: a session the chain runs on a different number of GPUs (config/job_chain.yaml: slurm.n_gpus) is not
+    allocation: a session the chain runs on a different number of GPUs (config/job_chain.yaml: slurm.n-gpus) is not
     checked for. Raises (_INVALID)."""
     cfg, arms, coords, cfg_snapshot = _defn(text, camp_name, study_name)
     # every config construction asks for this allocation (utils.config -> get_slurm_alloc -> scontrol): asked once
@@ -131,21 +131,21 @@ def _kickoff(camp_name: str, study_name: str, text: str, clear: bool) -> dict:
     so (`clear` off: left as it is, because trials of the chain's other campaigns are running, and read it), and every
     arm x coord's effective config constructed for every dataset. Raises (_INVALID) for a study that can't be
     started. Returns the study's queue.json entry."""
-    cfg = StudyConfig(**yaml.safe_load(text))
+    cfg = StudyConfig(**field_kwargs(yaml.safe_load(text)))
     cr._expand_matrix(cfg.ablation_arms, cfg.hpo_coords, baseline_overrides=cfg.baseline_overrides)
     cr._check_commit(camp_name)  # before anything of the study is written: a campaign is not resumed under another commit
     new_campaign = not (cr._dpath_campaign(camp_name) / "camp_metadata.json").exists()
     cfg_snapshot = cr._load_or_create_campaign_config(camp_name)
-    del_base_eval_cache = cfg_snapshot["train"]["operational"]["del_base_eval_cache"]
+    del_base_eval_cache = cfg_snapshot["train"]["operational"]["del-base-eval-cache"]
     if del_base_eval_cache == "trial":
-        raise SystemExit(f"campaign '{camp_name}' is frozen with operational.del_base_eval_cache: trial, which a job chain "
+        raise SystemExit(f"campaign '{camp_name}' is frozen with operational.del-base-eval-cache: trial, which a job chain "
                          f"can't honor -- its concurrent trials share base_eval_cache/. Run it with python -m campaign_runner.")
     cr._study_metadata(camp_name, study_name, "job_chain_runner")
     if new_campaign and del_base_eval_cache == "campaign":
         if clear:
             cr._del_base_eval_cache()
         else:
-            print(f"job_chain: '{camp_name}': base_eval_cache/ is not cleared (del_base_eval_cache: campaign) -- trials of "
+            print(f"job_chain: '{camp_name}': base_eval_cache/ is not cleared (del-base-eval-cache: campaign) -- trials of "
                   f"the chain's other campaigns are running, and read it", flush=True)
     _check(camp_name, study_name, text)
     return {"campaign": camp_name, "study": study_name, "text": text, "rejected": None,
@@ -426,4 +426,4 @@ def launch(pool: Pool, trial: Trial) -> Launch:
                                         {**cfg.baseline_overrides, **arm_payload, **coord_payload},
                                         seed, dataset, n - 1, idx_trial, len(trials), chkpt_stop=chkpt_stop)
     return Launch(cfg_dict, cr._dpath_trial(dpath_phase, dataset, arm, coord, seed), idx_trial, len(trials),
-                  cfg_snapshot["hardware"]["max_retries"])
+                  cfg_snapshot["hardware"]["max-retries"])

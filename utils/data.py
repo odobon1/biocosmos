@@ -56,7 +56,7 @@ def build_train_augmentation_transforms(
     transforms = [
         RandomResizedCrop(
             size=img_res,
-            scale=(aug_cfg["rrcrop"]["scale_min"], 1.0),
+            scale=(aug_cfg["rrcrop"]["scale-min"], 1.0),
             ratio=(1.0, 1.0),
             interpolation=InterpolationMode.BICUBIC,
         )
@@ -88,7 +88,7 @@ def build_train_augmentation_transforms(
         ], p=aug_cfg["sharpness"]["prob"]))
 
     if aug_cfg["gblur"]["prob"] != 0.0:
-        kernel_size_gb = int(aug_cfg["gblur"]["kernel_size"])
+        kernel_size_gb = int(aug_cfg["gblur"]["kernel-size"])
         sigma_min = aug_cfg["gblur"]["sigma"]["min"]
         sigma_max = aug_cfg["gblur"]["sigma"]["max"]
         sigma_min = max(float(sigma_min), 1.0e-6)
@@ -338,7 +338,7 @@ def stage_img_cache(dataset):
     dpath_src = paths["img_cache"] / dataset
     if not (dpath_src / "meta.json").exists():
         raise FileNotFoundError(
-            f"use_img_cache is enabled but there is no image pack for '{dataset}' at {dpath_src} -- "
+            f"use-img-cache is enabled but there is no image pack for '{dataset}' at {dpath_src} -- "
             f"build it first: python -m tools.build_img_cache"
         )
     dpath_staged = dpath_img_cache_staged(dataset)

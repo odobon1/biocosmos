@@ -33,7 +33,7 @@ def regen_learning_curves(camp_name, study_name):
     dpath_study = paths["artifacts"] / camp_name / "_study" / study_name
     for phase in ("screen", "refine", "trainval"):
         ArtifactManager.dpath_phase = dpath_study / "_phase" / phase
-        if not ArtifactManager.dpath_phase.exists():  # phase not configured (n_trials_refine null / trainval false), or not reached yet
+        if not ArtifactManager.dpath_phase.exists():  # phase not configured (n-trials-refine null / trainval false), or not reached yet
             continue
         cfg_snapshot = load_json(paths["artifacts"] / camp_name / "cfg_baseline.json")
         metadata = load_json(ArtifactManager.dpath_phase / "phase_metadata.json")
@@ -70,7 +70,7 @@ def regen_learning_curves(camp_name, study_name):
             inject_snapshots(cfg_dict, cfg_snapshot)
             cfg_dict["_overrides"] = {**overrides["baseline"], **overrides["arm"], **overrides["coord"]}
             if phase == "trainval":  # the runner's phase-level injection; chkpt_stop doesn't touch the epoch axis
-                cfg_dict["split"]["train_pt"] = "trainval"
+                cfg_dict["split"]["train-pt"] = "trainval"
             cfg = get_config_train(cfg_dict)
 
             ArtifactManager.dataset = dataset
@@ -79,11 +79,11 @@ def regen_learning_curves(camp_name, study_name):
             # mirrors train.py's call: bucket names from the split when eval ran, else []
             nshot_bucket_names = (
                 list(load_split(cfg.dataset, cfg.split["split"]).nshot["names"])
-                if cfg.split["train_pt"] != "trainval"
+                if cfg.split["train-pt"] != "trainval"
                 else []
             )
             plot_metrics(data_tracker, dpath_trial, nshot_bucket_names, cfg.samps_per_epoch,
-                         cfg.reporting["learning_curves"]["hpsm"], eval_groups(cfg.reporting), dpi)
+                         cfg.reporting["learning-curves"]["hpsm"], eval_groups(cfg.reporting), dpi)
         # each arm's arm_summary/best_coord/ mirror is a copy of curves just re-rendered: re-copy it rather than leave
         # it on the old renders
         for dataset, arms in metadata["matrix"].items():

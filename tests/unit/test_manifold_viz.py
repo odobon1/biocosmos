@@ -60,7 +60,7 @@ def test_tsne_separates_gaussian_clusters() -> None:
     assert inter > 3 * intra, f"clusters not separated: inter={inter:.2f} intra={intra:.2f}"
 
 
-_UMAP_CFG = {"n_neighbors": 15, "min_dist": 0.1, "n_iter": 200}
+_UMAP_CFG = {"n-neighbors": 15, "min-dist": 0.1, "n-iter": 200}
 
 
 def test_umap_separates_gaussian_clusters() -> None:
@@ -198,7 +198,7 @@ def test_eval_label_marks_base_best_and_selected() -> None:
 
 
 def test_save_gif_stream_holds_each_frame_for_its_duration(tmp_path) -> None:
-    # one duration per streamed frame, in order -- render_evolution passes gif.frame_dur.long at the marked evals
+    # one duration per streamed frame, in order -- render_evolution passes gif.frame-dur.long at the marked evals
     frames = [Image.new("RGB", (8, 8), c) for c in ("red", "green", "blue")]
     fpath = tmp_path / "evo.gif"
     _save_gif_stream(iter(frames), fpath, [3000, 1500, 3000])

@@ -43,11 +43,11 @@ def main():
     parser = ArgumentParser()
     parser.add_argument("--cfg-json", required=True)
     cfg = json.loads(parser.parse_args().cfg_json)
-    key = "/".join(str(v) for v in (cfg["campaign"], cfg["study"], cfg["phase"], cfg["dataset"], cfg["arm"], cfg["coord"], cfg["idx_seed"] + 1))
+    key = "/".join(str(v) for v in (cfg["campaign"], cfg["study"], cfg["phase"], cfg["dataset"], cfg["arm"], cfg["coord"], cfg["idx-seed"] + 1))
     mode = json.loads(Path("modes.json").read_text()).get(key, "complete")
     rank0 = os.environ.get("LOCAL_RANK", "0") == "0"
     dpath_trial = (Path("artifacts") / cfg["campaign"] / "_study" / cfg["study"] / "_phase" / cfg["phase"] / "_dataset" / cfg["dataset"]
-                   / "_arm" / cfg["arm"] / "_coord" / cfg["coord"] / "_trial" / str(cfg["idx_seed"] + 1))
+                   / "_arm" / cfg["arm"] / "_coord" / cfg["coord"] / "_trial" / str(cfg["idx-seed"] + 1))
     dpath_chkpt = dpath_trial / "chkpts" / "in_progress"
 
     def commit():  # a checkpoint generation, published by its manifest (utils.chkpt's layout), 100 samples on

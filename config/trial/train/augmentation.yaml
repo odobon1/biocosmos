@@ -2,7 +2,7 @@
 # edits never reach an existing campaign; every trial of it, original or added later, reads this snapshot.
 
 rrcrop:  # Random resized crop
-  scale_min: 0.9  # Down-scale wrt area, scale randomly picked from [scale_min, 1.0]; OpenCLIP default: [0.9, 1.0]
+  scale-min: 0.9  # Down-scale wrt area, scale randomly picked from [scale-min, 1.0]; OpenCLIP default: [0.9, 1.0]
 hflip: false  # {true, false}; Horizontal flip w/ 50% probability
 cjit:  # Color jitter
   brightness: 0.1
@@ -15,7 +15,7 @@ sharpness:
   # sharpness, >1.0 --> increases sharpness
   prob: 0.0
 gblur:  # Gaussian blur
-  kernel_size: 3  # [odd int]
+  kernel-size: 3  # [odd int]
   sigma:
     min: 0.0
     max: 1.0

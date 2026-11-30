@@ -4,9 +4,9 @@
 - 🟩 **Files:** shown in green where the viewer supports text colors.
 - **Bold text:** notes.
 - **Scope:** final artifacts only: what a finished campaign leaves in its tree. Transient and crash-only items (a running trial's resume checkpoints, crash logs, NCCL traces, ...) are omitted.
-- **Config-conditional items:** included, with a note naming the setting they are written under (`loss.*`, `reporting.*`, `manifold_viz.*`: the `config/trial/` and `config/render/` yamls; `hpo_coords`, `n_trials_refine`, `trainval`: the study's yaml).
-- **GROUP:** a secondary eval group (`native-macro`, `joint`, `joint-macro`), written only with its `reporting.eval` switch on (`native_macro`, `joint`, `joint_macro`).
-- **Manifold viz trials:** in screen and refine, the seeds inside the `manifold_viz.n_seeds` window starting at `manifold_viz.n_seeds_offset`; in test, every trial.
+- **Config-conditional items:** included, with a note naming the setting they are written under (`loss.*`, `reporting.*`, `manifold-viz.*`: the `config/trial/` and `config/render/` yamls; `hpo-coords`, `n-trials-refine`, `trainval`: the study's yaml).
+- **GROUP:** a secondary eval group (`native-macro`, `joint`, `joint-macro`), written only with its `reporting.eval` switch on (`native-macro`, `joint`, `joint-macro`).
+- **Manifold viz trials:** in screen and refine, the seeds inside the `manifold-viz.n-seeds` window starting at `manifold-viz.n-seeds-offset`; in test, every trial.
 
 Click a directory's disclosure arrow to collapse or expand its nested items. All directories start expanded.
 
@@ -41,7 +41,7 @@ Rendering and maintenance:
                         <ul style="list-style:none;margin:0;padding-left:1.15em;">
                           <li>
                             <details open>
-                              <summary style="cursor:pointer;line-height:1.6;"><code>PHASE/</code> <strong>(refine only if the study's n_trials_refine is set, trainval only if its trainval: true, test once test.py has been run)</strong></summary>
+                              <summary style="cursor:pointer;line-height:1.6;"><code>PHASE/</code> <strong>(refine only if the study's n-trials-refine is set, trainval only if its trainval: true, test once test.py has been run)</strong></summary>
                               <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                 <li>
                                   <details open>
@@ -103,30 +103,30 @@ Rendering and maintenance:
                                                                                                           <details open>
                                                                                                             <summary style="cursor:pointer;line-height:1.6;"><code>cache/</code></summary>
                                                                                                             <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">embs.npz</code> <strong>(manifold_viz.store_cache: true)</strong></li>
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">embs.npz</code> <strong>(manifold-viz.store-cache: true)</strong></li>
                                                                                                               <li style="line-height:1.6;">🟩 <code style="color:#218739;">orient_ref.pkl</code> <strong>(evals with vanilla/ stills)</strong></li>
                                                                                                               <li style="line-height:1.6;">🟩 <code style="color:#218739;">projections.npz</code></li>
-                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">projections_pooled.npz</code> <strong>(manifold_viz.pooled.enabled: true)</strong></li>
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">projections_pooled.npz</code> <strong>(manifold-viz.pooled.enabled: true)</strong></li>
                                                                                                             </ul>
                                                                                                           </details>
                                                                                                         </li>
                                                                                                         <li>
                                                                                                           <details open>
-                                                                                                            <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold_viz.pooled.enabled: true; same evals as vanilla/)</strong></summary>
+                                                                                                            <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold-viz.pooled.enabled: true; same evals as vanilla/)</strong></summary>
                                                                                                             <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                                             </ul>
                                                                                                           </details>
                                                                                                         </li>
                                                                                                         <li>
                                                                                                           <details open>
-                                                                                                            <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code> <strong>(manifold_viz.stills: all for every eval; marked for eval 0, the trial's best and the coord's selected only)</strong></summary>
+                                                                                                            <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code> <strong>(manifold-viz.stills: all for every eval; marked for eval 0, the trial's best and the coord's selected only)</strong></summary>
                                                                                                             <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                                             </ul>
                                                                                                           </details>
                                                                                                         </li>
@@ -158,11 +158,11 @@ Rendering and maintenance:
                                                                                                 <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                                   <li>
                                                                                                     <details open>
-                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold_viz.pooled.enabled: true)</strong></summary>
+                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold-viz.pooled.enabled: true)</strong></summary>
                                                                                                       <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                                       </ul>
                                                                                                     </details>
                                                                                                   </li>
@@ -170,9 +170,9 @@ Rendering and maintenance:
                                                                                                     <details open>
                                                                                                       <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
                                                                                                       <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                                       </ul>
                                                                                                     </details>
                                                                                                   </li>
@@ -203,7 +203,7 @@ Rendering and maintenance:
                                                                                                     <details open>
                                                                                                       <summary style="cursor:pointer;line-height:1.6;"><code>cache/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">test</span></span></summary>
                                                                                                       <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">embs.npz</code> <strong>(manifold_viz.store_cache: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">embs.npz</code> <strong>(manifold-viz.store-cache: true)</strong></li>
                                                                                                         <li style="line-height:1.6;">🟩 <code style="color:#218739;">orient_ref.pkl</code></li>
                                                                                                         <li style="line-height:1.6;">🟩 <code style="color:#218739;">projections.npz</code></li>
                                                                                                       </ul>
@@ -211,11 +211,11 @@ Rendering and maintenance:
                                                                                                   </li>
                                                                                                   <li>
                                                                                                     <details open>
-                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(manifold_viz.pooled.enabled: true)</strong></summary>
+                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(manifold-viz.pooled.enabled: true)</strong></summary>
                                                                                                       <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                                       </ul>
                                                                                                     </details>
                                                                                                   </li>
@@ -223,9 +223,9 @@ Rendering and maintenance:
                                                                                                     <details open>
                                                                                                       <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
                                                                                                       <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                                       </ul>
                                                                                                     </details>
                                                                                                   </li>
@@ -251,16 +251,16 @@ Rendering and maintenance:
                                                                                           </ul>
                                                                                         </details>
                                                                                       </li>
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">bias.png</code> <strong>(BCE-family loss, loss.crit: bce / bif_bce, with a learnable logit bias)</strong></li>
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">KL.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">bias.png</code> <strong>(BCE-family loss, loss.crit: bce / bif-bce, with a learnable logit bias)</strong></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">KL.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch-diagnostics.sim-targ-stats: true)</strong></li>
                                                                                       <li style="line-height:1.6;">🟩 <code style="color:#218739;">logscale.png</code></li>
                                                                                       <li style="line-height:1.6;">🟩 <code style="color:#218739;">optim.png</code></li>
                                                                                       <li style="line-height:1.6;">🟩 <code style="color:#218739;">scale.png</code></li>
                                                                                       <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></li>
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_grad_entropy.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ_train.png</code> <strong>(reporting.batch_diagnostics.sim_targ_stats or sim_grad_sums: true)</strong></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_grad_entropy.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch-diagnostics.sim-targ-stats: true)</strong></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ_train.png</code> <strong>(reporting.batch-diagnostics.sim-targ-stats or sim-grad-sums: true)</strong></li>
                                                                                       <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ_val_{id, ood, comb}.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(none for a partition with fewer samples than the global eval batch)</strong></li>
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">unitless_loss_blend.png</code> <strong>(loss.unitless: true over a loss blend, loss.blend.type: loss with 0 &lt; loss.blend.lambda &lt; 1, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">unitless_loss_blend.png</code> <strong>(loss.unitless: true over a loss blend, loss.blend.type: loss with 0 &lt; loss.blend.lambda &lt; 1, with reporting.batch-diagnostics.sim-targ-stats: true)</strong></li>
                                                                                     </ul>
                                                                                   </details>
                                                                                 </li>
@@ -273,11 +273,11 @@ Rendering and maintenance:
                                                                                           <summary style="cursor:pointer;line-height:1.6;"><code>batch/</code></summary>
                                                                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                             <li style="line-height:1.6;">🟩 <code style="color:#218739;">general.log</code></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">grad_norm.log</code> <strong>(any of reporting.batch_diagnostics.{emb_logit_grads, grad_norm_model, delta_norm_model}: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">kl.log</code> <strong>(reporting.batch_diagnostics.sim_targ_stats: true; loss.crit: xnce)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">grad_norm.log</code> <strong>(any of reporting.batch-diagnostics.{emb-logit-grads, grad-norm-model, delta-norm-model}: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">kl.log</code> <strong>(reporting.batch-diagnostics.sim-targ-stats: true; loss.crit: xnce)</strong></li>
                                                                                             <li style="line-height:1.6;">🟩 <code style="color:#218739;">scale_bias.log</code></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ.log</code> <strong>(reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">text_toks.log</code> <strong>(reporting.batch_diagnostics.text_toks: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ.log</code> <strong>(reporting.batch-diagnostics.sim-targ-stats: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">text_toks.log</code> <strong>(reporting.batch-diagnostics.text-toks: true)</strong></li>
                                                                                           </ul>
                                                                                         </details>
                                                                                       </li>
@@ -295,11 +295,11 @@ Rendering and maintenance:
                                                                                     <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                       <li>
                                                                                         <details open>
-                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold_viz.pooled.enabled: true)</strong></summary>
+                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold-viz.pooled.enabled: true)</strong></summary>
                                                                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.gif</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.gif</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                           </ul>
                                                                                         </details>
                                                                                       </li>
@@ -307,9 +307,9 @@ Rendering and maintenance:
                                                                                         <details open>
                                                                                           <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
                                                                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.gif</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.gif</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                           </ul>
                                                                                         </details>
                                                                                       </li>
@@ -392,11 +392,11 @@ Rendering and maintenance:
                                                                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                             <li>
                                                                                               <details open>
-                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold_viz.pooled.enabled: true)</strong></summary>
+                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold-viz.pooled.enabled: true)</strong></summary>
                                                                                                 <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                                 </ul>
                                                                                               </details>
                                                                                             </li>
@@ -404,9 +404,9 @@ Rendering and maintenance:
                                                                                               <details open>
                                                                                                 <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
                                                                                                 <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                                 </ul>
                                                                                               </details>
                                                                                             </li>
@@ -435,11 +435,11 @@ Rendering and maintenance:
                                                                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                             <li>
                                                                                               <details open>
-                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(manifold_viz.pooled.enabled: true)</strong></summary>
+                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(manifold-viz.pooled.enabled: true)</strong></summary>
                                                                                                 <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                                 </ul>
                                                                                               </details>
                                                                                             </li>
@@ -447,9 +447,9 @@ Rendering and maintenance:
                                                                                               <details open>
                                                                                                 <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
                                                                                                 <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_2panel: true)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold_viz.plot_6panel: true)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold_viz.plot_7panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                                 </ul>
                                                                                               </details>
                                                                                             </li>
@@ -475,16 +475,16 @@ Rendering and maintenance:
                                                                                     </ul>
                                                                                   </details>
                                                                                 </li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">bias.png</code> <strong>(BCE-family loss, loss.crit: bce / bif_bce, with a learnable logit bias)</strong></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">KL.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">bias.png</code> <strong>(BCE-family loss, loss.crit: bce / bif-bce, with a learnable logit bias)</strong></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">KL.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch-diagnostics.sim-targ-stats: true)</strong></li>
                                                                                 <li style="line-height:1.6;">🟩 <code style="color:#218739;">logscale.png</code></li>
                                                                                 <li style="line-height:1.6;">🟩 <code style="color:#218739;">optim.png</code></li>
                                                                                 <li style="line-height:1.6;">🟩 <code style="color:#218739;">scale.png</code></li>
                                                                                 <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.png</code></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_grad_entropy.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ_train.png</code> <strong>(reporting.batch_diagnostics.sim_targ_stats or sim_grad_sums: true)</strong></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_grad_entropy.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch-diagnostics.sim-targ-stats: true)</strong></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ_train.png</code> <strong>(reporting.batch-diagnostics.sim-targ-stats or sim-grad-sums: true)</strong></li>
                                                                                 <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_targ_val_{id, ood, comb}.png</code> <strong>(none for a partition with fewer samples than the global eval batch)</strong></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">unitless_loss_blend.png</code> <strong>(loss.unitless: true over a loss blend, loss.blend.type: loss with 0 &lt; loss.blend.lambda &lt; 1, with reporting.batch_diagnostics.sim_targ_stats: true)</strong></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">unitless_loss_blend.png</code> <strong>(loss.unitless: true over a loss blend, loss.blend.type: loss with 0 &lt; loss.blend.lambda &lt; 1, with reporting.batch-diagnostics.sim-targ-stats: true)</strong></li>
                                                                               </ul>
                                                                             </details>
                                                                           </li>
@@ -504,7 +504,7 @@ Rendering and maintenance:
                                                                         <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                           <li style="line-height:1.6;">🟩 <code style="color:#218739;">logscale.png</code></li>
                                                                           <li style="line-height:1.6;">🟩 <code style="color:#218739;">scale.png</code></li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_grad_ent.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats and sim_grad_sums: true)</strong></li>
+                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_grad_ent.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch-diagnostics.sim-targ-stats and sim-grad-sums: true)</strong></li>
                                                                         </ul>
                                                                       </details>
                                                                     </li>
@@ -518,7 +518,7 @@ Rendering and maintenance:
                                                                               <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                 <li style="line-height:1.6;">🟩 <code style="color:#218739;">logscale.png</code></li>
                                                                                 <li style="line-height:1.6;">🟩 <code style="color:#218739;">scale.png</code></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_grad_ent.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch_diagnostics.sim_targ_stats and sim_grad_sums: true)</strong></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">sim_grad_ent.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch-diagnostics.sim-targ-stats and sim-grad-sums: true)</strong></li>
                                                                               </ul>
                                                                             </details>
                                                                           </li>
@@ -534,7 +534,7 @@ Rendering and maintenance:
                                                                   <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                     <li>
                                                                       <details open>
-                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>agg/</code> <strong>(hpo_coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>agg/</code> <strong>(hpo-coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
                                                                         <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                           <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence.png</code></li>
                                                                         </ul>
@@ -542,7 +542,7 @@ Rendering and maintenance:
                                                                     </li>
                                                                     <li>
                                                                       <details open>
-                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>trials/</code> <strong>(hpo_coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>trials/</code> <strong>(hpo-coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
                                                                         <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                           <li>
                                                                             <details open>
@@ -568,13 +568,13 @@ Rendering and maintenance:
                                                                         <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
                                                                         <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                           <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence_GROUP.png</code></li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores-hpo2d_GROUP.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen</span></span> <strong>(hpo_coords sweeps exactly two params)</strong></li>
+                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores-hpo2d_VAR1_VAR2_GROUP.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen</span></span> <strong>(one per pair of hpo-coords variables with two or more values)</strong></li>
                                                                           <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.png</code></li>
                                                                         </ul>
                                                                       </details>
                                                                     </li>
                                                                     <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence.png</code></li>
-                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores-hpo2d.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen</span></span> <strong>(hpo_coords sweeps exactly two params)</strong></li>
+                                                                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores-hpo2d_VAR1_VAR2.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen</span></span> <strong>(one per pair of hpo-coords variables with two or more values)</strong></li>
                                                                     <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores.png</code></li>
                                                                   </ul>
                                                                 </details>
@@ -585,7 +585,7 @@ Rendering and maintenance:
                                                                   <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                     <li>
                                                                       <details open>
-                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>agg/</code> <strong>(hpo_coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>agg/</code> <strong>(hpo-coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
                                                                         <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                           <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence.png</code></li>
                                                                         </ul>
@@ -593,7 +593,7 @@ Rendering and maintenance:
                                                                     </li>
                                                                     <li>
                                                                       <details open>
-                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>trials/</code> <strong>(hpo_coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>trials/</code> <strong>(hpo-coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
                                                                         <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                           <li>
                                                                             <details open>

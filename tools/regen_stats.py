@@ -10,8 +10,8 @@ eval/best/ to its own best, plus
 _dataset/DATASET/_arm/ARM/_coord/COORD/coord_summary/{scores_agg.json, scores_trials.json, chkpt_means.pkl,
 chkpt_means.png} (+ secondary/{scores_agg,scores_trials,chkpt_means}_GROUP.*) and coord_metadata.json's sel_chkpt, and re-renders every
 cross-coord level: _dataset/DATASET/_arm/ARM/arm_summary/performance/
-({scores,convergence}.png + secondary/{scores,convergence}_GROUP.png; in screen/, a two-param sweep's
-{scores-hpo2d}.png too) and
+({scores,convergence}.png + secondary/{scores,convergence}_GROUP.png; in screen/, a scores-hpo2d_VAR1_VAR2.png
+per pair of swept hpo-coords variables too) and
 _dataset/DATASET/dataset_summary/performance/ ({scores,convergence}.png + secondary/{scores,convergence}_GROUP.png) and
 phase_summary/{armcoords,arms}/CAMP_STUDY_PHASE-<kind>.xlsx (+ secondary/CAMP_STUDY_PHASE-<kind>_GROUP.xlsx; arms/ only in refine/).
 (Native, the primary eval group, takes the plain name; every other group sits under secondary/.) Each
@@ -19,7 +19,7 @@ arm's _arm/ARM/arm_summary/coord_strips/ (its coords' logit-scale and pair-entro
 arm_summary/{scale,logscale}/{trials/TRIAL_IDX,agg}/convergence.png (the coords' logit scales overlaid, coloured by lr.init; a
 lr.init x loss.logits.scale.init sweep only) and, when the arm is
 complete, its arm_summary/best_coord/ copy of the best coord's learning curves + eval/{best,sel}/ are rebuilt with its arm_summary/. All using
-the CURRENT config/render/stats.yaml settings (spread_type/bold_high/ordered/heatmap/supp_scores/overrides/dpi), so edits to any
+the CURRENT config/render/stats.yaml settings (spread-type/bold-high/ordered/heatmap/supp-scores/overrides/dpi), so edits to any
 of them take effect for an already-run study,  Each trial's cached per-checkpoint
 eval/all/EVAL_IDX/ metrics files are reused and re-aggregated exactly as on the trial-completion path in train.py
 (update_chkpt_selection -> update_metric_stats -> update_arm_metrics -> update_dataset_metrics -> update_phase_metrics) --
@@ -51,7 +51,7 @@ def regen_study(camp_name, study_name, cfg_stats):
     groups = eval_groups(load_json(paths["artifacts"] / camp_name / "cfg_baseline.json")["reporting"])
     for phase in ("screen", "refine"):  # the trainval phase runs no evals: nothing to select, aggregate or render
         ArtifactManager.dpath_phase = dpath_study / "_phase" / phase
-        if not ArtifactManager.dpath_phase.exists():  # no refine phase: n_trials_refine null, or not reached yet
+        if not ArtifactManager.dpath_phase.exists():  # no refine phase: n-trials-refine null, or not reached yet
             continue
         matrix = load_json(ArtifactManager.dpath_phase / "phase_metadata.json")["matrix"]
         n_coords = sum(len(coords) for arms in matrix.values() for coords in arms.values())

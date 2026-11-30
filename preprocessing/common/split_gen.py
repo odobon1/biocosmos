@@ -175,7 +175,7 @@ def strat_sample_partition_ood(
     while sample_once_more:
         i += 1
         if i % 10_000 == 0 and i > 0:
-            print(f"Warning: {i / 1_000}k seeds searched and no OOD partition found satisfying pct_ood_tol={GenSplitDataManager.cfg.pct_ood_tol}")
+            print(f"Warning: {i / 1_000}k seeds searched and no OOD partition found satisfying pct-ood-tol={GenSplitDataManager.cfg.pct_ood_tol}")
         
         cids_pt, cids_rem = strat_sample_partition(
             n_classes=len(penult_2_cids),

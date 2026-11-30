@@ -23,9 +23,9 @@ RETRIEVAL_MODALITIES = ("i2t", "i2i", "t2i")
 # gallery whose groups are all off is never even computed.
 EVAL_GROUP_SPECS = {
     "native": ("native", "standard"),
-    "native_macro": ("native", "macro"),
+    "native-macro": ("native", "macro"),
     "joint": ("joint", "standard"),
-    "joint_macro": ("joint", "macro"),
+    "joint-macro": ("joint", "macro"),
 }
 
 
@@ -121,7 +121,7 @@ class PartitionEvaluationPipeline:
         ) -> None:
 
         assert all(len(text_template_cat) == 1 for text_template_cat in text_template), \
-               "text_template: each inner list must contain exactly one element for eval"
+               "text-template: each inner list must contain exactly one element for eval"
 
         index_data, cid2enc, enc2cid = spawn_partition_data(
             config,
@@ -405,7 +405,7 @@ class PartitionEvaluationPipeline:
         nshot_bucket_names: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
 
-        map_chunk_size = self.cfg.hw.eval["map_chunk_size"]
+        map_chunk_size = self.cfg.hw.eval["map-chunk-size"]
 
         scores_i2t = compute_map_cross_modal(
             embs_q=embs_img_q,
@@ -413,7 +413,7 @@ class PartitionEvaluationPipeline:
             embs_g=embs_text_g,
             class_encs_g=class_encs_text_g,
             compute_accuracy=True,
-            chunk_size=map_chunk_size["cross_modal"],
+            chunk_size=map_chunk_size["cross-modal"],
         )
         scores_i2i = compute_map_img2img(
             embs_q=embs_img_q,
@@ -428,7 +428,7 @@ class PartitionEvaluationPipeline:
             class_encs_q=class_encs_text_q,
             embs_g=embs_img_g,
             class_encs_g=class_encs_img_g,
-            chunk_size=map_chunk_size["cross_modal"],
+            chunk_size=map_chunk_size["cross-modal"],
         )
 
         return self._build_metric_views(

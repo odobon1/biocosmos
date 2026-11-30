@@ -1,4 +1,4 @@
-"""Train-batch text-token stats (reporting.batch_diagnostics.text_toks): models.text_tok_counts'
+"""Train-batch text-token stats (reporting.batch-diagnostics.text-toks): models.text_tok_counts'
 per-text counts under each tokenizer family, VLMWrapper._text_toks' batch reduction, and
 text_toks.log's line."""
 from types import SimpleNamespace
@@ -26,8 +26,8 @@ def test_counts_clip(tmp_path):
     # ... so the batch's dict and its log line carry no UNK fields
     text_toks = VLMWrapper._text_toks(SimpleNamespace(tokenizer=tokenizer, world_size=1), toks)
     assert text_toks == dict(min_toks=3, max_toks=77, max_len=77)
-    diag = dict(emb_logit_grads=False, grad_norm_model=False, delta_norm_model=False, sim_targ_stats=False,
-                text_toks=True)
+    diag = {"emb-logit-grads": False, "grad-norm-model": False, "delta-norm-model": False, "sim-targ-stats": False,
+            "text-toks": True}
     _log_batch(tmp_path, diag, text_toks)
     assert (tmp_path / "batch" / "text_toks.log").read_text().splitlines()[1] == "batch 4:   min_toks=3/77 max_toks=77/77"
 
@@ -60,8 +60,8 @@ def test_batch_stats_and_log_line(tmp_path):
     stats = VLMWrapper._text_toks(wrapper, toks)
     assert stats == dict(min_toks=3, max_toks=8, max_len=8, n_unk_samps=2, batch_size=3, min_unk_toks=0, max_unk_toks=2)
 
-    diag = dict(emb_logit_grads=False, grad_norm_model=False, delta_norm_model=False, sim_targ_stats=False,
-                text_toks=True)
+    diag = {"emb-logit-grads": False, "grad-norm-model": False, "delta-norm-model": False, "sim-targ-stats": False,
+            "text-toks": True}
     _log_batch(tmp_path / "on", diag, stats)
     assert (tmp_path / "on" / "batch" / "text_toks.log").read_text() == (
         "#" * 32 + " Epoch 1/2 " + "#" * 32 + "\n"
@@ -70,7 +70,7 @@ def test_batch_stats_and_log_line(tmp_path):
     # only the logs something writes to exist: the other diagnostics are off, and so are their logs
     assert sorted(p.name for p in (tmp_path / "on" / "batch").iterdir()) == ["general.log", "scale_bias.log", "text_toks.log"]
 
-    _log_batch(tmp_path / "off", {**diag, "text_toks": False}, None)
+    _log_batch(tmp_path / "off", {**diag, "text-toks": False}, None)
     assert sorted(p.name for p in (tmp_path / "off" / "batch").iterdir()) == ["general.log", "scale_bias.log"]
 
 

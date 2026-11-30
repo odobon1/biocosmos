@@ -1,9 +1,9 @@
 # FROZEN at campaign launch, into artifacts/CAMP/cfg_baseline.json --
-# edits never reach an existing campaign; the `param` / `param_value` / `universal_value` tables name its
+# edits never reach an existing campaign; the `param` / `param-value` / `universal-value` tables name its
 # arm / coord DIRECTORIES, so a campaign keeps the ones it launched with and its studies' names can never shift.
 # EXCEPTIONS, both read live (once per process at import): `config.file` below, because it maps config files
 # to the cfg keys the CURRENT code injects them under -- it must track the code, not the campaign -- and
-# `eval_groups`, whose aliases are display labels only (no artifact is named from them), so relabelling one
+# `eval-groups`, whose aliases are display labels only (no artifact is named from them), so relabelling one
 # re-renders an existing campaign's tables, plots and printouts under the new label.
 
 # Name mappings, all of the same shape: anything without an alias passes through verbatim.
@@ -11,17 +11,17 @@
 # `config.file` maps a config file stem to the cfg key its contents live under -- the prefix every dot-path
 # (a study's overrides, dev.yaml's, model_specific.yaml's) reaches them through; an unlisted file's key is
 # its stem, and train.yaml's fields alone carry no prefix. Either spelling addresses a field
-# (hardware.mixed_prec == hw.mixed_prec): a leading stem is mapped to its alias at the boundary
+# (hardware.mixed-prec == hw.mixed-prec): a leading stem is mapped to its alias at the boundary
 # (utils.config.canonical_key_path), so everything downstream sees the alias.
 #
-# `eval_groups` names the eval groups (reporting.yaml's `eval`) wherever they are reported -- stats table
+# `eval-groups` names the eval groups (reporting.yaml's `eval`) wherever they are reported -- stats table
 # and workbook titles/banners, learning-curve plot titles, the eval printout's section headers. The group
 # KEY still places every artifact file (native's plain-named, e.g. scores.json / coord_summary/scores_agg.json;
 # every other group's under secondary/, e.g. secondary/scores_GROUP.json), so an alias can be changed freely.
 #
-# The rest name arm / coord names built from `ablation_arms` / `hpo_coords` keys/values (derived names
-# for unnamed items, and combo-list name components): keys map through `param` and values through
-# `param_value` (per original key), falling back to `universal_value` (key-independent) when no
+# The rest name arm / coord names built from `ablation-arms` / `hpo-coords` keys/values (an arm's derived name
+# for an unnamed item and its combo-list name components; every coord's name): keys map through `param` and values through
+# `param-value` (per original key), falling back to `universal-value` (key-independent) when no
 # per-key alias exists.
 #
 # NOTE: a float key must be written with a decimal point -- YAML parses scientific notation without one
@@ -35,9 +35,9 @@ config:
     optimizer: opt
     lr_schedule: lr
   param:  # override key -> name component
-    batch_size: BS
-    n_epochs: E
-    hw.act_chkpt: AC
+    batch-size: BS
+    n-epochs: E
+    hw.act-chkpt: AC
     loss.blend.lambda: Lambda
     loss.blend.type: Blend
     loss.unitless: Unit
@@ -50,8 +50,8 @@ config:
     loss.loss2.targ: Targ2
     lr.init: LR
     opt.wd: WD
-  param_value:  # per override key, value -> name component
-    batch_size:
+  param-value:  # per override key, value -> name component
+    batch-size:
       1_024: 1k
       2_048: 2k
       4_096: 4k
@@ -85,11 +85,11 @@ config:
       2.0e-3: 2e-3
       3.0e-3: 3e-3
       6.0e-3: 6e-3
-  universal_value:  # key-independent value -> name component
+  universal-value:  # key-independent value -> name component
     true: T
     false: F
     null: N
 
-eval_groups:
+eval-groups:
   native: Standard
-  joint_macro: GZSL
+  joint-macro: GZSL

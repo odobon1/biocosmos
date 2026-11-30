@@ -23,6 +23,7 @@ import campaign_runner as cr
 import utils.hardware
 from tests.unit.job_chain_fakes import CAMP, FakeSlurm, age_heartbeat, ident, magic, make_pool, set_state
 from tests.unit.test_campaign_runner import _stub_campaign_config
+from utils.config import yaml_keys
 from utils.job_chain import plan, queue
 from utils.job_chain.queue import Trial
 from utils.job_chain.sched import Scheduler
@@ -367,10 +368,10 @@ def study(tmp_path, monkeypatch):
     plan._defn.cache_clear()
 
     def write(name, **spec):
-        spec = {"active": True, "n_trials_screen": 1, "n_trials_refine": None, "trainval": False, "datasets": ["cub"], "baseline_overrides": {},
+        spec = {"active": True, "n_trials_screen": 1, "n_trials_refine": None, "trainval": False, "datasets": ["cub"], "baseline_overrides": [],
                 "ablation_arms": [[{"loss.loss1.targ": "sp", "name": "sp"}, {"loss.loss1.targ": "phylo", "name": "hp"}]],
-                "hpo_coords": [[{"name": "base"}]], **spec}
-        (tmp_path / "config" / "campaigns" / CAMP / f"{name}.yaml").write_text(yaml.safe_dump(spec))
+                "hpo_coords": [], **spec}
+        (tmp_path / "config" / "campaigns" / CAMP / f"{name}.yaml").write_text(yaml.safe_dump(yaml_keys(spec)))
     return write
 
 def _complete_on_disk(trial: Trial, launch: plan.Launch, render_owed: bool = False) -> None:
@@ -426,7 +427,7 @@ def test_a_phase_is_published_only_once_the_phase_before_it_is_complete(study, t
 def test_trial_configs_are_those_the_campaign_runner_builds(study, monkeypatch) -> None:
     # the pool launches a trial with the very config dict campaign_runner launches that trial with, given the same
     # study definition -- the study's name apart: the two runners do not share a study
-    spec = dict(n_trials_screen=2, hpo_coords=[[{"loss.sim": ["cos", "geo"]}]], baseline_overrides={"loss.crit": "xnce"})
+    spec = dict(n_trials_screen=2, hpo_coords=[{"loss.sim": ["cos", "geo"]}], baseline_overrides=[{"loss.crit": "xnce"}])
     study("chained", **spec)
     study("manual", **spec)
     pool = plan.prepare("p1", CAMP, "chained", budget=8, job="1")
@@ -435,7 +436,7 @@ def test_trial_configs_are_those_the_campaign_runner_builds(study, monkeypatch) 
 
     manual = {}
     def fake_trial(cfg_dict, spare_render_pid=None):
-        manual["/".join(str(v) for v in (cfg_dict["phase"], cfg_dict["dataset"], cfg_dict["arm"], cfg_dict["coord"], cfg_dict["idx_seed"] + 1))] = cfg_dict
+        manual["/".join(str(v) for v in (cfg_dict["phase"], cfg_dict["dataset"], cfg_dict["arm"], cfg_dict["coord"], cfg_dict["idx-seed"] + 1))] = cfg_dict
         dpath = cr._dpath_trial(cr._dpath_phase(CAMP, "manual", "screen"), cfg_dict["dataset"], cfg_dict["arm"], cfg_dict["coord"], cfg_dict["seed"])
         dpath.mkdir(parents=True)
         (dpath / "trial_metadata.json").write_text(json.dumps(
@@ -557,13 +558,13 @@ def test_a_study_belongs_to_the_runner_that_started_it(study, monkeypatch) -> No
     plan.prepare("p3", CAMP, "chained", budget=8, job="3")  # its own it takes up again
 
 def test_a_study_a_chain_refuses_is_still_campaign_runners_to_run(study, monkeypatch) -> None:
-    # operational.del_base_eval_cache: trial can't be honored by a chain (its concurrent trials share the cache), so
+    # operational.del-base-eval-cache: trial can't be honored by a chain (its concurrent trials share the cache), so
     # the launch is refused and sent to campaign_runner -- which has to be able to take the study: the refusal
     # comes before the study is recorded as the chain's
     study("camp")
-    _stub_campaign_config(monkeypatch, train_extra={"operational": {"dev": False, "del_base_eval_cache": "trial"}})
+    _stub_campaign_config(monkeypatch, train_extra={"operational": {"dev": False, "del-base-eval-cache": "trial"}})
 
-    with pytest.raises(SystemExit, match="del_base_eval_cache: trial.*Run it with python -m campaign_runner"):
+    with pytest.raises(SystemExit, match="del-base-eval-cache: trial.*Run it with python -m campaign_runner"):
         plan.prepare("p1", CAMP, "camp", budget=8, job="1")
 
     assert not (cr.paths["root"] / "_job_chain" / "p1").exists()
@@ -574,7 +575,7 @@ def test_a_study_a_chain_refuses_is_still_campaign_runners_to_run(study, monkeyp
 def test_prepare_validates_before_it_keeps_anything(study, monkeypatch) -> None:
     study("camp")
     def invalid(cfg_dict):
-        raise ValueError("batch_size must be a multiple of ...")
+        raise ValueError("batch-size must be a multiple of ...")
     monkeypatch.setattr(cr, "get_config_train", invalid)
 
     with pytest.raises(ValueError, match="invalid config for arm 'sp'"):
@@ -655,8 +656,8 @@ def test_a_render_cut_off_with_an_earlier_chain_is_owed_to_the_next(study, slurm
 # a study's yaml edited, and the campaign queue added to, under a running pool
 # ---------------------------------------------------------------------------------------------------------------
 
-_SIM = [[{"loss.sim": ["cos", "geo"]}]]  # coords loss.sim-cos, loss.sim-geo
-_SIM_MORE = [[{"loss.sim": ["cos", "geo", "euc"]}]]  # ...and a value added to the combo list
+_SIM = [{"loss.sim": ["cos", "geo"]}]  # coords loss.sim--cos, loss.sim--geo
+_SIM_MORE = [{"loss.sim": ["cos", "geo", "euc"]}]  # ...and a value added to the combo list
 
 
 def _keys(trials, prefix: str = f"{CAMP}/camp/screen/cub/") -> list[str]:
@@ -684,15 +685,15 @@ def test_a_coord_added_to_the_yaml_is_planned_in_by_the_running_pool(study) -> N
     assert plan.advance(pool, queue.view(pool)) is True
 
     view = queue.view(pool)
-    assert _keys(view.claimable()) == ["sp/loss.sim-euc/1", "hp/loss.sim-cos/1", "hp/loss.sim-geo/1", "hp/loss.sim-euc/1"]
+    assert _keys(view.claimable()) == ["sp/loss.sim--euc/1", "hp/loss.sim--cos/1", "hp/loss.sim--geo/1", "hp/loss.sim--euc/1"]
     assert queue.read_state(pool, done)["status"] == "complete" and queue.read_state(pool, training)["owner"]["token"] == token
-    assert _matrix("screen") == {"cub": {arm: ["loss.sim-cos", "loss.sim-geo", "loss.sim-euc"] for arm in ("sp", "hp")}}
+    assert _matrix("screen") == {"cub": {arm: ["loss.sim--cos", "loss.sim--geo", "loss.sim--euc"] for arm in ("sp", "hp")}}
     assert view.stale == {} and pool.budget() == 8
     assert plan.advance(pool, queue.view(pool)) is False  # a read that is in force is not taken up again
 
     # a session that joins now plans nothing of its own: the plan it runs is the published one
     plan._defn.cache_clear()
-    assert plan.launch(pool, Trial(CAMP, "camp", "screen", "cub", "hp", "loss.sim-euc", 1)).cfg_dict["loss"]["sim"] == "euc"
+    assert plan.launch(pool, Trial(CAMP, "camp", "screen", "cub", "hp", "loss.sim--euc", 1)).cfg_dict["loss"]["sim"] == "euc"
 
 @pytest.mark.parametrize("edit", ["a file caught mid-edit", "a config that can't be built"])
 def test_an_edit_that_is_no_good_is_set_aside_and_the_last_good_read_stays_in_force(study, tmp_path, monkeypatch, capsys, edit) -> None:
@@ -706,11 +707,11 @@ def test_an_edit_that_is_no_good_is_set_aside_and_the_last_good_read_stays_in_fo
     capsys.readouterr()
 
     if edit == "a file caught mid-edit":
-        (tmp_path / "config" / "campaigns" / CAMP / "camp.yaml").write_text("hpo_coords:\n  - - {loss.sim: [cos, ge")
+        (tmp_path / "config" / "campaigns" / CAMP / "camp.yaml").write_text("hpo-coords:\n  - loss.sim: [cos, ge")
     else:
         def refuse(cfg_dict):
-            if cfg_dict["coord"] == "loss.sim-euc":
-                raise ValueError("batch_size must be a multiple of ...")
+            if cfg_dict["coord"] == "loss.sim--euc":
+                raise ValueError("batch-size must be a multiple of ...")
         monkeypatch.setattr(cr, "get_config_train", refuse)
         study("camp", hpo_coords=_SIM_MORE)
     assert plan.advance(pool, queue.view(pool)) is True  # set aside, on record
@@ -719,7 +720,7 @@ def test_an_edit_that_is_no_good_is_set_aside_and_the_last_good_read_stays_in_fo
     assert queue.view(pool).claimable() == planned and len(_matrix("screen")["cub"]["sp"]) == 2
 
     monkeypatch.setattr(cr, "get_config_train", lambda cfg_dict: None)
-    study("camp", hpo_coords=[[{"loss.sim": ["cos", "geo", "dot"]}]])  # fixed
+    study("camp", hpo_coords=[{"loss.sim": ["cos", "geo", "dot"]}])  # fixed
     assert plan.advance(pool, queue.view(pool)) is True
     assert len(queue.view(pool).claimable()) == 6
 
@@ -738,13 +739,13 @@ def test_a_trial_the_new_plan_drops_is_claimed_by_nobody_and_goes_once_it_is_out
     launch = plan.launch(pool, sp_geo)
     launch.dpath_trial.mkdir(parents=True)  # training
 
-    study("camp", hpo_coords=[[{"loss.sim": ["cos"]}]])  # geo is taken out
+    study("camp", hpo_coords=[{"loss.sim": ["cos"]}])  # geo is taken out
     assert plan.advance(pool, queue.view(pool)) is True
 
     view = queue.view(pool)
     assert view.stale == {(CAMP, "camp", "screen"): "dropping"} and view.claimable() == [hp_cos]
     assert queue.claim(pool, hp_geo, ident("3")) is None
-    assert launch.dpath_trial.exists() and _matrix("screen")["cub"]["sp"] == ["loss.sim-cos", "loss.sim-geo"]
+    assert launch.dpath_trial.exists() and _matrix("screen")["cub"]["sp"] == ["loss.sim--cos", "loss.sim--geo"]
     assert plan.advance(pool, queue.view(pool)) is False  # nothing to do but wait
 
     _complete_on_disk(sp_geo, launch)  # its owner is through with it
@@ -753,7 +754,7 @@ def test_a_trial_the_new_plan_drops_is_claimed_by_nobody_and_goes_once_it_is_out
 
     view = queue.view(pool)
     assert view.stale == {} and [trial for trial, _ in view.trials] == [sp_cos, hp_cos] and view.claimable() == [hp_cos]
-    assert not launch.dpath_trial.parents[1].exists() and _matrix("screen") == {"cub": {"sp": ["loss.sim-cos"], "hp": ["loss.sim-cos"]}}
+    assert not launch.dpath_trial.parents[1].exists() and _matrix("screen") == {"cub": {"sp": ["loss.sim--cos"], "hp": ["loss.sim--cos"]}}
     assert queue.read_state(pool, sp_cos)["status"] == "complete"
 
     # put back in, it is a trial that has never run: its old record was of what was deleted
@@ -761,14 +762,14 @@ def test_a_trial_the_new_plan_drops_is_claimed_by_nobody_and_goes_once_it_is_out
     assert plan.advance(pool, queue.view(pool)) is True
     state = queue.read_state(pool, sp_geo)
     assert (state["status"], state["dropped"], state["started"], state["progress"]) == ("available", False, False, -1)
-    assert _keys(queue.view(pool).claimable()) == ["sp/loss.sim-geo/1", "hp/loss.sim-cos/1", "hp/loss.sim-geo/1"]
+    assert _keys(queue.view(pool).claimable()) == ["sp/loss.sim--geo/1", "hp/loss.sim--cos/1", "hp/loss.sim--geo/1"]
 
 def test_an_edit_that_adds_screening_work_holds_the_later_phases_until_it_is_in(study, monkeypatch) -> None:
     # as under campaign_runner, an addition made while a later phase runs sends the study back to screening: the
     # refine phase's plan follows from the screening results, so its trials are not taken until screening is complete
     # again and refine has been planned again over it -- where the arm's pick may have moved to the added coord, and
     # the superseded pick's refine dir goes (once its running top-up is out of its owner's hands)
-    picks = {("sp", "cub"): "loss.sim-cos", ("hp", "cub"): "loss.sim-geo"}
+    picks = {("sp", "cub"): "loss.sim--cos", ("hp", "cub"): "loss.sim--geo"}
     monkeypatch.setattr(cr, "pick_best_coords", lambda: dict(picks))
     spec = dict(n_trials_screen=1, n_trials_refine=2)
     study("camp", hpo_coords=_SIM, **spec)
@@ -778,7 +779,7 @@ def test_an_edit_that_adds_screening_work_holds_the_later_phases_until_it_is_in(
         _run(pool, trial)
     plan.advance(pool, queue.view(pool))
     sp_2, hp_2 = queue.view(pool).claimable()  # the picks' top-up seeds
-    assert _keys([sp_2, hp_2], f"{CAMP}/camp/refine/cub/") == ["sp/loss.sim-cos/2", "hp/loss.sim-geo/2"]
+    assert _keys([sp_2, hp_2], f"{CAMP}/camp/refine/cub/") == ["sp/loss.sim--cos/2", "hp/loss.sim--geo/2"]
     token, _ = queue.claim(pool, sp_2, ident("2"))
     launch = plan.launch(pool, sp_2)
     launch.dpath_trial.mkdir(parents=True)  # training
@@ -787,18 +788,18 @@ def test_an_edit_that_adds_screening_work_holds_the_later_phases_until_it_is_in(
     assert plan.advance(pool, queue.view(pool)) is True
 
     view = queue.view(pool)
-    assert _keys(view.claimable()) == ["sp/loss.sim-euc/1", "hp/loss.sim-euc/1"]  # screening's additions, and nothing of refine
+    assert _keys(view.claimable()) == ["sp/loss.sim--euc/1", "hp/loss.sim--euc/1"]  # screening's additions, and nothing of refine
     assert view.stale == {(CAMP, "camp", "refine"): "replan"} and view.behind == {(CAMP, "camp", "refine")}
     assert queue.read_state(pool, sp_2)["status"] == "owned"  # what a session is on, it stays on
 
-    picks[("sp", "cub")] = "loss.sim-euc"  # the added coord screens best for sp
+    picks[("sp", "cub")] = "loss.sim--euc"  # the added coord screens best for sp
     for trial in view.claimable():
         _run(pool, trial)
     assert plan.advance(pool, queue.view(pool)) is True
 
     view = queue.view(pool)  # refine derived again: sp's pick is superseded -- and its top-up still training
     assert view.stale == {(CAMP, "camp", "refine"): "dropping"} and view.claimable() == [hp_2]  # what the new plan keeps goes on
-    assert launch.dpath_trial.parents[1].exists() and _matrix("refine")["cub"]["sp"] == ["loss.sim-cos"]
+    assert launch.dpath_trial.parents[1].exists() and _matrix("refine")["cub"]["sp"] == ["loss.sim--cos"]
 
     _complete_on_disk(sp_2, launch)
     assert queue.release(pool, sp_2, token, "complete") is True
@@ -806,9 +807,9 @@ def test_an_edit_that_adds_screening_work_holds_the_later_phases_until_it_is_in(
 
     view = queue.view(pool)
     assert {trial.key.removeprefix(f"{CAMP}/camp/refine/cub/"): state["status"] for trial, state in view.trials if trial.phase == "refine"} == \
-           {"sp/loss.sim-euc/1": "complete", "sp/loss.sim-euc/2": "available",  # the new pick: its screening trial copied over, its top-up to run
-            "hp/loss.sim-geo/1": "complete", "hp/loss.sim-geo/2": "available"}
-    assert not launch.dpath_trial.parents[1].exists() and _matrix("refine") == {"cub": {"sp": ["loss.sim-euc"], "hp": ["loss.sim-geo"]}}
+           {"sp/loss.sim--euc/1": "complete", "sp/loss.sim--euc/2": "available",  # the new pick: its screening trial copied over, its top-up to run
+            "hp/loss.sim--geo/1": "complete", "hp/loss.sim--geo/2": "available"}
+    assert not launch.dpath_trial.parents[1].exists() and _matrix("refine") == {"cub": {"sp": ["loss.sim--euc"], "hp": ["loss.sim--geo"]}}
     assert view.stale == {} and view.behind == set()
 
 def test_a_read_that_switches_the_study_off_names_no_phase(study) -> None:
@@ -848,7 +849,7 @@ def test_a_study_switched_off_under_a_running_pool_is_seen_out_and_planned_again
     view = queue.view(pool)
     assert json.loads(pool.fpath_queue.read_text())["studies"][0]["phases"] == {}  # planned no longer
     assert view.trials == [] and view.stale == {} and view.outlook() == "complete"  # ...and nothing of it is waited on
-    assert launch.dpath_trial.exists() and _matrix("screen") == {"cub": {arm: ["loss.sim-cos", "loss.sim-geo"] for arm in ("sp", "hp")}}
+    assert launch.dpath_trial.exists() and _matrix("screen") == {"cub": {arm: ["loss.sim--cos", "loss.sim--geo"] for arm in ("sp", "hp")}}
     assert queue.claim(pool, hp_cos, ident("3")) is None and plan.advance(pool, view) is False
 
     study("camp", hpo_coords=_SIM)  # switched back on
@@ -967,7 +968,7 @@ def test_the_queue_is_read_as_it_is_now_and_an_entry_that_cannot_be_started_is_l
     assert queue.view(pool).outlook() == "complete"  # a is done, and nothing else is queued
 
     study("c")
-    (tmp_path / "config" / "campaigns" / CAMP / "bad.yaml").write_text("n_trials_screen: [")
+    (tmp_path / "config" / "campaigns" / CAMP / "bad.yaml").write_text("n-trials-screen: [")
     _queue(CAMP, CAMP)  # a campaign's studies go in name order: a, bad, c
     capsys.readouterr()
     assert plan.advance(pool, queue.view(pool)) is True
@@ -1083,11 +1084,11 @@ def test_a_campaign_is_not_taken_up_under_another_commit(study, monkeypatch, cap
     assert not (cr.paths["root"] / "_job_chain" / "p2").exists() and not cr._dpath_study(CAMP, "b").exists()
 
 def test_base_eval_cache_is_cleared_once_per_campaign_and_never_under_running_trials(study, monkeypatch, capsys) -> None:
-    # operational.del_base_eval_cache: campaign clears base_eval_cache/ when a campaign is first created -- at the start
+    # operational.del-base-eval-cache: campaign clears base_eval_cache/ when a campaign is first created -- at the start
     # of its first study (no camp_metadata.json yet), be that the chain's launch or a campaign the chain gets to later.
     # By then trials of the chain's other campaigns may be running, and they read the cache: it is left as it is, and
     # that is said. A study of a campaign already started never clears it
-    _stub_campaign_config(monkeypatch, train_extra={"operational": {"dev": False, "del_base_eval_cache": "campaign"}})
+    _stub_campaign_config(monkeypatch, train_extra={"operational": {"dev": False, "del-base-eval-cache": "campaign"}})
     study("a")
     study("b")
     for camp_name in ("grp2", "grp3"):  # two more campaigns, of one study each
@@ -1120,7 +1121,7 @@ def test_base_eval_cache_is_cleared_once_per_campaign_and_never_under_running_tr
         queue.claim(pool, trial, ident("2"))  # grp2's trials are training: grp3 is started to fill idle time
     assert plan.advance(pool, queue.view(pool)) is True
     assert {(trial.campaign, trial.study) for trial in queue.view(pool).claimable()} == {("grp3", "x")} and dpath_cache.exists()
-    assert ("job_chain: 'grp3': base_eval_cache/ is not cleared (del_base_eval_cache: campaign) -- trials of the chain's other "
+    assert ("job_chain: 'grp3': base_eval_cache/ is not cleared (del-base-eval-cache: campaign) -- trials of the chain's other "
             "campaigns are running, and read it") in capsys.readouterr().out
 
 def test_a_trials_end_brings_its_study_and_campaign_manifests_up_to_date(study, tmp_path) -> None:

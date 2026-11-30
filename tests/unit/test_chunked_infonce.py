@@ -1,15 +1,15 @@
 """
-Equivalence tests for the tiled/chunked global-batch InfoNCE loss (hardware.loss_chunk_size.xnce).
+Equivalence tests for the tiled/chunked global-batch InfoNCE loss (hardware.loss-chunk-size.xnce).
 
 chunked_infonce_loss_backward must reproduce the full-batch path (InfoNCECriterion.__call__ via
 _global_batch_loss) up to floating-point summation order: the loss and raw loss, the gradients wrt the
-image/text embeddings and the logit scale(s), sum(dL/dsim), loss.xnce.block_res' record
+image/text embeddings and the logit scale(s), sum(dL/dsim), loss.xnce.block-res' record
 (crit.block_stats), and every batch stat the full-batch path reports -- sim_targ_batch_stats',
 infonce_batch_stats' and sim_grad_entropies_actual's, the last two including the pair-level entropies
 that fold the two anchor directions per cell and so come off the tiled path's fold pass. Across
 InfoNCECriterion's config space: sp/mp/tax/phylo targets under the linear and softmax tsm, their blend
 under either loss.blend.type, loss.unitless, separate logit scalars, class-imbalance + focal weighting,
-block_res alpha_* / full_* (res / ires / ures) over every residual path (hard and soft two-level closed forms, the active
+block-res alpha-* / full-* (res / ires / ures) over every residual path (hard and soft two-level closed forms, the active
 sets, a target blend's spec-less rows), geo sims and the scale clamp.
 """
 import math
@@ -22,7 +22,7 @@ from models import sim_targ_batch_stats
 from utils.head import compute_sim
 
 
-HIST_BINS = 20  # the chunked calls' reporting.learning_curves.hist_bins
+HIST_BINS = 20  # the chunked calls' reporting.learning-curves.hist-bins
 KAPPAS = (0.0, 3.0, 10_000.0)  # incl. one far past where a column-streamed T2I margin's weights underflow
 
 
@@ -66,9 +66,9 @@ def _cfg(lambda_=0.0, blend_type="targ", unitless=False, shared=True, clamp=Fals
     """The loss-level config (train.yaml's `loss` block, as InfoNCECriterion reads it)."""
     return {
         "crit": "xnce", "sim": sim, "blend": {"lambda": lambda_, "type": blend_type}, "unitless": unitless,
-        "xnce": {"block_res": None if block is None else f"{block}_{type_res}"},
+        "xnce": {"block-res": None if block is None else f"{block}-{type_res}"},
         "wting": {
-            "cls_imb": {"type": cls_imb, "inv_freq": {"gamma": 0.5}, "class_bal": {"beta": 0.9999}, "norm": norm},
+            "cls-imb": {"type": cls_imb, "inv-freq": {"gamma": 0.5}, "class-bal": {"beta": 0.9999}, "norm": norm},
             **({"focal": {"gamma": focal_gamma}} if focal_gamma > 0.0 else {}),  # config load prunes the block when gamma = 0.0
         },
         "logits": {"shared": shared, "scale": {"clamp": clamp}, "bce": {"center": None, "bias": {}}},
@@ -77,7 +77,7 @@ def _cfg(lambda_=0.0, blend_type="targ", unitless=False, shared=True, clamp=Fals
 
 def _spec(targ, tsm_type="linear", sm_scale="pinned"):
     """A target spec (train.yaml's loss1 / loss2 block)."""
-    return {"targ": targ, "xnce": {"tsm": {"type": tsm_type, "sm_scale": sm_scale}}}
+    return {"targ": targ, "xnce": {"tsm": {"type": tsm_type, "sm-scale": sm_scale}}}
 
 
 def _make_crit(cfg, spec1, spec2, K, B):
@@ -205,9 +205,9 @@ def _run(cfg, spec1, spec2, C, log_scale=0.5, seed=0, freeze_scale=False):
         if key not in skip:
             _assert_stat_close(key, stats_c[key], val)
 
-    # loss.xnce.block_res' record, as the full-batch criterion leaves it
+    # loss.xnce.block-res' record, as the full-batch criterion leaves it
     block_c = crit_c.block_stats
-    assert (block_c is None) == (block_ref is None) == (cfg["xnce"]["block_res"] is None)
+    assert (block_c is None) == (block_ref is None) == (cfg["xnce"]["block-res"] is None)
     if block_ref is not None:
         assert set(block_c) == set(block_ref)
         for key, val in block_ref.items():
@@ -231,8 +231,8 @@ CASES = [
     ("targ_blend_softmax", _cfg(lambda_=0.3), _spec("mp"), _spec("tax", "softmax", "pinned")),  # one normalizer per spec
     ("loss2_alone", _cfg(lambda_=1.0), _spec("mp"), _spec("tax")),
     ("focal", _cfg(focal_gamma=2.0), _spec("mp"), _spec("sp")),                       # the softmax coupling through the focal weights
-    ("focal_cls_imb_norm", _cfg(focal_gamma=1.5, cls_imb="inv_freq", norm=True), _spec("tax"), _spec("sp")),
-    ("loss_blend_focal", _cfg(lambda_=0.3, blend_type="loss", focal_gamma=2.0, cls_imb="inv_freq"), _spec("mp"), _spec("tax")),
+    ("focal_cls_imb_norm", _cfg(focal_gamma=1.5, cls_imb="inv-freq", norm=True), _spec("tax"), _spec("sp")),
+    ("loss_blend_focal", _cfg(lambda_=0.3, blend_type="loss", focal_gamma=2.0, cls_imb="inv-freq"), _spec("mp"), _spec("tax")),
     ("loss_blend_unitless", _cfg(lambda_=0.3, blend_type="loss", unitless=True), _spec("mp"), _spec("tax")),
     ("targ_blend_unitless", _cfg(lambda_=0.3, unitless=True), _spec("mp"), _spec("tax")),
     ("lone_unitless_focal", _cfg(unitless=True, focal_gamma=2.0), _spec("mp"), _spec("sp")),
@@ -241,7 +241,7 @@ CASES = [
      _spec("mp"), _spec("tax", "softmax", "pinned")),                                 # each spec's tsm pinned to its own scale
     ("geo_focal", _cfg(sim="geo", focal_gamma=2.0), _spec("mp"), _spec("sp")),
     ("clamp", _cfg(clamp=True), _spec("tax", "softmax", "pinned"), _spec("sp")),
-    # block_res: the hard closed form, the active sets, a target blend's spec-less rows, the soft
+    # block-res: the hard closed form, the active sets, a target blend's spec-less rows, the soft
     # two-level closed form, per-term coefficients (unitless) and per-term scales (separate logit scalars)
     ("block_alpha_mp", _cfg(block="alpha"), _spec("mp"), _spec("sp")),
     ("block_full_mp", _cfg(block="full"), _spec("mp"), _spec("sp")),
@@ -254,7 +254,7 @@ CASES = [
     ("block_full_phylo_pinned4", _cfg(block="full"), _spec("phylo", "softmax", "pinned4"), _spec("sp")),
     ("block_full_loss_blend_unitless", _cfg(lambda_=0.3, blend_type="loss", block="full", unitless=True), _spec("mp"), _spec("tax")),
     ("block_full_sep_scalars", _cfg(lambda_=0.3, blend_type="loss", block="full", shared=False), _spec("mp"), _spec("tax")),
-    # block_res.type_res: the scale's contraction against s* (ires) or the sims standing off it (ures), s* off the
+    # block-res.type_res: the scale's contraction against s* (ires) or the sims standing off it (ures), s* off the
     # applied rows' p* = y + R per tile -- closed forms and active sets -- and the sims' part off under ires
     ("block_alpha_ires_mp", _cfg(block="alpha", type_res="ires"), _spec("mp"), _spec("sp")),
     ("block_alpha_ures_mp", _cfg(block="alpha", type_res="ures"), _spec("mp"), _spec("sp")),
@@ -347,7 +347,7 @@ def test_chunked_is_exact_in_float64(name, monkeypatch):
 def test_fold_pass_rebuilds_the_full_batch_sim_gradient(name, monkeypatch):
     """The measured entropies are taken off dL/dS rebuilt cell by cell in the fold pass: each image anchor's row
     whole, each text anchor's pairs from its softmax normalizer, that normalizer's adjoint (which carries the
-    focal weights' coupling) and, under block_res full_*, its target row's residual parameters. An entropy
+    focal weights' coupling) and, under block-res full-*, its target row's residual parameters. An entropy
     is a forgiving summary of that, so the rebuilt gradient itself is held against the full-batch path's
     retained one."""
     cfg, spec1, spec2 = next(case[1:] for case in CASES if case[0] == name)
@@ -398,7 +398,7 @@ def test_chunked_matches_full_under_a_held_clamp(block):
 
 
 def test_batch_diagnostics_off():
-    """Disabling either diagnostics component must leave the loss, every gradient and the block_res
+    """Disabling either diagnostics component must leave the loss, every gradient and the block-res
     record identical (the hooks, the stats and the fold pass only observe): sim_grad_sums=False returns
     grad_sum_sim None and drops the measured entropies, sim_targ_stats=False returns batch_stats None."""
     B, C, K, D = 48, 16, 8, 16

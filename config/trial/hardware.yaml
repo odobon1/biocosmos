@@ -1,60 +1,60 @@
 # FROZEN at campaign launch, into artifacts/CAMP/cfg_baseline.json --
 # edits never reach an existing campaign; every trial of it, original or added later, reads this snapshot.
 
-mixed_prec: true  # {true, false}; mixed precision
+mixed-prec: true  # {true, false}; mixed precision
 
-act_chkpt: true  # {true, false}; activation checkpointing
+act-chkpt: true  # {true, false}; activation checkpointing
 
 # row-block height U for the global-batch (BxB) contrastive loss, per criterion family -- a
-# trial reads its own criterion's entry: bce for the BCE family (bce/bif_bce), xnce for
+# trial reads its own criterion's entry: bce for the BCE family (bce/bif-bce), xnce for
 # InfoNCE. null -> materialize the full BxB matrices. An int U shards the rows across ranks
 # and sweeps each rank's band in U x B blocks -- exact-equivalent, peak VRAM O(U*B).
-# batch_size must be a multiple of G x U. bif_bce and xnce sweep two tiles per block (one
-# per anchor direction). With reporting.batch_diagnostics.sim_targ_stats on, bce also forms
+# batch-size must be a multiple of G x U. bif-bce and xnce sweep two tiles per block (one
+# per anchor direction). With reporting.batch-diagnostics.sim-targ-stats on, bce also forms
 # the second direction's sim tile per block (no grad: the T2I hard-pair margins are read off
 # it), and xnce takes one more sweep of the band for its pair-level sim-grad entropies.
-loss_chunk_size:
+loss-chunk-size:
   bce: 128  # {null, 64, 128}
   xnce: null
 
 # cuDNN autotunes conv algorithms per input shape; speedup for fixed-shape
 # batches, trades away algo-choice reproducibility (PyTorch default is false)
-cudnn_benchmark: false  # {true, false}
+cudnn-benchmark: false  # {true, false}
 
-prefetch_factor: 2  # dataloader prefetch factor
+prefetch-factor: 2  # dataloader prefetch factor
 # hard ceiling on workers/GPU; null -> auto = min(CPU bound: (n_cpus // n_gpus) - 2,
-# RAM bound: workers whose ~(2 + prefetch_factor) uint8 sub-batches each -- x2 for the
+# RAM bound: workers whose ~(2 + prefetch-factor) uint8 sub-batches each -- x2 for the
 # train+eval loader overlap at train-time evals -- plus the main processes' 3, fit the
-# alloc's RAM less headroom), scales with the live alloc + batch_size + model resolution
-max_n_workers_gpu: null  # {null, [int]}
-pin_memory: false  # {true, false}; dataloader pins host RAM for faster host --> GPU copies, higher RAM cost
+# alloc's RAM less headroom), scales with the live alloc + batch-size + model resolution
+max-n-workers-gpu: null  # {null, [int]}
+pin-memory: false  # {true, false}; dataloader pins host RAM for faster host --> GPU copies, higher RAM cost
 
-persistent_workers:
+persistent-workers:
   train: true  # {true, false}; keep train dataloader workers alive across train epochs
   eval: true  # {true, false}; keep eval dataloader workers alive across validation epochs
 
 # read images from the prebuilt per-dataset pack (tools/build_img_cache.py),
 # staged once per node to node-local scratch (SLURM_TMPDIR/TMPDIR//tmp) -- replaces
 # per-sample reads from the shared FS. Errors at startup if the pack hasn't been built.
-use_img_cache: true  # {true, false}
+use-img-cache: true  # {true, false}
 
 eval:
-  map_chunk_size:
+  map-chunk-size:
     img2img: 4_096  # {512, 1_024, 2_048, 4_096, 8_192, 16_384}
-    cross_modal: 4_096
+    cross-modal: 4_096
   # t-SNE transient GPU buffer = 2^X fp32 (X=28 -> 1 GiB, each +1 doubles it). Pure memory<->speed,
   # doesn't change the projection: bigger X = faster if you have VRAM, smaller X if it OOMs.
-  tsne_chunk_log2: 30
+  tsne-chunk-log2: 30
 
 # seconds between cgroup RAM polls by the peak-RAM tracker (trial processes); the running
 # max of these readings is what trial/campaign metadata report as peak RAM
-ram_poll_interval: 1.0  # {[float]}; seconds
+ram-poll-interval: 1.0  # {[float]}; seconds
 
 # NCCL collective watchdog timeout, in seconds. A hang aborts (and dumps its flight-recorder
 # trace) after this; the campaign runner then resumes the trial from its last checkpoint. Keep
 # it above the longest legit gap between collectives -- the per-partition eval embedding pass
 # -- or large-dataset evals false-timeout. (PyTorch default is 600s)
-pg_timeout: 600  # {[int]}; seconds
+pg-timeout: 600  # {[int]}; seconds
 # max *consecutive* trial retries that make no forward progress before giving up; retries that
 # advance the checkpoint reset this, so genuine flakes at different points recover unbounded.
-max_retries: 1  # {[int]}
+max-retries: 1  # {[int]}

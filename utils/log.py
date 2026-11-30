@@ -27,20 +27,20 @@ class PrintLog:
     @rank0
     def create_logs(dpath_logs, eval_logs, diag, infonce):
         """Open the trial's logs. A batch log is created only where something writes to it: diag
-        (reporting.batch_diagnostics) decides grad_norm / sim_targ / kl / text_toks, and kl.log is an InfoNCE
+        (reporting.batch-diagnostics) decides grad_norm / sim_targ / kl / text_toks, and kl.log is an InfoNCE
         loss's (infonce) alone; a log left out stays None."""
         PrintLog.logging = True
         dpath_batch_logs = dpath_logs / "batch"
         dpath_batch_logs.mkdir(parents=True, exist_ok=True)
         PrintLog.log_batch_general = open(dpath_batch_logs / "general.log", "a", buffering=1)
-        if diag["emb_logit_grads"] or diag["grad_norm_model"] or diag["delta_norm_model"]:
+        if diag["emb-logit-grads"] or diag["grad-norm-model"] or diag["delta-norm-model"]:
             PrintLog.log_batch_grad_norm = open(dpath_batch_logs / "grad_norm.log", "a", buffering=1)
         PrintLog.log_batch_scale_bias = open(dpath_batch_logs / "scale_bias.log", "a", buffering=1)
-        if diag["sim_targ_stats"]:
+        if diag["sim-targ-stats"]:
             PrintLog.log_batch_similarity = open(dpath_batch_logs / "sim_targ.log", "a", buffering=1)
             if infonce:
                 PrintLog.log_batch_kl = open(dpath_batch_logs / "kl.log", "a", buffering=1)
-        if diag["text_toks"]:
+        if diag["text-toks"]:
             PrintLog.log_batch_text_toks = open(dpath_batch_logs / "text_toks.log", "a", buffering=1)
         PrintLog.log_epoch = open(dpath_logs / "epoch.log", "a", buffering=1)
         PrintLog.log_init = open(dpath_logs / "init.log", "a", buffering=1)
@@ -61,7 +61,7 @@ class PrintLog:
         is still owed (metadata's render_owed: the render is in flight, waiting its turn, or was cut off and is to be
         redone; a trial with nothing to render goes straight to Completed) -- In Progress if it's the running one, Failed
         if it left an error.log behind, else Queued. Completed, Post-Render and Failed entries carry the trial's recorded
-        wall-clock as 'trial_id --- D-HH:MM:SS', dash-aligned per section; a Completed / Post-Render trial that kill_thresh
+        wall-clock as 'trial_id --- D-HH:MM:SS', dash-aligned per section; a Completed / Post-Render trial that kill-thresh
         cut short additionally carries ' --- ABANDON SHIP' (metadata's killed flag); Failed entries additionally carry sample
         progress as ' --- E/N' (epoch index / n_epochs) and the failure type as
         ' --- RAM|VRAM|Other|Mixed' (the aggregate cause over the fatal retry loop's crashes, parsed
@@ -246,19 +246,19 @@ class PrintLog:
         def branch_grad_l2_norm(branches) -> float:
             # aggregate over the branch tuple ([img-row, txt-col] each): norm of the
             # elementwise-summed branch grads. One branch non-bifurcated (== its grad norm); for
-            # bif_bce the two un-halved branches each carry the full incoming grad, so the
+            # bif-bce the two un-halved branches each carry the full incoming grad, so the
             # aggregate reads 2x the non-bifurcated norm -- consistent with the 2x loss reading.
             grads = [b.grad.float() for b in branches if b.grad is not None]
             if not grads:
                 return float("nan")
             return sum(grads).pow(2).sum().sqrt().item()
 
-        # each enabled reporting.batch_diagnostics component contributes its own grad_norm.log fields; with
+        # each enabled reporting.batch-diagnostics component contributes its own grad_norm.log fields; with
         # every component off the line has none and is skipped outright (as is the sim_targ line when
-        # sim_targ_stats is off -- batch_stats arrives None). A log nothing writes to was never created
+        # sim-targ-stats is off -- batch_stats arrives None). A log nothing writes to was never created
         # (create_logs)
         fields_grad_norm = []
-        if diag["emb_logit_grads"]:
+        if diag["emb-logit-grads"]:
             fields_grad_norm.append(f"img={tensor_grad_l2_norm(embs_img_b):.4e}")
             fields_grad_norm.append(f"txt={tensor_grad_l2_norm(embs_txt_b):.4e}")
             # logits: the branch tuple, or None on the chunked path (loss_chunk_size != null), where no
@@ -266,9 +266,9 @@ class PrintLog:
             # rather than log nan
             if logits is not None:
                 fields_grad_norm.append(f"logit={branch_grad_l2_norm(logits):.4e}")
-        if diag["grad_norm_model"]:
+        if diag["grad-norm-model"]:
             fields_grad_norm.append(f"model={grad_norm_model:.4e}")
-        if diag["delta_norm_model"]:
+        if diag["delta-norm-model"]:
             fields_grad_norm.append(f"step={delta_norm_model:.4e}")  # ||delta theta||: the update the optimizer actually applied
         line_grad_norm = " ".join(fields_grad_norm)
 
@@ -281,7 +281,7 @@ class PrintLog:
                 f"{batch_str:<10} "
                 f"lr={lr:.2e} "
                 f"loss={loss_batch:.4e} "
-                # a unitless loss blend's effective lambda (batch_stats: needs reporting.batch_diagnostics.sim_targ_stats)
+                # a unitless loss blend's effective lambda (batch_stats: needs reporting.batch-diagnostics.sim-targ-stats)
                 + (f"lambda_eff={batch_stats['lambda_eff']:.4f} " if batch_stats is not None and "lambda_eff" in batch_stats else "")
                 + f"\n"
             )
@@ -296,12 +296,12 @@ class PrintLog:
                 f"{line_logits_param}"
                 f"\n"
             )
-            # the batch's text-token stats (reporting.batch_diagnostics.text_toks; off: no line): the
+            # the batch's text-token stats (reporting.batch-diagnostics.text-toks; off: no line): the
             # fewest / most tokens of a text over the tokenizer's context length (special tokens counted,
             # padding not) and, where the tokenizer has an UNK token at all (SigLIP's; CLIP's has none, so its
             # line omits them), the texts carrying one over the batch size and the fewest / most UNK tokens
             # of a text
-            if diag["text_toks"]:
+            if diag["text-toks"]:
                 tt = text_toks
                 PrintLog.log_batch_text_toks.write(
                     f"{batch_str:<10} "
@@ -447,8 +447,8 @@ class PrintLog:
             "",
             "=== Architecture ===",
             PrintLog._dash_aligned_lines((
-                ("Model Type", cfg_train.model["arch"]["model_type"]),
-                ("Non-Causal", cfg_train.model["arch"]["clip"]["non_causal"]),
+                ("Model Type", cfg_train.model["arch"]["model-type"]),
+                ("Non-Causal", cfg_train.model["arch"]["clip"]["non-causal"]),
             )),
             "",
         ]
@@ -480,7 +480,7 @@ class PrintLog:
             "LR",
             PrintLog._dash_aligned_lines([
                 ("- Init",         cfg_train.lr["init"]),
-                ("- Decay Factor", cfg_train.lr["decay_factor"]),
+                ("- Decay Factor", cfg_train.lr["decay-factor"]),
                 ("- Warmup",       f"{cfg_train.lr['warmup']:,}"),
             ]),
             PrintLog._dash_aligned_lines([
@@ -500,7 +500,7 @@ class PrintLog:
 
     @staticmethod
     def _format_hw_block(cfg_train):
-        map_chunk_size = cfg_train.hw.eval["map_chunk_size"]
+        map_chunk_size = cfg_train.hw.eval["map-chunk-size"]
         lines_hw = [
             "=== Hardware ===",
             PrintLog._dash_aligned_lines((
@@ -514,7 +514,7 @@ class PrintLog:
             "Chunk Size",
             PrintLog._dash_aligned_lines((
                 ("- img-to-img mAP",  f"{map_chunk_size['img2img']:,}"),
-                ("- cross-modal mAP", f"{map_chunk_size['cross_modal']:,}"),
+                ("- cross-modal mAP", f"{map_chunk_size['cross-modal']:,}"),
             )),
             "",
         ]
@@ -537,15 +537,15 @@ class PrintLog:
         ]
         lines.append(PrintLog._dash_aligned_lines(info))
 
-        wting = cfg_loss.get("wting", {}).get("cls_imb", {}).get("type") is not None
+        wting = cfg_loss.get("wting", {}).get("cls-imb", {}).get("type") is not None
         if wting:
-            cw_type = cfg_loss["wting"]["cls_imb"]["type"]
+            cw_type = cfg_loss["wting"]["cls-imb"]["type"]
             lines_cw = [
                 "Class Weighting",
                 PrintLog._dash_aligned_lines((
                     ("- Type", cw_type),
-                    *((("- gamma", cfg_loss["wting"]["cls_imb"]["inv_freq"]["gamma"]),) if cw_type == "inv_freq" else ()),
-                    *((("- beta", cfg_loss["wting"]["cls_imb"]["class_bal"]["beta"]),) if cw_type == "class_bal" else ()),
+                    *((("- gamma", cfg_loss["wting"]["cls-imb"]["inv-freq"]["gamma"]),) if cw_type == "inv-freq" else ()),
+                    *((("- beta", cfg_loss["wting"]["cls-imb"]["class-bal"]["beta"]),) if cw_type == "class-bal" else ()),
                 )),
             ]
             lines.extend(lines_cw)
@@ -567,7 +567,7 @@ class PrintLog:
         lines_logits = [
             "Logits",
             PrintLog._dash_aligned_lines((
-                ("- Scalar LR Factor", cfg_logits["scalar_lr_factor"]),
+                ("- Scalar LR Factor", cfg_logits["scalar-lr-factor"]),
                 ("- Scale Init",   cfg_logits["scale"]["init"]),
                 ("- Scale Freeze", cfg_logits["scale"]["freeze"]),
                 ("- Scale Clamp",  cfg_logits["scale"]["clamp"]),
@@ -588,7 +588,7 @@ class PrintLog:
 
         lines.append("RRCrop")
         lines.append(PrintLog._dash_aligned_lines([
-            ("- Scale", (aug["rrcrop"]["scale_min"], 1.0)),
+            ("- Scale", (aug["rrcrop"]["scale-min"], 1.0)),
         ]))
 
         if aug.get("hflip", False):
@@ -611,7 +611,7 @@ class PrintLog:
         if "gblur" in aug:
             lines.append(f"Gaussian Blur (p={aug['gblur']['prob']})")
             lines.append(PrintLog._dash_aligned_lines([
-                ("- Kernel Size", aug["gblur"]["kernel_size"]),
+                ("- Kernel Size", aug["gblur"]["kernel-size"]),
                 ("- Sigma",       (aug["gblur"]["sigma"]["min"], aug["gblur"]["sigma"]["max"])),
             ]))
 

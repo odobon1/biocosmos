@@ -16,8 +16,8 @@ def load_aliases_config_dict() -> dict:
     with open(paths["config"] / "trial" / "aliases.yaml") as f:
         return yaml.safe_load(f)
 
-# Aliases used when building arm / coord names from `ablation_arms` / `hpo_coords` keys/values (derived
-# names for unnamed items, and combo-list name components): keys map through CFG_PARAM_ALIASES and
+# Aliases used when building arm / coord names from `ablation-arms` / `hpo-coords` keys/values (an arm's derived
+# name for an unnamed item and its combo-list name components; every coord's name): keys map through CFG_PARAM_ALIASES and
 # values through CFG_PARAM_VALUE_ALIASES (per original key), falling back to
 # CFG_UNIVERSAL_VALUE_ALIASES (key-independent) when no per-key alias exists; anything without
 # an alias passes through verbatim. Read once at import from config/trial/aliases.yaml; a campaign names
@@ -25,21 +25,21 @@ def load_aliases_config_dict() -> dict:
 # never shift mid-campaign.
 _CFG_ALIASES = load_aliases_config_dict()["config"]
 CFG_PARAM_ALIASES = _CFG_ALIASES["param"]
-CFG_PARAM_VALUE_ALIASES = _CFG_ALIASES["param_value"]
-CFG_UNIVERSAL_VALUE_ALIASES = _CFG_ALIASES["universal_value"]
+CFG_PARAM_VALUE_ALIASES = _CFG_ALIASES["param-value"]
+CFG_UNIVERSAL_VALUE_ALIASES = _CFG_ALIASES["universal-value"]
 # config file stem -> the cfg key its contents live under (config/trial/aliases.yaml's config.file), the
 # prefix every dot-path reaches them through; an unlisted file's key is its stem (cfg_key), and train.yaml's
 # fields alone sit at the top level unprefixed
 CFG_FILE_ALIASES = _CFG_ALIASES["file"]
-# eval group key -> the name it is reported under (config/trial/aliases.yaml's eval_groups); a group
+# eval group key -> the name it is reported under (config/trial/aliases.yaml's eval-groups); a group
 # without an alias passes through verbatim. Read live like CFG_FILE_ALIASES rather than from a campaign's
 # frozen copy: these are display labels only, so relabelling one re-renders an existing campaign under it.
-CFG_EVAL_GROUP_ALIASES = load_aliases_config_dict()["eval_groups"]
+CFG_EVAL_GROUP_ALIASES = load_aliases_config_dict()["eval-groups"]
 
 # Every eval group a trial can score, in reporting order (utils.eval maps each to the gallery its scores
 # are computed against x the rollup over that gallery's classes). `native` is always scored;
 # config/trial/reporting.yaml's `eval` block toggles the rest.
-EVAL_GROUPS = ("native", "native_macro", "joint", "joint_macro")
+EVAL_GROUPS = ("native", "native-macro", "joint", "joint-macro")
 
 def eval_groups(cfg_reporting: dict) -> dict:
     """The eval groups in play, {group key: reported name}, in EVAL_GROUPS order: `native`, always in,
@@ -52,27 +52,81 @@ def eval_groups(cfg_reporting: dict) -> dict:
     }
 
 def fmt_name_value(v) -> str:
-    """Format an override value for an arm / coord name (campaign_runner._alias_pair) and for the axis labels of the
-    arm's hpo2d tables (utils.report._render_hpo2d_tables). Floats read like the YAML that declares
+    """Format an override value for an arm / coord name and for the axis labels of the arm's hpo2d tables, once
+    name_value has put its alias in its place where it has one. Floats read like the YAML that declares
     them: any nonzero float below 1e-2 in magnitude (or one Python itself renders in scientific notation)
     is written '<shortest mantissa, with a decimal point>e<exponent, no zero-padding>' -- 0.0002 -> '2.0e-4',
     7e-06 -> '7.0e-6', 1.131e-4 -> '1.131e-4'. Python alone switches to scientific notation only below
     1e-4, which would put '0.0002' next to '2.0e-5' in a sweep of one param; larger floats keep their
     plain rendering ('0.3', '0.05'). A value with a CFG_PARAM_VALUE_ALIASES entry never reaches a name --
-    _alias_pair substitutes the alias string first, which passes through unchanged."""
+    name_value substitutes the alias string first, which passes through unchanged."""
     if isinstance(v, float) and v != 0.0 and (abs(v) < 1e-2 or "e" in repr(v)):
         sign, digits, exp = Decimal(repr(v)).as_tuple()  # repr: the shortest round-trip digits
         mant = f"{digits[0]}.{''.join(map(str, digits[1:])) or '0'}"
         return f"{'-' if sign else ''}{mant}e{exp + len(digits) - 1}"
     return str(v)
 
+def freeze_aliases(aliases: dict) -> dict:
+    """The alias tables in json-safe form for cfg_baseline.json: config.param-value's per-key tables and
+    config.universal-value are keyed by override VALUES -- floats/ints (lr.init, batch_size), bools/null
+    (universal-value) -- and json object keys are strings, so a plain dump would silently stringify them.
+    The reloaded tables would then no longer match the values they alias: every aliased arm / coord name
+    shifts on the campaign's first from-disk read, and the plan diff takes the renames for removals +
+    additions (completed trials deleted and rerun). Held as [value, alias] pair lists on disk instead;
+    thaw_aliases rebuilds the dicts."""
+    cfg = aliases["config"]
+    return {**aliases, "config": {
+        **cfg,
+        "param-value": {param: [[v, a] for v, a in table.items()] for param, table in cfg["param-value"].items()},
+        "universal-value": [[v, a] for v, a in cfg["universal-value"].items()],
+    }}
+
+def thaw_aliases(aliases: dict) -> dict:
+    """Inverse of freeze_aliases: the pair-list tables back to dicts, non-string keys intact."""
+    cfg = aliases["config"]
+    return {**aliases, "config": {
+        **cfg,
+        "param-value": {param: dict(pairs) for param, pairs in cfg["param-value"].items()},
+        "universal-value": dict(cfg["universal-value"]),
+    }}
+
+def name_value(k: str, v, param_value: dict = CFG_PARAM_VALUE_ALIASES, universal: dict = CFG_UNIVERSAL_VALUE_ALIASES) -> str:
+    """Override `k`'s value `v` as names spell it -- an arm / coord name's component (campaign_runner._alias_pair)
+    and the axis labels of the arm's hpo2d tables (utils.report._render_hpo2d_tables), so the two always read alike:
+    its `param-value` alias (per key), else the `universal-value` alias of a bool / null, else the value formatted
+    (fmt_name_value), e.g. ('batch-size', 2048) -> '2k', ('lr.init', 2.0e-5) -> '2e-5', ('lr.init', 7.0e-6) ->
+    '7.0e-6'. The tables default to the live ones; a campaign names its dirs, and labels its hpo2d tables, from
+    its frozen copy."""
+    if v in param_value.get(k, {}):
+        v = param_value[k][v]
+    # identity guard: dict lookup uses ==, and True == 1 / False == 0 would alias numeric values
+    elif v is None or isinstance(v, bool):
+        v = universal[v]
+    return fmt_name_value(v)
+
 def group_path(dpath, group_key: str, stem: str, suffix: str):
     """Where eval group `group_key`'s artifact file `stem` + `suffix` lives under `dpath`: native, the
     primary group, at dpath/<stem><suffix>; every secondary group under
-    dpath/secondary/<stem>_GROUP<suffix>, GROUP the key hyphenated (joint_macro -> joint-macro)."""
+    dpath/secondary/<stem>_GROUP<suffix>, GROUP the key (scores_joint-macro.json)."""
     if group_key == "native":
         return dpath / f"{stem}{suffix}"
-    return dpath / "secondary" / f"{stem}_{group_key.replace('_', '-')}{suffix}"
+    return dpath / "secondary" / f"{stem}_{group_key}{suffix}"
+
+def field_kwargs(cfg_dict: dict) -> dict:
+    """A config dict's top-level keys as dataclass field names. A config dict -- a yaml's contents, a trial's
+    assembled config, config.json -- spells every key with dashes (batch-size), which no Python attribute can
+    carry: every config dataclass is built through here, and reads its fields with underscores in their place
+    (cfg.batch_size). Nested keys are dict keys either side and stay as the yaml spells them. A key with an
+    underscore is no config key, and is refused rather than read as its dashed twin."""
+    underscored = sorted(key for key in cfg_dict if "_" in key)
+    if underscored:
+        raise ValueError(f"config keys are spelled with dashes, not underscores: {underscored}")
+    return {key.replace("-", "_"): value for key, value in cfg_dict.items()}
+
+def yaml_keys(fields: dict) -> dict:
+    """field_kwargs' way back: a config dataclass' field names (dataclasses.asdict's keys, a call's keyword
+    arguments) as the keys a config dict spells them with (batch_size -> batch-size)."""
+    return {name.replace("_", "-"): value for name, value in fields.items()}
 
 def cfg_key(stem: str) -> str:
     """The cfg key a config file's contents live under: its config.file alias, else its stem."""
@@ -80,7 +134,7 @@ def cfg_key(stem: str) -> str:
 
 def canonical_key_path(key_path: str) -> str:
     """A dot-path config key in its cfg-key spelling: a leading config file stem replaced by its cfg_key
-    (hardware.mixed_prec -> hw.mixed_prec, optimizer.wd -> opt.wd), so a file's fields are addressable under
+    (hardware.mixed-prec -> hw.mixed-prec, optimizer.wd -> opt.wd), so a file's fields are addressable under
     either spelling while every consumer -- the dict walk, the alias / inert tables, arm and coord names,
     overrides.json -- sees one. Anything else passes through verbatim."""
     first, sep, rest = key_path.partition(".")
@@ -91,14 +145,14 @@ def inject_snapshots(cfg_dict: dict, cfg_snapshot: dict) -> None:
     the base config itself, not a sibling)."""
     for stem in ("hardware", "htargs"):  # the overridable ones, under their cfg key
         cfg_dict[cfg_key(stem)] = cfg_snapshot[stem]
-    # study-global: no arm / coord sweeps them. dev.yaml lands under `dev_overrides`: it is the override
+    # study-global: no arm / coord sweeps them. dev.yaml lands under `dev-overrides`: it is the override
     # set operational.dev switches on, not a config section of its own
-    cfg_dict["manifold_viz"] = cfg_snapshot["manifold_viz"]
-    cfg_dict["model_specific"] = cfg_snapshot["model_specific"]
-    cfg_dict["dataset_specific"] = cfg_snapshot["dataset_specific"]
+    cfg_dict["manifold-viz"] = cfg_snapshot["manifold_viz"]
+    cfg_dict["model-specific"] = cfg_snapshot["model_specific"]
+    cfg_dict["dataset-specific"] = cfg_snapshot["dataset_specific"]
     cfg_dict["augmentation"] = cfg_snapshot["augmentation"]
     cfg_dict["reporting"] = cfg_snapshot["reporting"]
-    cfg_dict["dev_overrides"] = cfg_snapshot["dev"]
+    cfg_dict["dev-overrides"] = cfg_snapshot["dev"]
 
 
 # OpenCLIP's default train preprocessor (open_clip.transform.AugmentationCfg: scale (0.9, 1.0), every
@@ -108,7 +162,7 @@ def inject_snapshots(cfg_dict: dict, cfg_snapshot: dict) -> None:
 def _aug_cfg_openclip() -> dict:
     return {
         "rrcrop": {
-            "scale_min": 0.9,
+            "scale-min": 0.9,
         },
         "hflip": False,
         "cjit": {
@@ -120,7 +174,7 @@ def _aug_cfg_openclip() -> dict:
         },
         "sharpness": {"factor": 1.0, "prob": 0.0},
         "gblur": {
-            "kernel_size": 1,
+            "kernel-size": 1,
             "sigma": {"min": 0.0, "max": 1.0},
             "prob": 0.0,
         },
@@ -147,11 +201,11 @@ class TrainConfig:
     text_template: dict
 
     # the sibling config files, each whole under its cfg key (config/trial/aliases.yaml's config.file alias, else its stem)
-    split: dict  # split.yaml: {split, train_pt}
+    split: dict  # split.yaml: {split, train-pt}
     model: dict  # model.yaml: {arch, dropout, freeze}
-    operational: dict  # operational.yaml: {dev, kill_thresh, del_base_eval_cache} -- dev {true, false}, (true) lay
-    # config/trial/train/dev.yaml's overrides over the config and force the dev split; kill_thresh {null, (0.0, 1.0)}, the fraction of
-    # the run at which a trial that has not beaten its base eval is killed; del_base_eval_cache {null, campaign, trial}, when the
+    operational: dict  # operational.yaml: {dev, kill-thresh, del-base-eval-cache} -- dev {true, false}, (true) lay
+    # config/trial/train/dev.yaml's overrides over the config and force the dev split; kill-thresh {null, (0.0, 1.0)}, the fraction of
+    # the run at which a trial that has not beaten its base eval is killed; del-base-eval-cache {null, campaign, trial}, when the
     # campaign runner deletes base_eval_cache/
     opt: dict  # optimizer.yaml
     lr: dict  # lr_schedule.yaml
@@ -178,30 +232,30 @@ class TrainConfig:
         if self.dataset not in ("cub", "leps"):
             raise ValueError(f"Unknown dataset: '{self.dataset}', must be one of {{cub, leps}}")
 
-        if self.split["train_pt"] not in ("train", "trainval"):
-            raise ValueError(f"Unknown split.train_pt: '{self.split['train_pt']}', must be one of {{train, trainval}}")
+        if self.split["train-pt"] not in ("train", "trainval"):
+            raise ValueError(f"Unknown split.train-pt: '{self.split['train-pt']}', must be one of {{train, trainval}}")
 
         split = load_split(self.dataset, self.split["split"])
-        size_train = len(split.get_data(self.split["train_pt"]))
+        size_train = len(split.get_data(self.split["train-pt"]))
 
         if self.img_norm not in ("base", "dataset"):
-            raise ValueError(f"Unknown img_norm: '{self.img_norm}', must be one of {{base, dataset}}")
+            raise ValueError(f"Unknown img-norm: '{self.img_norm}', must be one of {{base, dataset}}")
         # dataset-wise image normalization: the trained-on partition's per-channel RGB {mean, std}, as split
         # generation computed them (models.VLMWrapper normalizes with these in place of the base model's own)
         if self.img_norm == "dataset":
-            self.norm_stats = split.norm_stats[self.split["train_pt"]]
+            self.norm_stats = split.norm_stats[self.split["train-pt"]]
 
         # bool guard: True/False are ints; a null n_epochs / n_chkpts reaches here only when it skipped
         # dataset-specific resolution (get_config_train / apply_dataset_specific_defaults)
         if isinstance(self.n_epochs, bool) or not isinstance(self.n_epochs, int):
-            raise ValueError(f"n_epochs must be an int, got {self.n_epochs!r}")
+            raise ValueError(f"n-epochs must be an int, got {self.n_epochs!r}")
         if self.n_epochs <= 0:
-            raise ValueError(f"n_epochs must be greater than 0, got {self.n_epochs}")
+            raise ValueError(f"n-epochs must be greater than 0, got {self.n_epochs}")
         if isinstance(self.n_chkpts, bool) or not isinstance(self.n_chkpts, int):
-            raise ValueError(f"n_chkpts must be an int, got {self.n_chkpts!r}")
+            raise ValueError(f"n-chkpts must be an int, got {self.n_chkpts!r}")
 
         if self.chain_floor is not None and self.chain_floor <= 0:
-            raise ValueError(f"chain_floor must be greater than 0 or null, got {self.chain_floor}")
+            raise ValueError(f"chain-floor must be greater than 0 or null, got {self.chain_floor}")
         # chain-shuffle: when the train set is smaller than chain_floor, each dataloader pass chains
         # this many full shuffled permutations of it (ChainShuffleDistributedSampler)
         if self.chain_floor is not None and size_train < self.chain_floor:
@@ -211,7 +265,7 @@ class TrainConfig:
         samps_pass_nom = size_train * (self.chain_perms or 1)  # X_chain_nom
         if self.batch_size > samps_pass_nom:
             raise ValueError(
-                f"batch_size {self.batch_size} exceeds epoch size {samps_pass_nom} "
+                f"batch-size {self.batch_size} exceeds epoch size {samps_pass_nom} "
                 f"(train set size {size_train} x {self.chain_perms or 1} chained permutations)"
             )
         # samples a pass actually consumes, batch-aligned (X_chain): without chain-shuffle drop_last
@@ -229,24 +283,24 @@ class TrainConfig:
         self.n_passes = math.ceil(self.sample_volume / self.samps_per_pass)
 
         if self.n_chkpts <= 0:
-            raise ValueError(f"n_chkpts must be greater than 0, got {self.n_chkpts}")
+            raise ValueError(f"n-chkpts must be greater than 0, got {self.n_chkpts}")
         # the mean-curve plots tick whole epochs, so the checkpoints must land on them: every epoch checkpointed
         # (n_chkpts a multiple of n_epochs) or every checkpoint on an epoch (n_epochs a multiple of n_chkpts)
         if self.n_chkpts % self.n_epochs and self.n_epochs % self.n_chkpts:
-            raise ValueError(f"n_chkpts ({self.n_chkpts}) and n_epochs ({self.n_epochs}) must divide one another, got neither")
+            raise ValueError(f"n-chkpts ({self.n_chkpts}) and n-epochs ({self.n_epochs}) must divide one another, got neither")
         if self.chkpt_stop is not None and not 0 <= self.chkpt_stop <= self.n_chkpts:
-            raise ValueError(f"chkpt_stop must be a checkpoint index in 0..n_chkpts ({self.n_chkpts}), got {self.chkpt_stop}")
+            raise ValueError(f"chkpt-stop must be a checkpoint index in 0..n-chkpts ({self.n_chkpts}), got {self.chkpt_stop}")
         # sample interval between checkpoint/eval thresholds; sample_volume is data-derived so it need
         # not divide evenly -- the trainer skips the last mid-train threshold and the final eval covers
         # it at sample_volume
         self.chkpt_interval = self.sample_volume // self.n_chkpts
         if self.chkpt_interval == 0:
-            raise ValueError(f"n_chkpts ({self.n_chkpts}) exceeds sample_volume ({self.sample_volume})")
+            raise ValueError(f"n-chkpts ({self.n_chkpts}) exceeds sample_volume ({self.sample_volume})")
 
         for key, val in (
             ("lr.init", self.lr["init"]),
             ("opt.wd", self.opt["wd"]),
-            ("loss.logits.scalar_lr_factor", self.loss["logits"]["scalar_lr_factor"]),
+            ("loss.logits.scalar-lr-factor", self.loss["logits"]["scalar-lr-factor"]),
         ):
             if isinstance(val, bool) or not isinstance(val, (int, float)):
                 raise ValueError(
@@ -260,8 +314,8 @@ class TrainConfig:
                 f"lr.warmup must be a fraction of sample_volume in [0.0, 1.0), got {lr_warmup}"
             )
 
-        if self.reporting["plot_every"] not in ("trial", "chkpt"):
-            raise ValueError(f"reporting.plot_every must be 'trial' or 'chkpt', got {self.reporting['plot_every']!r}")
+        if self.reporting["plot-every"] not in ("trial", "chkpt"):
+            raise ValueError(f"reporting.plot-every must be 'trial' or 'chkpt', got {self.reporting['plot-every']!r}")
 
         # native is always in play, so it carries no toggle; a typo here would otherwise drop a whole
         # eval group from the study's artifacts without a word
@@ -271,17 +325,17 @@ class TrainConfig:
                 f"(native is always in play), got {sorted(self.reporting['eval'])}"
             )
 
-        del_base_eval_cache = self.operational["del_base_eval_cache"]
+        del_base_eval_cache = self.operational["del-base-eval-cache"]
         if del_base_eval_cache not in (None, "campaign", "trial"):
-            raise ValueError(f"operational.del_base_eval_cache must be null, 'campaign' or 'trial', got {del_base_eval_cache!r}")
+            raise ValueError(f"operational.del-base-eval-cache must be null, 'campaign' or 'trial', got {del_base_eval_cache!r}")
 
-        kill_thresh = self.operational["kill_thresh"]
+        kill_thresh = self.operational["kill-thresh"]
         if kill_thresh is not None and not 0.0 < kill_thresh < 1.0:
-            raise ValueError(f"operational.kill_thresh must be null or a fraction in (0.0, 1.0), got {kill_thresh!r}")
+            raise ValueError(f"operational.kill-thresh must be null or a fraction in (0.0, 1.0), got {kill_thresh!r}")
 
-        if self.model["arch"]["siglip"]["vis_proj_head"] is None and self.model["dropout"]["siglip"]["proj_head"] > 0.0:
+        if self.model["arch"]["siglip"]["vis-proj-head"] is None and self.model["dropout"]["siglip"]["proj-head"] > 0.0:
             raise ValueError(
-                "model.dropout.siglip.proj_head > 0 requires model.arch.siglip.vis_proj_head to be 'linear' or 'mlp' "
+                "model.dropout.siglip.proj-head > 0 requires model.arch.siglip.vis-proj-head to be 'linear' or 'mlp' "
                 "(projection-head dropout needs a projection head)"
             )
 
@@ -307,8 +361,8 @@ class TrainConfig:
             if self.seed is None:
                 raise ValueError("htarg.shuffle=True requires a non-null seed (the shuffle permutation is derived from it and must match across DDP ranks)")
 
-        if self.loss["crit"] not in ("xnce", "bce", "bif_bce"):
-            raise ValueError(f"Unknown loss.crit: '{self.loss['crit']}', must be one of {{xnce, bce, bif_bce}}")
+        if self.loss["crit"] not in ("xnce", "bce", "bif-bce"):
+            raise ValueError(f"Unknown loss.crit: '{self.loss['crit']}', must be one of {{xnce, bce, bif-bce}}")
 
         if self.loss["sim"] not in ("cos", "geo"):
             raise ValueError(f"Unknown loss.sim: '{self.loss['sim']}', must be one of {{cos, geo}}")
@@ -334,34 +388,34 @@ class TrainConfig:
         if not isinstance(self.loss["logits"]["shared"], bool):
             raise ValueError(f"loss.logits.shared must be a bool, got {self.loss['logits']['shared']!r}")
 
-        if self.loss["logits"]["bce"]["center"] not in (None, "sim", "grad_proj", "grad_proj2"):
-            raise ValueError(f"Unknown loss.logits.bce.center: '{self.loss['logits']['bce']['center']}', must be one of {{null, sim, grad_proj, grad_proj2}}")
+        if self.loss["logits"]["bce"]["center"] not in (None, "sim", "grad-proj", "grad-proj2"):
+            raise ValueError(f"Unknown loss.logits.bce.center: '{self.loss['logits']['bce']['center']}', must be one of {{null, sim, grad-proj, grad-proj2}}")
 
         bias_init = self.loss["logits"]["bce"]["bias"]["init"]
-        if bias_init == "pos_prevalence":
-            if self.loss["crit"] not in ("bce", "bif_bce"):
-                raise ValueError(f"loss.logits.bce.bias.init: pos_prevalence requires a BCE-family crit (bce, bif_bce), got '{self.loss['crit']}'")
+        if bias_init == "pos-prevalence":
+            if self.loss["crit"] not in ("bce", "bif-bce"):
+                raise ValueError(f"loss.logits.bce.bias.init: pos-prevalence requires a BCE-family crit (bce, bif-bce), got '{self.loss['crit']}'")
         elif bias_init is not None and (isinstance(bias_init, bool) or not isinstance(bias_init, (int, float))):
-            raise ValueError(f"Unknown loss.logits.bce.bias.init: {bias_init!r}, must be one of {{null, pos_prevalence, [float]}}")
+            raise ValueError(f"Unknown loss.logits.bce.bias.init: {bias_init!r}, must be one of {{null, pos-prevalence, [float]}}")
 
-        block_resid = self.loss["xnce"]["block_res"]
-        if block_resid not in (None, "alpha_res", "alpha_ires", "alpha_ures", "full_res", "full_ures"):
+        block_resid = self.loss["xnce"]["block-res"]
+        if block_resid not in (None, "alpha-res", "alpha-ires", "alpha-ures", "full-res", "full-ures"):
             raise ValueError(
-                f"loss.xnce.block_res must be one of {{null, alpha_res, alpha_ires, alpha_ures, full_res, full_ures}}, got {block_resid!r}"
+                f"loss.xnce.block-res must be one of {{null, alpha-res, alpha-ires, alpha-ures, full-res, full-ures}}, got {block_resid!r}"
             )
         if block_resid is not None:
             # utils.loss.infonce_block_resid removes each loss term's residual from the plain cross-entropy's
             # gradient (the scale's alone, or the whole model's) where it is reliably known -- a two-level row's
             # closed form, a graded row's from the projection's verified active sets; a row left unresolved keeps
             # its ordinary gradient (utils.loss.infonce_train_resid): the terms must carry no weight the residual's derivation
-            # doesn't account for. A target that never leaves the band (softmax-mapped under sm_scale pinned /
+            # doesn't account for. A target that never leaves the band (softmax-mapped under sm-scale pinned /
             # pinned1) is accepted: every row then reports feasible and nothing is applied, a control
             if self.loss["crit"] != "xnce":
-                raise ValueError(f"loss.xnce.block_res requires loss.crit: xnce, got '{self.loss['crit']}'")
-            if self.loss["wting"]["cls_imb"]["type"] is not None or self.loss["wting"]["focal"]["gamma"] != 0.0:
+                raise ValueError(f"loss.xnce.block-res requires loss.crit: xnce, got '{self.loss['crit']}'")
+            if self.loss["wting"]["cls-imb"]["type"] is not None or self.loss["wting"]["focal"]["gamma"] != 0.0:
                 raise ValueError(
-                    "loss.xnce.block_res is not implemented alongside class-imbalance weighting "
-                    f"(loss.wting.cls_imb.type: {self.loss['wting']['cls_imb']['type']!r}) or focal loss "
+                    "loss.xnce.block-res is not implemented alongside class-imbalance weighting "
+                    f"(loss.wting.cls-imb.type: {self.loss['wting']['cls-imb']['type']!r}) or focal loss "
                     f"(loss.wting.focal.gamma: {self.loss['wting']['focal']['gamma']}): the residual it removes is the "
                     "unweighted cross-entropy's"
                 )
@@ -387,11 +441,11 @@ class TrainConfig:
         if self.loss["wting"]["focal"]["gamma"] == 0.0:
             del self.loss["wting"]["focal"]
 
-        self.hw = HardwareConfig(**self.hw)
+        self.hw = HardwareConfig(**field_kwargs(self.hw))
         self.use_img_cache = self.hw.use_img_cache
         self.n_workers, self.prefetch_factor, slurm_alloc = compute_dataloader_workers_prefetch(
             batch_size=self.batch_size,
-            model_type=self.model["arch"]["model_type"],
+            model_type=self.model["arch"]["model-type"],
             max_n_workers_gpu=self.hw.max_n_workers_gpu,
             prefetch_factor=self.hw.prefetch_factor,
         )
@@ -399,8 +453,8 @@ class TrainConfig:
         self.n_cpus = slurm_alloc["n_cpus"]
         self.ram = slurm_alloc["ram"]
 
-        # the tiled loss's row-block height for this trial's criterion (hardware.loss_chunk_size.{bce, xnce}; bce
-        # covers the BCE family, bce / bif_bce); None -> the full BxB path
+        # the tiled loss's row-block height for this trial's criterion (hardware.loss-chunk-size.{bce, xnce}; bce
+        # covers the BCE family, bce / bif-bce); None -> the full BxB path
         crit_family = "xnce" if self.loss["crit"] == "xnce" else "bce"
         self.loss_chunk_size = self.hw.loss_chunk_size[crit_family]
         if self.loss_chunk_size is not None:
@@ -410,16 +464,16 @@ class TrainConfig:
             # reads loss.logits.bce
             if crit_family == "bce" and self.loss["logits"]["bce"]["center"] == "sim" and self.loss["sim"] != "cos":
                 raise ValueError(
-                    f"loss.logits.bce.center: sim requires loss.sim: cos under hardware.loss_chunk_size.bce "
+                    f"loss.logits.bce.center: sim requires loss.sim: cos under hardware.loss-chunk-size.bce "
                     f"(got loss.sim: {self.loss['sim']}): the tiled loss reproduces full-batch sim-centering "
-                    f"exactly only via the cos mean factorization; use center: grad_proj/grad_proj2 or "
+                    f"exactly only via the cos mean factorization; use center: grad-proj/grad-proj2 or "
                     f"disable chunking"
                 )
             world_size = max(1, self.n_gpus)  # one rank per GPU (torchrun --nproc-per-node=auto)
             if self.batch_size % (world_size * self.loss_chunk_size) != 0:
                 raise ValueError(
-                    f"batch_size ({self.batch_size}) must be an exact multiple of world_size ({world_size}) "
-                    f"x hardware.loss_chunk_size.{crit_family} ({self.loss_chunk_size}): the chunked loss shards the "
+                    f"batch-size ({self.batch_size}) must be an exact multiple of world_size ({world_size}) "
+                    f"x hardware.loss-chunk-size.{crit_family} ({self.loss_chunk_size}): the chunked loss shards the "
                     f"BxB rows into equal per-rank bands of whole C-row blocks"
                 )
 
@@ -441,53 +495,53 @@ def targ_dependent_loss(loss: dict) -> bool:
     Shared by inert_params and the config.json metadata cleaning (utils.train.ArtifactManager
     .save_metadata_coord), which have to agree: the first decides whether a study may override
     loss.blend.type, the second whether the trial's recorded config keeps it. Each factor is gated on the
-    criterion that reads it -- DSMR is BCE-only, targ_mass_neut bifurcated-only, block_res
+    criterion that reads it -- DSMR is BCE-only, targ-mass-neut bifurcated-only, block-res
     InfoNCE-only -- since a criterion's own toggle sets nothing apart where it is never read.
     """
     crit = loss["crit"]
     return (
         loss["unitless"] or "focal" in loss["wting"] or not loss["logits"]["shared"]
         or (crit != "xnce" and loss["wting"]["bce"]["dsmr"])
-        or (crit == "bif_bce" and loss["bce"]["targ_mass_neut"])
+        or (crit == "bif-bce" and loss["bce"]["targ-mass-neut"])
         # the residual blocked per term is its own target's (utils.loss.infonce_block_resid), and p* is not
         # linear in the target: a loss blend blocks two residuals where its target blend blocks one
-        or (crit == "xnce" and loss["xnce"]["block_res"] is not None)
+        or (crit == "xnce" and loss["xnce"]["block-res"] is not None)
     )
 
 def inert_params(cfg: TrainConfig) -> dict[str, str]:
     """The params the effective config never reads -- config/trial/train/train.yaml's 'Inert iff' annotations -- as
     {dot-path prefix: the setting that makes it so}; a prefix covers its whole subtree. A prefix two rules
     render inert keeps the first-listed reason."""
-    is_siglip = "siglip" in cfg.model["arch"]["model_type"].lower()
+    is_siglip = "siglip" in cfg.model["arch"]["model-type"].lower()
     lambda_ = cfg.loss["blend"]["lambda"]
     crit = cfg.loss["crit"]
-    cls_imb_type = cfg.loss["wting"]["cls_imb"]["type"]
+    cls_imb_type = cfg.loss["wting"]["cls-imb"]["type"]
     # the live target specs: loss1 carries weight 1 - lambda, loss2 weight lambda (utils.loss.targ_specs)
     live_targs = [cfg_targ["targ"] for w, cfg_targ in ((1.0 - lambda_, cfg.loss["loss1"]), (lambda_, cfg.loss["loss2"])) if w != 0.0]
     targ_dep = targ_dependent_loss(cfg.loss)
     rules = [
-        ("model.arch.clip", is_siglip, "model.arch.model_type is a SigLIP model"),
-        ("model.arch.siglip", not is_siglip, "model.arch.model_type is a CLIP model"),
-        ("model.dropout.siglip", not is_siglip, "model.arch.model_type is a CLIP model"),
-        ("model.dropout.siglip.proj_head", cfg.model["arch"]["siglip"]["vis_proj_head"] is None, "model.arch.siglip.vis_proj_head is null"),
+        ("model.arch.clip", is_siglip, "model.arch.model-type is a SigLIP model"),
+        ("model.arch.siglip", not is_siglip, "model.arch.model-type is a CLIP model"),
+        ("model.dropout.siglip", not is_siglip, "model.arch.model-type is a CLIP model"),
+        ("model.dropout.siglip.proj-head", cfg.model["arch"]["siglip"]["vis-proj-head"] is None, "model.arch.siglip.vis-proj-head is null"),
         ("htarg", "phylo" not in live_targs, "no live target is phylo"),
         ("htarg.exp", cfg.htarg["kernel"] == "bm", "htarg.kernel is bm"),
         ("loss.loss1", lambda_ == 1.0, "loss.blend.lambda is 1.0"),
         ("loss.loss2", lambda_ == 0.0, "loss.blend.lambda is 0.0"),
         ("loss.blend.type", lambda_ in (0.0, 1.0), f"loss.blend.lambda is {lambda_} (a lone target)"),
         ("loss.blend.type", not targ_dep,
-         "no target-dependent loss factor is live (loss.unitless, focal, DSMR, targ_mass_neut, block_res) on "
+         "no target-dependent loss factor is live (loss.unitless, focal, DSMR, targ-mass-neut, block-res) on "
          "shared logit scalars: the blend types coincide"),
         ("loss.logits.shared", lambda_ in (0.0, 1.0), f"loss.blend.lambda is {lambda_} (a lone target)"),
         ("loss.logits.shared", cfg.loss["blend"]["type"] == "targ", "loss.blend.type is targ (one loss on one set of logits)"),
         ("loss.xnce", crit != "xnce", f"loss.crit is {crit}"),
-        ("loss.bce", crit != "bif_bce", f"loss.crit is {crit}"),
+        ("loss.bce", crit != "bif-bce", f"loss.crit is {crit}"),
         ("loss.bce", all(targ == "sp" for targ in live_targs), "every live target is sp (row mass already 1)"),
         ("loss.wting.bce", crit == "xnce", "loss.crit is xnce"),
-        ("loss.wting.cls_imb.inv_freq", cls_imb_type != "inv_freq", f"loss.wting.cls_imb.type is {cls_imb_type}"),
-        ("loss.wting.cls_imb.class_bal", cls_imb_type != "class_bal", f"loss.wting.cls_imb.type is {cls_imb_type}"),
-        ("loss.wting.cls_imb.norm", cls_imb_type is None, f"loss.wting.cls_imb.type is {cls_imb_type}"),
-        ("loss.wting.cls_imb.norm", cfg.loss["unitless"], "loss.unitless is true (its rescale cancels the per-batch normalizer)"),
+        ("loss.wting.cls-imb.inv-freq", cls_imb_type != "inv-freq", f"loss.wting.cls-imb.type is {cls_imb_type}"),
+        ("loss.wting.cls-imb.class-bal", cls_imb_type != "class-bal", f"loss.wting.cls-imb.type is {cls_imb_type}"),
+        ("loss.wting.cls-imb.norm", cls_imb_type is None, f"loss.wting.cls-imb.type is {cls_imb_type}"),
+        ("loss.wting.cls-imb.norm", cfg.loss["unitless"], "loss.unitless is true (its rescale cancels the per-batch normalizer)"),
         ("loss.logits.bce", crit == "xnce", "loss.crit is xnce (sigmoid/BCE-path logit params)"),
         # CLIP + bias.init null: logit_bias is a fixed 0.0 buffer (models.py), never learnable
         ("loss.logits.bce.bias.freeze", not is_siglip and cfg.loss["logits"]["bce"]["bias"]["init"] is None,
@@ -497,7 +551,7 @@ def inert_params(cfg: TrainConfig) -> dict[str, str]:
         cfg_targ = cfg.loss[key]
         rules += [
             (f"loss.{key}.xnce", crit != "xnce", f"loss.crit is {crit}"),
-            (f"loss.{key}.xnce.tsm.sm_scale", cfg_targ["xnce"]["tsm"]["type"] == "linear",
+            (f"loss.{key}.xnce.tsm.sm-scale", cfg_targ["xnce"]["tsm"]["type"] == "linear",
              f"loss.{key}.xnce.tsm.type is linear"),
         ]
 
@@ -540,7 +594,7 @@ def _set_by_dot_path(cfg_dict: dict, key_path: str, value) -> None:
     """Overwrite an existing config field addressed by dot-path.
 
     Every segment must already be declared: overrides replace declared fields, never create them.
-    A typo'd or stale key (a renamed param still swept in a study's `ablation_arms` / `hpo_coords`)
+    A typo'd or stale key (a renamed param still swept in a study's `ablation-arms` / `hpo-coords`)
     would otherwise land silently in a field nothing reads, and the study runs the baseline value
     under an arm / coord name advertising the override. The path is walked in its cfg-key spelling
     (canonical_key_path), so a sibling file's fields are reachable under its stem or its alias alike.
@@ -616,7 +670,7 @@ def _resolve_model_family(model_type: str) -> str:
     if "clip" in model_type_lower:
         return "clip"
     raise ValueError(
-        f"Could not resolve model family for model_type '{model_type}'. "
+        f"Could not resolve model family for model-type '{model_type}'. "
         "Expected a CLIP or SigLIP model type."
     )
 
@@ -638,7 +692,7 @@ def apply_model_specific_defaults(cfg_dict: dict, model_specific_config: dict | 
     (clip / siglip), each ONLY if null. Its keys are dot-paths into this config (opt.wd, loss.crit, ...),
     so a value set in the config proper wins and a family default only ever fills a hole."""
     cfg_out = deepcopy(cfg_dict)
-    family = _resolve_model_family(cfg_out["model"]["arch"]["model_type"])
+    family = _resolve_model_family(cfg_out["model"]["arch"]["model-type"])
     if model_specific_config is None:  # load live when no snapshot supplied; study trials pass the frozen snapshot
         model_specific_config = load_model_specific_config_dict()
     family_defaults = model_specific_config.get(family)
@@ -658,7 +712,7 @@ def apply_dataset_specific_defaults(cfg_dict: dict, dataset_specific_config: dic
     """Fills n_epochs / n_chkpts, each only if null, from the trial's dataset entry in
     config/trial/train/dataset_specific.yaml."""
     cfg_out = deepcopy(cfg_dict)
-    keys = [key for key in ("n_epochs", "n_chkpts") if cfg_out[key] is None]
+    keys = [key for key in ("n-epochs", "n-chkpts") if cfg_out[key] is None]
     if not keys:
         return cfg_out
     if dataset_specific_config is None:  # load live when no snapshot supplied; study trials pass the frozen snapshot
@@ -669,13 +723,13 @@ def apply_dataset_specific_defaults(cfg_dict: dict, dataset_specific_config: dic
 
 def get_config_train(cfg_dict: dict) -> TrainConfig:
     overrides = cfg_dict.pop("_overrides", None)  # study trials: the merged arm + coord overrides
-    model_specific = cfg_dict.pop("model_specific", None)  # study trials inject the frozen snapshot; otherwise read live
-    dataset_specific = cfg_dict.pop("dataset_specific", None)  # ditto
-    dev_overrides = cfg_dict.pop("dev_overrides", None)  # ditto (config/trial/train/dev.yaml, read only when `dev` is on)
+    model_specific = cfg_dict.pop("model-specific", None)  # study trials inject the frozen snapshot; otherwise read live
+    dataset_specific = cfg_dict.pop("dataset-specific", None)  # ditto
+    dev_overrides = cfg_dict.pop("dev-overrides", None)  # ditto (config/trial/train/dev.yaml, read only when `dev` is on)
     cfg_dict = apply_dev_overrides(cfg_dict, dev_overrides)
     cfg_dict = apply_model_specific_defaults(cfg_dict, model_specific)
     cfg_dict = apply_dataset_specific_defaults(cfg_dict, dataset_specific)
-    # htarg is a swept dimension (htarg.* dot-paths in ablation_arms / hpo_coords), so it has to be in place
+    # htarg is a swept dimension (htarg.* dot-paths in ablation-arms / hpo-coords), so it has to be in place
     # BEFORE the overrides land on it; study trials inject the frozen snapshot, otherwise load live
     cfg_dict.setdefault("htarg", load_htargs_config_dict())
     if overrides is not None:
@@ -683,13 +737,13 @@ def get_config_train(cfg_dict: dict) -> TrainConfig:
     # study trials freeze these into the baseline and inject them per trial; otherwise load live
     cfg_dict.setdefault("hw", load_hardware_config_dict())
     cfg_dict.setdefault("reporting", load_reporting_config_dict())
-    cfg = TrainConfig(**cfg_dict)
+    cfg = TrainConfig(**field_kwargs(cfg_dict))
     if overrides is not None:
         _check_overrides_live(cfg, overrides)
     # study trials inject the frozen snapshot; otherwise load live. Either way it goes through
     # ManifoldVizConfig so the injected dict is validated too (not just the live yaml).
     cfg_manifold_viz = cfg.manifold_viz if cfg.manifold_viz is not None else load_manifold_viz_trial_config_dict()
-    cfg.manifold_viz = asdict(ManifoldVizConfig(**{**cfg_manifold_viz, **load_manifold_viz_render_config_dict()}))
+    cfg.manifold_viz = yaml_keys(asdict(ManifoldVizConfig(**field_kwargs({**cfg_manifold_viz, **load_manifold_viz_render_config_dict()}))))
     return cfg
 
 
@@ -698,14 +752,14 @@ class HardwareConfig:
 
     mixed_prec: bool  # bf16 autocast mixed precision for training and validation (bf16 needs no GradScaler)
     act_chkpt: bool
-    loss_chunk_size: dict  # {bce, xnce: int | None}; row-block height for the global-batch (BxB) loss per criterion family (bce: bce / bif_bce), row-band-sharded across ranks; None -> full BxB (no tiling/sharding). TrainConfig.loss_chunk_size is the trial's criterion's. See config/trial/hardware.yaml.
+    loss_chunk_size: dict  # {bce, xnce: int | None}; row-block height for the global-batch (BxB) loss per criterion family (bce: bce / bif-bce), row-band-sharded across ranks; None -> full BxB (no tiling/sharding). TrainConfig.loss_chunk_size is the trial's criterion's. See config/trial/hardware.yaml.
     cudnn_benchmark: bool  # torch.backends.cudnn.benchmark
     prefetch_factor: int
     max_n_workers_gpu: int | None
     pin_memory: bool  # dataloader pinned host RAM for faster host -> GPU copies
     persistent_workers: dict  # {train: bool, eval: bool}; keep dataloader workers alive across epochs
     use_img_cache: bool  # read images from the prebuilt pack (tools/build_img_cache.py), staged to node-local scratch, instead of per-sample files on the shared FS
-    eval: dict  # {map_chunk_size: {img2img, cross_modal}, tsne_chunk_log2: int} -- mAP sim-matrix chunking + t-SNE GPU-buffer tiling (buffer = 2^X fp32)
+    eval: dict  # {map-chunk-size: {img2img, cross-modal}, tsne-chunk-log2: int} -- mAP sim-matrix chunking + t-SNE GPU-buffer tiling (buffer = 2^X fp32)
     ram_poll_interval: float  # seconds between cgroup RAM polls by the peak-RAM tracker (utils/hardware.py)
     pg_timeout: int  # NCCL PG watchdog timeout in seconds; passed to setup_ddp
     max_retries: int  # campaign runner: consecutive no-progress trial retries before giving up
@@ -714,7 +768,7 @@ class HardwareConfig:
         for crit_family in ("bce", "xnce"):
             c = self.loss_chunk_size[crit_family]
             if c is not None and not (isinstance(c, int) and c > 0 and (c & (c - 1)) == 0):
-                raise ValueError(f"hardware.loss_chunk_size.{crit_family} must be null or a positive power of 2; got {c!r}")
+                raise ValueError(f"hardware.loss-chunk-size.{crit_family} must be null or a positive power of 2; got {c!r}")
 
 
 def load_hardware_config_dict() -> dict:
@@ -722,7 +776,7 @@ def load_hardware_config_dict() -> dict:
         return yaml.safe_load(f)
 
 def get_config_hardware():
-    return HardwareConfig(**load_hardware_config_dict())
+    return HardwareConfig(**field_kwargs(load_hardware_config_dict()))
 
 
 # per-dataset manifold-viz scatter marker size (leps has many points -> smaller markers)
@@ -735,7 +789,7 @@ DATASET2MARKER_SIZE = {
 @dataclass
 class ManifoldVizConfig:
     """manifold_viz.yaml contents -- the whole manifold-viz subsystem: which trials run it (the
-    n_seeds/n_seeds_offset seed window), whether the raw per-eval embeddings outlive the post-trial render
+    n-seeds/n-seeds-offset seed window), whether the raw per-eval embeddings outlive the post-trial render
     (store_cache), which panel groups are emitted and for which evals (stills), the pooled shared-frame fit,
     the per-method params, and colors."""
 
@@ -760,10 +814,10 @@ class ManifoldVizConfig:
         # [n_seeds_offset, n_seeds_offset + n_seeds). n_seeds 0 disables the subsystem; a window past the
         # end of the study's seed sweep is legal and simply selects nothing (see train.py's gate).
         if self.n_seeds < 0:
-            raise ValueError(f"n_seeds must be >= 0, got {self.n_seeds}")
+            raise ValueError(f"n-seeds must be >= 0, got {self.n_seeds}")
 
         if self.n_seeds_offset < 0:
-            raise ValueError(f"n_seeds_offset must be >= 0, got {self.n_seeds_offset}")
+            raise ValueError(f"n-seeds-offset must be >= 0, got {self.n_seeds_offset}")
 
         if self.stills not in ("all", "marked"):
             raise ValueError(f"stills must be 'all' or 'marked', got {self.stills!r}")
@@ -771,17 +825,17 @@ class ManifoldVizConfig:
         if self.pooled["budget"] <= 0:
             raise ValueError(f"pooled.budget must be > 0, got {self.pooled['budget']}")
 
-        if self.pooled["pca_bounds"] not in (None, "final"):
-            raise ValueError(f"pooled.pca_bounds must be null or 'final', got {self.pooled['pca_bounds']!r}")
+        if self.pooled["pca-bounds"] not in (None, "final"):
+            raise ValueError(f"pooled.pca-bounds must be null or 'final', got {self.pooled['pca-bounds']!r}")
 
-        if self.umap["n_neighbors"] < 2:
-            raise ValueError(f"umap.n_neighbors must be >= 2, got {self.umap['n_neighbors']}")
+        if self.umap["n-neighbors"] < 2:
+            raise ValueError(f"umap.n-neighbors must be >= 2, got {self.umap['n-neighbors']}")
 
-        if not 0.0 <= self.umap["min_dist"] < 1.0:
-            raise ValueError(f"umap.min_dist must be in [0.0, 1.0), got {self.umap['min_dist']}")
+        if not 0.0 <= self.umap["min-dist"] < 1.0:
+            raise ValueError(f"umap.min-dist must be in [0.0, 1.0), got {self.umap['min-dist']}")
 
-        if not 0.0 < self.orient["ema_tau"] <= 1.0:
-            raise ValueError(f"orient.ema_tau must be in (0.0, 1.0], got {self.orient['ema_tau']}")
+        if not 0.0 < self.orient["ema-tau"] <= 1.0:
+            raise ValueError(f"orient.ema-tau must be in (0.0, 1.0], got {self.orient['ema-tau']}")
 
 
 def load_manifold_viz_trial_config_dict() -> dict:
@@ -809,17 +863,17 @@ class StatsConfig:
     bold_high: bool
     ordered: bool
     heatmap: bool  # (True) shade score cells by value over a fixed 0 -> 100 range
-    supp_scores: dict  # {primitive: bool, n_shot: bool}; supplemental score columns appended right of the composite columns
+    supp_scores: dict  # {primitive: bool, n-shot: bool}; supplemental score columns appended right of the composite columns
     overrides: bool  # (True) append the "Arm Overrides" / "Coord Overrides" config tables to each xlsx sheet
     dpi: int  # raster resolution of every stats png (chkpt_means, the score / convergence / logit-scale tables and plots, the coord strips, the logit-scale convergence plots)
 
     def __post_init__(self):
 
         if self.spread_type not in ("std", "ste"):
-            raise ValueError(f"Unknown stats spread_type: '{self.spread_type}', must be one of {{std, ste}}")
+            raise ValueError(f"Unknown stats spread-type: '{self.spread_type}', must be one of {{std, ste}}")
 
-        if set(self.supp_scores) != {"primitive", "n_shot"}:
-            raise ValueError(f"stats supp_scores must have exactly the keys {{primitive, n_shot}}, got {sorted(self.supp_scores)}")
+        if set(self.supp_scores) != {"primitive", "n-shot"}:
+            raise ValueError(f"stats supp-scores must have exactly the keys {{primitive, n-shot}}, got {sorted(self.supp_scores)}")
 
 
 def load_stats_config_dict() -> dict:
@@ -827,7 +881,7 @@ def load_stats_config_dict() -> dict:
         return yaml.safe_load(f)
 
 def get_config_stats():
-    return StatsConfig(**load_stats_config_dict())
+    return StatsConfig(**field_kwargs(load_stats_config_dict()))
 
 
 def load_learning_curves_config_dict() -> dict:
@@ -845,11 +899,13 @@ def load_zip_config_dict() -> dict:
 @dataclass
 class StudyConfig:
     """config/campaigns/CAMP/STUDY.yaml contents -- one study's trial matrix (see campaign_runner): its arms
-    (ablation_arms) x coords (hpo_coords) x datasets, run for n_trials_screen seeds each in the screening phase,
-    then each arm's best coord per dataset topped up to n_trials_refine seeds in the refine phase (null: no refine
+    (ablation-arms) x coords (hpo-coords) x datasets, run for n-trials-screen seeds each in the screening phase,
+    then each arm's best coord per dataset topped up to n-trials-refine seeds in the refine phase (null: no refine
     phase), then -- with trainval -- each of those picks retrained on the trainval partition up to its
-    refine-selected checkpoint, one run per refine seed (the trainval phase). baseline_overrides is a flat set of
-    overrides laid on every trial of the study, nameless -- arm / coord names read as if it were empty.
+    refine-selected checkpoint, one run per refine seed (the trainval phase). baseline-overrides is a flat set of
+    overrides laid on every trial of the study, nameless -- arm / coord names read as if it were empty -- listed
+    as hpo-coords is, one override key per entry, but each assigned ONE value; held here as the {key: value}
+    mapping the list amounts to.
     Override keys are dot-paths into the trial config (utils.config.load_train_config_dict's shape: a sibling
     file's fields under its stem or its config.file alias, train.yaml's unprefixed), rewritten here to their
     cfg-key spelling (canonical_key_path). active is the study's on/off switch: (false) it stays under its
@@ -861,7 +917,7 @@ class StudyConfig:
     n_trials_refine: int | None
     trainval: bool
     datasets: list
-    baseline_overrides: dict
+    baseline_overrides: list  # the yaml's list of single-key entries; the {key: value} mapping from __post_init__ on
     ablation_arms: list
     hpo_coords: list
 
@@ -873,38 +929,66 @@ class StudyConfig:
         if not isinstance(self.active, bool):
             raise ValueError(f"active must be true or false, got {self.active!r}")
 
-        # baseline_overrides is not a matrix dimension: it is one flat set of overrides laid on every trial
-        # of the study, so it takes scalars only -- a dict would be a combo group and a list a combo list
-        if not isinstance(self.baseline_overrides, dict):
-            raise ValueError(f"baseline_overrides must be a mapping of override key -> value, got {type(self.baseline_overrides).__name__}")
-        nested = {k: v for k, v in self.baseline_overrides.items() if isinstance(v, (dict, list))}
+        # baseline-overrides is not a matrix dimension: it is one flat set of overrides laid on every trial
+        # of the study -- a flat list like hpo-coords', one override key per entry, but each assigned ONE value: it
+        # takes scalars only -- a dict would be a combo group and a list a combo list
+        for entry in self.baseline_overrides:
+            if not (isinstance(entry, dict) and len(entry) == 1):
+                raise ValueError(
+                    f"each baseline-overrides entry must be ONE override key assigned its value "
+                    f"(e.g. `- loss.crit: bce`), got {entry!r}"
+                )
+        nested = sorted(k for entry in self.baseline_overrides for k, v in entry.items() if isinstance(v, (dict, list)))
         if nested:
             raise ValueError(
-                f"baseline_overrides takes scalar values -- no combo groups or combo lists: {sorted(nested)}. "
-                f"It applies to every trial, so it has nothing to vary over; sweep in ablation_arms / hpo_coords instead."
+                f"baseline-overrides takes scalar values -- no combo groups or combo lists: {nested}. "
+                f"It applies to every trial, so it has nothing to vary over; sweep in ablation-arms / hpo-coords instead."
             )
 
         if self.n_trials_refine is not None and self.n_trials_screen > self.n_trials_refine:
             raise ValueError(
-                f"n_trials_screen ({self.n_trials_screen}) exceeds n_trials_refine ({self.n_trials_refine}): the refine phase "
-                f"tops each pick up FROM its n_trials_screen screening trials TO n_trials_refine, so n_trials_refine must be "
-                f">= n_trials_screen (or null to skip the refine phase)"
+                f"n-trials-screen ({self.n_trials_screen}) exceeds n-trials-refine ({self.n_trials_refine}): the refine phase "
+                f"tops each pick up FROM its n-trials-screen screening trials TO n-trials-refine, so n-trials-refine must be "
+                f">= n-trials-screen (or null to skip the refine phase)"
             )
 
         if self.trainval and self.n_trials_refine is None:
             raise ValueError(
-                "trainval: true requires a refine phase (n_trials_refine set): the trainval phase trains each refine pick "
+                "trainval: true requires a refine phase (n-trials-refine set): the trainval phase trains each refine pick "
                 "up to its refine-selected checkpoint"
             )
+
+        # hpo-coords is a flat list of sweep variables, one per entry: a single override key assigned the list of
+        # values it is swept over (a one-value list pins it). Every variable is crossed with every other, so the
+        # coords always form a full grid -- an entry carries no name, and never ties two keys' values together
+        for variable in self.hpo_coords:
+            if not (isinstance(variable, dict) and len(variable) == 1):
+                raise ValueError(
+                    f"each hpo-coords entry must be ONE override key assigned the list of values it is swept over "
+                    f"(e.g. `- lr.init: [2.0e-5, 2.0e-4]`), got {variable!r}"
+                )
+            (key, values), = variable.items()
+            if not (isinstance(values, list) and values):
+                raise ValueError(
+                    f"hpo-coords variable '{key}' must be assigned a non-empty list of values (a one-value list pins it), "
+                    f"got {values!r}"
+                )
 
         # one spelling per key from here on (hardware.x -> hw.x), so the names, overrides.json, the disjointness /
         # inert checks and the alias tables never see the same field under two keys
         def canonical_items(combo_groups):
             return [[{k if k == "name" else canonical_key_path(k): v for k, v in item.items()} for item in group]
                     for group in combo_groups]
-        self.baseline_overrides = {canonical_key_path(k): v for k, v in self.baseline_overrides.items()}
+        self.baseline_overrides = [{canonical_key_path(k): v for k, v in entry.items()} for entry in self.baseline_overrides]
         self.ablation_arms = canonical_items(self.ablation_arms)
-        self.hpo_coords = canonical_items(self.hpo_coords)
+        self.hpo_coords = [{canonical_key_path(k): values for k, values in variable.items()} for variable in self.hpo_coords]
+
+        for name, entries in (("baseline-overrides", self.baseline_overrides), ("hpo-coords", self.hpo_coords)):
+            keys = [k for entry in entries for k in entry]
+            repeated = sorted({k for k in keys if keys.count(k) > 1})
+            if repeated:
+                raise ValueError(f"{name} lists {repeated} more than once; each variable takes one entry.")
+        self.baseline_overrides = {k: v for entry in self.baseline_overrides for k, v in entry.items()}
 
 
 @dataclass
@@ -925,25 +1009,25 @@ class GenSplitConfig:
     def __post_init__(self):
 
         if self.size_dev <= 0:
-            raise ValueError(f"size_dev must be greater than 0, got {self.size_dev}")
+            raise ValueError(f"size-dev must be greater than 0, got {self.size_dev}")
 
         if len(self.nst_names) != len(self.nst_seps) + 1:
             raise ValueError(
-                f"len(nst_names) ({len(self.nst_names)}) != "
-                f"len(nst_seps) + 1 ({len(self.nst_seps)})"
+                f"len(nst-names) ({len(self.nst_names)}) != "
+                f"len(nst-seps) + 1 ({len(self.nst_seps)})"
             )
 
 
 def apply_splits_debug_overrides(cfg_dict: dict) -> dict:
     cfg_dict = dict(cfg_dict)
     dev_cfg = cfg_dict.get("dev", {}) or {}
-    if dev_cfg.get("debug_mode", False):
-        cfg_dict["pct_ood_tol"] = dev_cfg["debug"]["pct_ood_tol"]
+    if dev_cfg.get("debug-mode", False):
+        cfg_dict["pct-ood-tol"] = dev_cfg["debug"]["pct-ood-tol"]
     return cfg_dict
 
 def get_config_splits():
     with open(paths["config"] / "preprocessing" / "split_gen.yaml") as f:
         cfg_dict = yaml.safe_load(f)
     cfg_dict = apply_splits_debug_overrides(cfg_dict)
-    cfg = GenSplitConfig(**cfg_dict)
+    cfg = GenSplitConfig(**field_kwargs(cfg_dict))
     return cfg

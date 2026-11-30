@@ -1,13 +1,13 @@
 """
-Unit tests for bifurcated BCE (loss.crit: bif_bce) and the unified full-batch loss path.
+Unit tests for bifurcated BCE (loss.crit: bif-bce) and the unified full-batch loss path.
 
 Contract under test (see BifurcatedBCECriterion / _loss_full_batch): with no anchor-wise
-method active (cls_imb: null, dsmr off, targ_mass_neut off; focal is value-symmetric
+method active (cls-imb: null, dsmr off, targ-mass-neut off; focal is value-symmetric
 across branches so it may stay on), bifurcated BCE reads 2x the non-bifurcated loss (un-halved
 branch sum) while every gradient -- towers, logit scale/bias (half-live) -- matches non-bifurcated
 BCE 1x. The tests bind the REAL VLMWrapper methods to a lightweight harness `self` (single
 process, world_size 1, so _gather_batch is a no-op) and also cover the branch tuples' shapes, the
-per-branch tower routing, eval mode, the sp no-op of targ_mass_neut, a target blend (loss.blend.lambda)
+per-branch tower routing, eval mode, the sp no-op of targ-mass-neut, a target blend (loss.blend.lambda)
 through _global_batch_loss, and the InfoNCE batch stats.
 """
 from types import SimpleNamespace
@@ -25,10 +25,10 @@ def _cfg(crit, lambda_=0.0, cls_imb=None, focal_gamma=0.0, dsmr=False, neut=Fals
     """The loss-level config (train.yaml's `loss` block, as the criterion reads it)."""
     return {
         "crit": crit, "sim": "cos", "blend": {"lambda": lambda_, "type": "targ"}, "unitless": False,
-        "xnce": {"block_res": None},
-        "bce": {"targ_mass_neut": neut},
+        "xnce": {"block-res": None},
+        "bce": {"targ-mass-neut": neut},
         "wting": {
-            "cls_imb": {"type": cls_imb, "inv_freq": {"gamma": 0.5}, "class_bal": {"beta": 0.9999},
+            "cls-imb": {"type": cls_imb, "inv-freq": {"gamma": 0.5}, "class-bal": {"beta": 0.9999},
                         "norm": False},
             **({"focal": {"gamma": focal_gamma}} if focal_gamma > 0.0 else {}),  # config load prunes the block when gamma = 0.0
             "bce": {"dsmr": dsmr},
@@ -39,11 +39,11 @@ def _cfg(crit, lambda_=0.0, cls_imb=None, focal_gamma=0.0, dsmr=False, neut=Fals
 
 def _targ(targ, tsm_type="linear"):
     """A target spec (train.yaml's loss1 / loss2 block); the tsm is read by InfoNCE only."""
-    return {"targ": targ, "xnce": {"tsm": {"type": tsm_type, "sm_scale": 1.0}}}
+    return {"targ": targ, "xnce": {"tsm": {"type": tsm_type, "sm-scale": 1.0}}}
 
 
-CRIT_CLS = {"bce": L.BCECriterion, "bif_bce": L.BifurcatedBCECriterion, "xnce": L.InfoNCECriterion}
-HIST_BINS = 20  # the harness' reporting.learning_curves.hist_bins
+CRIT_CLS = {"bce": L.BCECriterion, "bif-bce": L.BifurcatedBCECriterion, "xnce": L.InfoNCECriterion}
+HIST_BINS = 20  # the harness' reporting.learning-curves.hist-bins
 
 
 def _make_crit(cfg, K, B, targ1="mp", targ2="sp"):
@@ -85,8 +85,8 @@ def _make_harness(model, crit):
     # InfoNCE diagnostics run
     h.cfg = SimpleNamespace(
         loss=crit.cfg,
-        reporting={"batch_diagnostics": {"emb_logit_grads": True, "sim_grad_sums": True, "sim_targ_stats": True},
-                 "learning_curves": {"hpsm": {"kappas": [0.0, 3.0]}, "hist_bins": HIST_BINS}},
+        reporting={"batch-diagnostics": {"emb-logit-grads": True, "sim-grad-sums": True, "sim-targ-stats": True},
+                 "learning-curves": {"hpsm": {"kappas": [0.0, 3.0]}, "hist-bins": HIST_BINS}},
     )
     return h
 
@@ -110,14 +110,14 @@ def _run_full(crit, img, txt, class_encs_b, train=True):
     (0.0, None),
     (2.0, None),
     (2.0, "sim"),
-    (2.0, "grad_proj"),
-    (2.0, "grad_proj2"),
+    (2.0, "grad-proj"),
+    (2.0, "grad-proj2"),
 ])
 @pytest.mark.parametrize("lambda_", [0.0, 0.3])  # a lone target, and an mp / sp blend
 def test_bif_matches_bce_2x_value_1x_grads(focal_gamma, center, lambda_):
     B, K, D = 32, 8, 16
     res = {}
-    for crit_name in ("bce", "bif_bce"):
+    for crit_name in ("bce", "bif-bce"):
         img, txt, class_encs_b = _data(B, K, D)
         crit = _make_crit(_cfg(crit_name, lambda_=lambda_, focal_gamma=focal_gamma, center=center), K, B)
         toy, loss, loss_raw, logits, sims, _ = _run_full(crit, img, txt, class_encs_b)
@@ -129,21 +129,21 @@ def test_bif_matches_bce_2x_value_1x_grads(focal_gamma, center, lambda_):
             "n_branches": (len(logits), len(sims)),
         }
     assert res["bce"]["n_branches"] == (1, 1)
-    assert res["bif_bce"]["n_branches"] == (2, 2)
-    assert res["bif_bce"]["loss"] == pytest.approx(2.0 * res["bce"]["loss"], rel=1e-5)
-    assert res["bif_bce"]["loss_raw"] == pytest.approx(2.0 * res["bce"]["loss_raw"], rel=1e-5)
+    assert res["bif-bce"]["n_branches"] == (2, 2)
+    assert res["bif-bce"]["loss"] == pytest.approx(2.0 * res["bce"]["loss"], rel=1e-5)
+    assert res["bif-bce"]["loss_raw"] == pytest.approx(2.0 * res["bce"]["loss_raw"], rel=1e-5)
     for gk in ("img_g", "txt_g", "scale_g", "bias_g"):
         # atol in units of the gradient's largest entry: the two paths sum the same float32 terms in different
         # orders (the t2i branch is consumed transposed), so an element differs by ulps of its TERMS -- on a
         # near-cancelling one far more than rtol of its own value, and float32's ulp at this scale (~1) is 1.2e-7
         grad_ref = res["bce"][gk]
-        torch.testing.assert_close(res["bif_bce"][gk], grad_ref, rtol=1e-5, atol=1e-6 * grad_ref.abs().max().item())
+        torch.testing.assert_close(res["bif-bce"][gk], grad_ref, rtol=1e-5, atol=1e-6 * grad_ref.abs().max().item())
 
 
 def test_bif_branches_route_one_tower_each():
     B, K, D = 16, 5, 8
     img, txt, class_encs_b = _data(B, K, D)
-    crit = _make_crit(_cfg("bif_bce"), K, B)
+    crit = _make_crit(_cfg("bif-bce"), K, B)
     _, _, _, _, sims, _ = _run_full(crit, img, txt, class_encs_b)
     # i2t branch has no graph path into the text embeddings, t2i none into the image embeddings
     assert torch.autograd.grad(sims[0].sum(), txt, retain_graph=True, allow_unused=True)[0] is None
@@ -161,7 +161,7 @@ def test_bif_criterion_consumes_t2i_transposed():
     class_encs_b = torch.randint(0, K, (B,), generator=g)
     A = torch.randn(B, B, generator=g)
     C = torch.randn(B, B, generator=g)
-    crit = _make_crit(_cfg("bif_bce", cls_imb="inv_freq", dsmr=True, neut=True), K, B)
+    crit = _make_crit(_cfg("bif-bce", cls_imb="inv-freq", dsmr=True, neut=True), K, B)
 
     loss, _, _, _ = crit((A, C), class_encs_b, [None] * B, train=True, logit_scale=None, sim=None)
 
@@ -178,14 +178,14 @@ def test_bif_criterion_consumes_t2i_transposed():
 def test_bif_eval_loss_equals_raw_2x():
     B, K, D = 16, 5, 8
     raws = {}
-    for crit_name in ("bce", "bif_bce"):
+    for crit_name in ("bce", "bif-bce"):
         img, txt, class_encs_b = _data(B, K, D)
         # neut/dsmr/focal on: eval must ignore every weighting knob and return the raw reading
         crit = _make_crit(_cfg(crit_name, focal_gamma=2.0, dsmr=True, neut=True), K, B)
         _, loss, loss_raw, _, _, _ = _run_full(crit, img, txt, class_encs_b, train=False)
         assert loss.item() == pytest.approx(loss_raw.item())
         raws[crit_name] = loss_raw.item()
-    assert raws["bif_bce"] == pytest.approx(2.0 * raws["bce"], rel=1e-5)
+    assert raws["bif-bce"] == pytest.approx(2.0 * raws["bce"], rel=1e-5)
 
 
 def test_targ_mass_neut_noop_under_iw_active_under_sw():
@@ -194,7 +194,7 @@ def test_targ_mass_neut_noop_under_iw_active_under_sw():
     for targ in ("sp", "mp"):
         for neut in (False, True):
             img, txt, class_encs_b = _data(B, K, D)
-            crit = _make_crit(_cfg("bif_bce", neut=neut), K, B, targ1=targ)
+            crit = _make_crit(_cfg("bif-bce", neut=neut), K, B, targ1=targ)
             _, loss, _, _, _, _ = _run_full(crit, img, txt, class_encs_b)
             losses[(targ, neut)] = loss.item()
     # sp rows carry unit target mass -> neutralization divides by 1 (no-op)
@@ -203,7 +203,7 @@ def test_targ_mass_neut_noop_under_iw_active_under_sw():
     assert abs(losses[("mp", True)] - losses[("mp", False)]) > 1e-6
 
 
-@pytest.mark.parametrize("crit_name", ["bce", "bif_bce"])
+@pytest.mark.parametrize("crit_name", ["bce", "bif-bce"])
 def test_target_blend_through_global_batch_loss(crit_name):
     B, K, D, lambda_ = 16, 5, 8, 0.3
     img, txt, class_encs_b = _data(B, K, D)
@@ -211,7 +211,7 @@ def test_target_blend_through_global_batch_loss(crit_name):
     toy = Toy().train()
     h = _make_harness(toy, crit)
     loss, loss_raw, _, _, logits, _, batch_stats, sims = h._global_batch_loss(img, txt, class_encs_b, [None] * B)
-    assert len(logits) == len(sims) == (2 if crit_name == "bif_bce" else 1)
+    assert len(logits) == len(sims) == (2 if crit_name == "bif-bce" else 1)
     assert torch.isfinite(loss) and torch.isfinite(loss_raw)
     loss.backward()
     # both towers and both logit scalars receive grads
@@ -248,7 +248,7 @@ def test_target_blend_through_global_batch_loss(crit_name):
     assert batch_stats["sim_margin"] == pytest.approx([0.5 * (a + b) for a, b in zip(i2t, t2i)], abs=1e-5)
 
 
-@pytest.mark.parametrize("crit_name", ["bce", "bif_bce", "xnce"])
+@pytest.mark.parametrize("crit_name", ["bce", "bif-bce", "xnce"])
 def test_batch_stats_carry_a_unitless_loss_blends_lambda_eff(crit_name):
     # the lambda_eff curve strip's series: recorded by the criterion where unitless reweights a loss blend's two
     # terms (Criterion.term_coeffs), absent from the batch stats on static weights
@@ -265,13 +265,13 @@ def test_batch_stats_carry_a_unitless_loss_blends_lambda_eff(crit_name):
     assert 0.0 < batch_stats["lambda_eff"] < 1.0
 
 
-@pytest.mark.parametrize("center", ["sim", "grad_proj", "grad_proj2"])
+@pytest.mark.parametrize("center", ["sim", "grad-proj", "grad-proj2"])
 @pytest.mark.parametrize("focal_gamma", [0.0, 2.0])
 def test_bce_centering_is_not_read_under_infonce(center, focal_gamma):
     # loss.logits.bce.center is the sigmoid path's and declared inert under InfoNCE, so it must leave an InfoNCE
     # run BIT-identical. Read, it is a no-op only in exact arithmetic -- a row softmax is shift-invariant, so
     # dL/dsim has zero row / column sums under any weighting that reads the logits through p (focal included):
-    # grad_proj* subtract a mean that is zero, `sim` shifts every logit alike -- and perturbs the run at ~1e-8
+    # grad-proj* subtract a mean that is zero, `sim` shifts every logit alike -- and perturbs the run at ~1e-8
     K, B = 6, 24
 
     def grads(center_):

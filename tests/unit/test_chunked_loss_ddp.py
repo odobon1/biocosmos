@@ -1,5 +1,5 @@
 """
-DDP equivalence tests for the tiled/chunked global-batch BCE loss (hardware.loss_chunk_size.bce).
+DDP equivalence tests for the tiled/chunked global-batch BCE loss (hardware.loss-chunk-size.bce).
 
 The single-GPU tests in test_chunked_loss.py pin down the tiling math across the full config space; the
 2-rank test here pins down the DISTRIBUTED machinery that only exists across ranks: the cross-rank
@@ -19,14 +19,14 @@ asserts three paths agree to fp32 precision on every rank, per config case:
   (REF)   standard DDP: batch_step + loss.backward()      -- production path
   (CHUNK) batch_step_chunked                              -- no_sync + tiled backward + manual all-reduce
 
-Cases: a plain BCE step, a BCE step with cls_imb.norm (the embedding-free banded weight-mean sweep), an
+Cases: a plain BCE step, a BCE step with cls-imb.norm (the embedding-free banded weight-mean sweep), an
 mp / phylo target blend (the blended target tiles and the banded soft-target dsmr-mass all-reduce), a
-tax-target case (the tax target tiles under sharding), two centering cases, two bif_bce cases (the
-banded two-branch tiles with row-wise dsmr + targ_mass_neut, and a blend with per-branch grad-proj
+tax-target case (the tax target tiles under sharding), two centering cases, two bif-bce cases (the
+banded two-branch tiles with row-wise dsmr + targ-mass-neut, and a blend with per-branch grad-proj
 constants -- the branch grad-mean all-reduce under sharding), two unitless loss blends (loss.blend.type
 loss + loss.unitless: the per-term dsmr masses and the banded term-magnitude pre-sweep's all-reduce, bce and
-bif_bce + grad-proj), and two loss blends on separate logit scalars (loss.logits.shared false: the second
-scalar pair's band-partial grads under the manual all-reduce, per-pair grad-proj constants, bce and bif_bce).
+bif-bce + grad-proj), and two loss blends on separate logit scalars (loss.logits.shared false: the second
+scalar pair's band-partial grads under the manual all-reduce, per-pair grad-proj constants, bce and bif-bce).
 The 2-rank test requires >= 2 CUDA devices;
 skipped otherwise. An assertion failure in any rank propagates out of mp.spawn and fails the test.
 
@@ -53,10 +53,10 @@ def cfg_loss(lambda_=0.0, cls_imb_norm=False, center=None, crit="bce", neut=Fals
     """The loss-level config (train.yaml's `loss` block, as the criterion reads it)."""
     return {
         "crit": crit, "sim": "cos", "blend": {"lambda": lambda_, "type": blend_type}, "unitless": unitless,
-        "bce": {"targ_mass_neut": neut},  # read by bif_bce only
+        "bce": {"targ-mass-neut": neut},  # read by bif-bce only
         "wting": {
-            "cls_imb": {"type": "inv_freq", "inv_freq": {"gamma": 0.5},
-                        "class_bal": {"beta": 0.9999}, "norm": cls_imb_norm},
+            "cls-imb": {"type": "inv-freq", "inv-freq": {"gamma": 0.5},
+                        "class-bal": {"beta": 0.9999}, "norm": cls_imb_norm},
             "focal": {"gamma": 2.0},
             "bce": {"dsmr": True},
         },
@@ -66,7 +66,7 @@ def cfg_loss(lambda_=0.0, cls_imb_norm=False, center=None, crit="bce", neut=Fals
 
 def targ_spec(targ):
     """A target spec (train.yaml's loss1 / loss2 block); the tsm is read by InfoNCE only."""
-    return {"targ": targ, "xnce": {"tsm": {"type": "linear", "sm_scale": "pinned"}}}
+    return {"targ": targ, "xnce": {"tsm": {"type": "linear", "sm-scale": "pinned"}}}
 
 
 class _ZSG(torch.autograd.Function):
@@ -87,17 +87,17 @@ CASES = [
     ("blend_phylo", cfg_loss(lambda_=0.3), "mp", "phylo"),
     ("tax_dsmr", cfg_loss(), "tax", "sp"),
     ("center_sim", cfg_loss(center="sim"), "mp", "sp"),
-    ("center_gp2_blend", cfg_loss(lambda_=0.3, center="grad_proj2"), "mp", "sp"),
-    # bif_bce: banded two-branch tiles (row-wise dsmr + neut), and a blend with per-branch grad-proj
+    ("center_gp2_blend", cfg_loss(lambda_=0.3, center="grad-proj2"), "mp", "sp"),
+    # bif-bce: banded two-branch tiles (row-wise dsmr + neut), and a blend with per-branch grad-proj
     # constants (exercises the branch grad-mean all-reduce under sharding)
-    ("bif_dsmr_neut", cfg_loss(crit="bif_bce", neut=True), "mp", "sp"),
-    ("bif_gp_blend", cfg_loss(lambda_=0.3, crit="bif_bce", center="grad_proj"), "mp", "phylo"),
+    ("bif_dsmr_neut", cfg_loss(crit="bif-bce", neut=True), "mp", "sp"),
+    ("bif_gp_blend", cfg_loss(lambda_=0.3, crit="bif-bce", center="grad-proj"), "mp", "phylo"),
     # loss blend: per-term DSMR masses + the unitless term magnitudes (pre-sweep all-reduce) under sharding
     ("loss_blend_unitless", cfg_loss(lambda_=0.3, blend_type="loss", unitless=True), "mp", "phylo"),
-    ("bif_loss_blend_unitless_gp", cfg_loss(lambda_=0.3, crit="bif_bce", center="grad_proj", neut=True, blend_type="loss", unitless=True), "mp", "phylo"),
+    ("bif_loss_blend_unitless_gp", cfg_loss(lambda_=0.3, crit="bif-bce", center="grad-proj", neut=True, blend_type="loss", unitless=True), "mp", "phylo"),
     # separate logit scalars: the second pair's band-partial grads (manual all-reduce) and per-pair grad-proj constants
-    ("sep_scalars_gp2", cfg_loss(lambda_=0.3, center="grad_proj2", blend_type="loss", shared=False), "mp", "phylo"),
-    ("bif_sep_scalars_unitless", cfg_loss(lambda_=0.3, crit="bif_bce", neut=True, blend_type="loss", unitless=True, shared=False), "mp", "phylo"),
+    ("sep_scalars_gp2", cfg_loss(lambda_=0.3, center="grad-proj2", blend_type="loss", shared=False), "mp", "phylo"),
+    ("bif_sep_scalars_unitless", cfg_loss(lambda_=0.3, crit="bif-bce", neut=True, blend_type="loss", unitless=True, shared=False), "mp", "phylo"),
 ]
 
 
@@ -156,9 +156,9 @@ def build_harness(model_ddp, crit, world_size, device):
         loss=crit.cfg,
         loss_chunk_size=None,
         hw=SimpleNamespace(mixed_prec=False),
-        reporting={"batch_diagnostics": {"emb_logit_grads": True, "sim_grad_sums": True, "sim_targ_stats": True,
-                                     "text_toks": False},
-                 "learning_curves": {"hpsm": {"kappas": [0.0, 3.0, 10_000.0]}, "hist_bins": 20}},
+        reporting={"batch-diagnostics": {"emb-logit-grads": True, "sim-grad-sums": True, "sim-targ-stats": True,
+                                     "text-toks": False},
+                 "learning-curves": {"hpsm": {"kappas": [0.0, 3.0, 10_000.0]}, "hist-bins": 20}},
         device=device,
     )
     return h
@@ -184,10 +184,10 @@ def full_batch_reference(toy, compute_sim, crit, fi, ft, fc, ftd):
             b = 0.5 * b + 0.5 * b.detach()
         if clamp:
             s = s.clamp(max=math.log(100))
-        if center == "grad_proj":
+        if center == "grad-proj":
             sim = _ZSG.apply(sim)
         sim_scaled = sim * s.exp()
-        if center == "grad_proj2":
+        if center == "grad-proj2":
             sim_scaled = _ZSG.apply(sim_scaled)
         if center == "sim":
             sim_scaled = sim_scaled - sim_scaled.mean()
@@ -224,7 +224,7 @@ def run(rank, world_size, port):
     import utils.loss as L
     from models import VLMWrapper
     from utils.head import compute_sim
-    crit_cls = {"bce": L.BCECriterion, "bif_bce": L.BifurcatedBCECriterion}
+    crit_cls = {"bce": L.BCECriterion, "bif-bce": L.BifurcatedBCECriterion}
     L.get_phylo_vcv = lambda dataset: DummyPhyloVCV()  # phylo targets without a tree
 
     Harness._unwrapped_model = VLMWrapper._unwrapped_model
@@ -308,7 +308,7 @@ def run(rank, world_size, port):
             # the hard-pair margins of both anchor directions, folded across bands as per-anchor sums, must
             # match the full batch's at every kappa -- the large one included
             S_gt, Q_gt = sims_gt[0].detach().float(), targs_gt.float()
-            kappas = h_chunk.cfg.reporting["learning_curves"]["hpsm"]["kappas"]
+            kappas = h_chunk.cfg.reporting["learning-curves"]["hpsm"]["kappas"]
             for key, S, Q in (("sim_margin_i2t", S_gt, Q_gt), ("sim_margin_t2i", S_gt.T, Q_gt.T)):
                 for kappa, margin in zip(kappas, stats_chunk[key]):
                     margin_gt = L.hard_pair_similarity_margin(S, Q, kappa).mean().item()

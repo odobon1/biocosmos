@@ -78,11 +78,11 @@ def test_replenishment_is_bounded_by_the_batch_size(pool, slurm) -> None:
     assert argv[-3].endswith("utils/job_chain/worker.sbatch") and argv[-1] == pool.pool_id  # the pool's identity rides the command line
 
 def test_an_edit_of_n_gpus_applies_to_the_jobs_submitted_from_then_on(pool, slurm) -> None:
-    # workers re-read config/job_chain.yaml, and slurm.n_gpus is what a submission asks for as the file reads then:
+    # workers re-read config/job_chain.yaml, and slurm.n-gpus is what a submission asks for as the file reads then:
     # changed under a running chain (2 -> 1), it leaves the job already queued as it was submitted, and still queued,
     # and the next one asks for the new count
     spawner = _spawner(pool, slurm)
-    two, one = (make_cfg(max_jobs=10, spawn_size=1, slurm={**make_cfg().slurm, "n_gpus": n}) for n in (2, 1))
+    two, one = (make_cfg(max_jobs=10, spawn_size=1, slurm={**make_cfg().slurm, "n-gpus": n}) for n in (2, 1))
 
     assert spawner.replenish(two) == 1 and spawner.replenish(one) == 1
 

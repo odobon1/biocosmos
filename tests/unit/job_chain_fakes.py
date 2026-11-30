@@ -17,6 +17,7 @@ import sys
 
 import pytest
 
+from utils.config import yaml_keys
 from utils.job_chain import config, queue
 from utils.job_chain.config import PoolConfig
 from utils.job_chain.queue import Trial
@@ -185,7 +186,7 @@ def magic(monkeypatch):
 
 def make_cfg(**overrides) -> PoolConfig:
     """A PoolConfig for tests, each setting overridable."""
-    cfg = dict(max_jobs=3, spawn_size=2, slurm={"gpu": "h200", "n_gpus": 1, "time": "16:00:00", "cpus": 16, "mem": 512})
+    cfg = dict(max_jobs=3, spawn_size=2, slurm={"gpu": "h200", "n-gpus": 1, "time": "16:00:00", "cpus": 16, "mem": 512})
     cfg.update(overrides)
     return PoolConfig(**cfg)
 
@@ -245,9 +246,9 @@ import fcntl, json, os, shutil, subprocess, sys, time
 fpath_cfg, fpath_result = sys.argv[1:]
 with open(fpath_cfg) as f:
     cfg = json.load(f)
-key = "/".join(str(v) for v in (cfg["campaign"], cfg["study"], cfg["phase"], cfg["dataset"], cfg["arm"], cfg["coord"], cfg["idx_seed"] + 1))
+key = "/".join(str(v) for v in (cfg["campaign"], cfg["study"], cfg["phase"], cfg["dataset"], cfg["arm"], cfg["coord"], cfg["idx-seed"] + 1))
 dpath_trial = os.path.join("artifacts", cfg["campaign"], "_study", cfg["study"], "_phase", cfg["phase"], "_dataset", cfg["dataset"], "_arm", cfg["arm"],
-                           "_coord", cfg["coord"], "_trial", str(cfg["idx_seed"] + 1))
+                           "_coord", cfg["coord"], "_trial", str(cfg["idx-seed"] + 1))
 dpath_chkpt = os.path.join(dpath_trial, "chkpts", "in_progress")
 
 with open("script.lock", "w") as lockf:
@@ -401,7 +402,7 @@ class Sandbox:
         from dataclasses import asdict
         self.cfg.update(cfg)
         settings = {name: value for name, value in self.cfg.items() if not name.isupper()}
-        (self.dpath / "config" / "job_chain.yaml").write_text(yaml.safe_dump(asdict(make_cfg(**settings))))
+        (self.dpath / "config" / "job_chain.yaml").write_text(yaml.safe_dump(yaml_keys(asdict(make_cfg(**settings)))))
         (self.dpath / "magic.json").write_text(json.dumps({**MAGIC, **{name: value for name, value in self.cfg.items() if name.isupper()}}))
 
     def queue(self, *camp_names: str) -> None:
@@ -412,10 +413,10 @@ class Sandbox:
     def study(self, name: str, **spec) -> None:
         """Write config/campaigns/CAMP/STUDY.yaml: the study `name` of the campaign CAMP."""
         import yaml
-        spec = {"active": True, "n_trials_screen": 1, "n_trials_refine": None, "trainval": False, "datasets": ["cub"], "baseline_overrides": {},
+        spec = {"active": True, "n_trials_screen": 1, "n_trials_refine": None, "trainval": False, "datasets": ["cub"], "baseline_overrides": [],
                 "ablation_arms": [[{"loss.loss1.targ": "sp", "name": "sp"}, {"loss.loss1.targ": "phylo", "name": "hp"}]],
-                "hpo_coords": [[{"name": "base"}]], **spec}
-        (self.dpath / "config" / "campaigns" / CAMP / f"{name}.yaml").write_text(yaml.safe_dump(spec))
+                "hpo_coords": [], **spec}
+        (self.dpath / "config" / "campaigns" / CAMP / f"{name}.yaml").write_text(yaml.safe_dump(yaml_keys(spec)))
 
     def script(self, default: str | dict | None = None, **trials) -> None:
         """Script the stand-in driver: `default` for attempts nothing else covers, and per trial (keyword: the trial's

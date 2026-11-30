@@ -84,7 +84,7 @@ def sep_logit_scalars(cfg_loss):
     for loss1's term, logit_scale2 / logit_bias2 for loss2's): loss.logits.shared false under a loss blend
     (loss.blend.type loss) of two live targets -- a target blend or a lone target is one loss on one set of
     logits, which leaves nothing to separate. Both pairs follow the one loss.logits block (init, freeze,
-    clamp, center, scalar_lr_factor).
+    clamp, center, scalar-lr-factor).
     """
     return not cfg_loss["logits"]["shared"] and cfg_loss["blend"]["type"] == "loss" and 0.0 < cfg_loss["blend"]["lambda"] < 1.0
 
@@ -100,7 +100,7 @@ class Criterion(abc.ABC):
     loss.blend.type targ the one loss against the blended distribution, under loss.blend.type loss each
     spec's own loss L(Y_k) weighted w_k -- one criterion, similarity and weighting config either way. On
     shared logit scalars the loss is affine in the target, so the two coincide (value and gradients) unless
-    a target-dependent factor is on: focal, DSMR and targ_mass_neut read the term's own target, and
+    a target-dependent factor is on: focal, DSMR and targ-mass-neut read the term's own target, and
     loss.unitless rescales each term to unit magnitude. Under separate logit scalars (sep_scalars) each
     term of a loss blend is scored on its own logits -- the one sim matrix under the term's own scale / bias.
 
@@ -111,15 +111,15 @@ class Criterion(abc.ABC):
     wting_dim: int
     bifurcated = False  # True -> consumes the (i2t, t2i) branch logits pair (see BifurcatedBCECriterion)
     lambda_eff = None  # the last training batch's effective lambda (term_coeffs), or None
-    dlogscale_correction = None  # this forward's block_res correction to logit_scale's gradient, or None
-    block_stats = None  # this forward's block_res batch record (the correction(s) applied, per-term coverage), or None
+    dlogscale_correction = None  # this forward's block-res correction to logit_scale's gradient, or None
+    block_stats = None  # this forward's block-res batch record (the correction(s) applied, per-term coverage), or None
 
     def __init__(self, cfg_loss, cfg_loss1, cfg_loss2, dataset, split, train_pt, device, batch_size):
         self.cfg = cfg_loss
         self.targ_specs = targ_specs(cfg_loss["blend"]["lambda"], cfg_loss1, cfg_loss2)
         self.device = device
         self.batch_size = batch_size
-        counts, self.wt_mean = build_wting(cfg_loss["wting"]["cls_imb"], dataset, split, train_pt, self.wting_dim, batch_size)
+        counts, self.wt_mean = build_wting(cfg_loss["wting"]["cls-imb"], dataset, split, train_pt, self.wting_dim, batch_size)
         self.counts = counts.to(device)
 
     @staticmethod
@@ -127,7 +127,7 @@ class Criterion(abc.ABC):
         crit_cls = {
             "xnce": InfoNCECriterion,
             "bce":     BCECriterion,
-            "bif_bce": BifurcatedBCECriterion,
+            "bif-bce": BifurcatedBCECriterion,
         }[cfg_loss["crit"]]
 
         return crit_cls(cfg_loss, cfg_loss1, cfg_loss2, dataset, split, train_pt, device, batch_size)
@@ -201,7 +201,7 @@ class Criterion(abc.ABC):
         return coeffs
 
     def _cls_imb_wts(self, class_encs_b):
-        return compute_cls_imb_wts(self.cfg["wting"]["cls_imb"], self.counts, class_encs_b, self.wting_dim, self.wt_mean, self.batch_size)
+        return compute_cls_imb_wts(self.cfg["wting"]["cls-imb"], self.counts, class_encs_b, self.wting_dim, self.wt_mean, self.batch_size)
 
     def _focal_2d(self, Z, Y):
         if "focal" not in self.cfg["wting"]:
@@ -304,7 +304,7 @@ def infonce_hard_kl_ir(Q, alpha):
 def tsm_target_scale(cfg_tsm, alpha):
     """
     The scale the target simplex mapping puts on the memberships Q before its row softmax
-    (InfoNCECriterion._tsm's constants): 2 alpha under sm_scale pinned, alpha under pinned1, 4 alpha under
+    (InfoNCECriterion._tsm's constants): 2 alpha under sm-scale pinned, alpha under pinned1, 4 alpha under
     pinned4, c itself under a fixed c -- and inf under the linear tsm, whose zeros sit at minus infinity in the
     log. For a two-level row of binary memberships it is the log ratio of the positive level to the negative
     one, and for any Q in [0, 1] (every target type's) a row's log range is at most this, so a mapping at or
@@ -313,7 +313,7 @@ def tsm_target_scale(cfg_tsm, alpha):
     """
     if cfg_tsm["type"] == "linear":
         return math.inf
-    scale_Q = cfg_tsm["sm_scale"]
+    scale_Q = cfg_tsm["sm-scale"]
     if scale_Q in ("pinned", "pinned1", "pinned4"):
         return {"pinned": 2.0, "pinned1": 1.0, "pinned4": 4.0}[scale_Q] * alpha
     return scale_Q
@@ -329,7 +329,7 @@ def infonce_train_resid(Y, alpha, s, binary, inside):
     tsm's target scale (tsm_target_scale: the log ratio of a two-level row's levels, inf under the linear tsm;
     None where the term is a blend of two specs and says nothing), `binary` whether the spec's memberships are
     binary (targ sp / mp), and `inside` whether the mapping keeps every row inside the band by construction
-    (a softmax tsm at s <= 2 alpha: sm_scale pinned, pinned1, a fixed c <= 2 alpha; Q in [0, 1] for every target).
+    (a softmax tsm at s <= 2 alpha: sm-scale pinned, pinned1, a fixed c <= 2 alpha; Q in [0, 1] for every target).
 
     Per row, in this order:
     - inside: every row is feasible, exactly -- the boundary included (pinned: s = 2 alpha), where the stored
@@ -408,10 +408,10 @@ def infonce_train_resid(Y, alpha, s, binary, inside):
 def infonce_block_resid(Y, sim, logit_scale, clamp, full, coeff, spec=None, type_res="res"):
     """
     The zero-valued loss term that blocks the residual part of one InfoNCE term's gradient
-    (loss.xnce.block_res) -- the logit scale's alone (alpha_*), or the whole model's: the scale's and,
-    through the similarities, the towers' (full_*) -- leaving its structural part to flow alone, on the
+    (loss.xnce.block-res) -- the logit scale's alone (alpha-*), or the whole model's: the scale's and,
+    through the similarities, the towers' (full-*) -- leaving its structural part to flow alone, on the
     anchor rows whose residual is reliably known (infonce_train_resid) and nowhere else; the whole
-    residual, or one of its two parts along s* (*_res, *_ires, *_ures: `type_res`).
+    residual, or one of its two parts along s* (*-res, *-ires, *-ures: `type_res`).
 
     Per pair and anchor direction the term's gradient at the logits z = alpha * s splits as
 
@@ -442,7 +442,7 @@ def infonce_block_resid(Y, sim, logit_scale, clamp, full, coeff, spec=None, type
     is the ires strip itself (by the envelope theorem over the minimizer s*; on a hard row both read
     -2 M lam), so the three variants are the gradients of the potentials alpha <R, s> / B, alpha <R, s*> / B
     and alpha <R, s - s*> / B with R and s* held fixed -- and under full the towers' residual is blocked
-    under res and ures, never under ires, where full would coincide with alpha (so there is no full_ires
+    under res and ures, never under ires, where full would coincide with alpha (so there is no full-ires
     value). s* is taken off the residual
     the correction uses, p* = y + R on the applied rows (the closed forms', the active sets'), so the
     blocked quantity is the strip the correction removes where it is applied; the diagnostics' strips
@@ -480,17 +480,17 @@ def infonce_block_resid(Y, sim, logit_scale, clamp, full, coeff, spec=None, type
     - logit_scale -- the term's raw log logit-scale parameter (model.logit_scale)
     - clamp -------- logits.scale.clamp, so the term takes compute_logits' clamp-then-exp path and is
                      held at zero with the parameter once the cap holds
-    - full --------- block the residual from the similarities' gradient too (full_*), not the scale's
-                     alone (alpha_*); nothing to block there under type_res ires
+    - full --------- block the residual from the similarities' gradient too (full-*), not the scale's
+                     alone (alpha-*); nothing to block there under type_res ires
     - coeff -------- the term's detached loss coefficient c_k (Criterion.term_coeffs): its blend weight, or
                      under loss.unitless that weight over its detached loss; applied here, once, and not by
                      the caller
     - spec --------- the term's target spec (loss1 / loss2: targ + xnce.tsm), from which
                      infonce_train_resid takes the tsm's target scale, whether the memberships are binary
-                     and whether the mapping keeps every row inside the band (a fixed sm_scale c decides
+                     and whether the mapping keeps every row inside the band (a fixed sm-scale c decides
                      that against alpha's value: one device sync, that configuration alone); None for a
                      term that blends two specs (loss.blend.type targ), which says nothing about its rows
-    - type_res ----- which part of the residual is blocked (loss.xnce.block_res' second half): res (the whole),
+    - type_res ----- which part of the residual is blocked (loss.xnce.block-res' second half): res (the whole),
                      ires (the irreducible part, (p* - y) s*) or ures (the interaction, (p* - y)(s - s*))
 
     Returns (term, correction, coverage, bound):
@@ -558,7 +558,7 @@ def _block_resid_s_opt(Y, R, applied, alpha64):
 def _resid_contract(S, S_opt, type_res):
     """
     What one anchor direction's residual rows are contracted against for the scale's part of the correction
-    (loss.xnce.block_res' second half, `type_res`): the direction's own sims (res: the whole residual strip (p* - y) s), the
+    (loss.xnce.block-res' second half, `type_res`): the direction's own sims (res: the whole residual strip (p* - y) s), the
     optimal geometry (ires: (p* - y) s*) or the model's geometry standing off it (ures: (p* - y)(s - s*)). `S` the
     direction's detached float64 sims ([R, B]: sim's rows for image anchors, sim.T's for text anchors), `S_opt`
     _block_resid_s_opt's for the same anchor rows (one geometry for both directions, as p* is), None under res.
@@ -572,7 +572,7 @@ def _block_resid_rows(Y, alpha64, spec):
     infonce_train_resid over the rows of one term's target distribution `Y` ([R, B], float64; the full matrix or
     a row tile of it) under what the term's `spec` says of them (infonce_block_resid's): the tsm's target scale,
     whether the memberships are binary and whether the mapping keeps every row inside the band (a fixed
-    sm_scale c decides that against alpha's value: one device sync, that configuration alone). `alpha64` the
+    sm-scale c decides that against alpha's value: one device sync, that configuration alone). `alpha64` the
     term's post-clamp logit scale, detached float64. Shared by the full-batch term (infonce_block_resid) and the
     tiled one (chunked_infonce_loss_backward).
     """
@@ -581,9 +581,9 @@ def _block_resid_rows(Y, alpha64, spec):
     else:
         tsm = spec["xnce"]["tsm"]
         s, binary = tsm_target_scale(tsm, alpha64), spec["targ"] in ("sp", "mp")
-        if tsm["type"] == "linear" or tsm["sm_scale"] == "pinned4":
+        if tsm["type"] == "linear" or tsm["sm-scale"] == "pinned4":
             inside = False
-        elif tsm["sm_scale"] in ("pinned", "pinned1"):
+        elif tsm["sm-scale"] in ("pinned", "pinned1"):
             inside = True  # s = 2 alpha / alpha: inside by construction, whatever alpha is
         else:
             inside = bool(s <= 2 * alpha64)  # a fixed c: inside iff c <= 2 alpha
@@ -631,7 +631,7 @@ class InfoNCECriterion(Criterion):
 
         Solved and returned in float64. The softmax's negatives reach exp(-2 alpha), which flushes to
         exact zero in float32 from alpha ~ 50.6 -- past the base-model scales the run starts from
-        (clip_vitb16 ~100, siglip_vitb16 ~117) under sm_scale pinned. That costs the loss nothing (a
+        (clip-vitb16 ~100, siglip-vitb16 ~117) under sm-scale pinned. That costs the loss nothing (a
         flushed entry contributes ~1e-86 to its CE) but it destroys the row-wise target-implied scale
         bound the batch stats read off Y: scale_req = 0.5 * log(max Y / min Y) goes to infinity where
         the true bound is alpha * (max_j Q_ij - min_j Q_ij), at most alpha itself -- pinned means the
@@ -647,7 +647,7 @@ class InfoNCECriterion(Criterion):
         if cfg_tsm["type"] == "linear":
             Y = Q / Q_mass[:, None]  # pt[B, B]; for MP + HCon (note: symmetrical for MP, non-symmetrical for HCon)
         elif cfg_tsm["type"] == "softmax":
-            scale_Q = cfg_tsm["sm_scale"]
+            scale_Q = cfg_tsm["sm-scale"]
             if scale_Q in ("pinned", "pinned1", "pinned4"):
                 logit_scale = logit_scale.detach()
                 if self.cfg["logits"]["scale"]["clamp"]:
@@ -667,8 +667,8 @@ class InfoNCECriterion(Criterion):
 
     def _set_block_stats(self, corrections, coverages, bounds):
         """
-        The batch's record of loss.xnce.block_res' intervention (block_stats;
-        TrainPipeline._record_train_batch reads it whether or not the sim_targ_stats diagnostics are on), from
+        The batch's record of loss.xnce.block-res' intervention (block_stats;
+        TrainPipeline._record_train_batch reads it whether or not the sim-targ-stats diagnostics are on), from
         the terms' (correction, coverage, bound) as infonce_block_resid returns them: the delta it made to each
         logit-scale parameter's gradient (grad_after = grad_before + it) -- every term's on logit_scale under
         shared scalars, the primary term's on logit_scale and the second's on logit_scale2 under separate ones --
@@ -721,7 +721,7 @@ class InfoNCECriterion(Criterion):
             return loss_raw, loss_raw, Q, Y64
 
         W_ci = self._cls_imb_wts(class_encs_b)  # class-imbalance weights; pt[B]
-        if self.cfg["wting"]["cls_imb"]["norm"]:
+        if self.cfg["wting"]["cls-imb"]["norm"]:
             W_ci = W_ci / W_ci.mean()  # pt[B]
 
         losses = []
@@ -738,14 +738,14 @@ class InfoNCECriterion(Criterion):
         coeffs = self.term_coeffs([w for w, _ in terms], losses)
         loss = sum(c * L for c, L in zip(coeffs, losses))
 
-        block = self.cfg["xnce"]["block_res"]
+        block = self.cfg["xnce"]["block-res"]
         if block is not None:
             # each term's residual is its own target's, the float64 distribution it scores against: the
             # blend's under blend.type targ, spec k's under blend.type loss. The one sim matrix serves
             # every term -- it is the terms' logit scalars that differ, not it. Each term carries its own
             # coefficient (a unitless one included), applied inside the term in float64
             clamp = self.cfg["logits"]["scale"]["clamp"]
-            type_block, type_res = block.split("_")  # {alpha, full}_{res, ires, ures} (infonce_block_resid)
+            type_block, type_res = block.split("-")  # {alpha, full}-{res, ires, ures} (infonce_block_resid)
             log_scales = self._per_term(lambda t: t, logit_scale, len(terms))
             # each term's spec: its own under blend.type loss or a lone target; none for the one term of a
             # target blend, whose rows no spec describes
@@ -793,7 +793,7 @@ class BCECriterion(Criterion):
             return loss_raw, loss_raw, Y, Y
 
         W_ci = self._cls_imb_wts(class_encs_b)  # class-imbalance weights; pt[B, B]
-        if self.cfg["wting"]["cls_imb"]["norm"]:
+        if self.cfg["wting"]["cls-imb"]["norm"]:
             W_ci = W_ci / W_ci.mean()
 
         losses = []
@@ -861,7 +861,7 @@ class BifurcatedBCECriterion(Criterion):
         # per-anchor weights are row weights in both branches (rows = each direction's anchors;
         # paired image/text share the class, so w_ci indexes both directions)
         w_ci = self._cls_imb_wts(class_encs_b)  # class-imbalance weights; pt[B]
-        if self.cfg["wting"]["cls_imb"]["norm"]:
+        if self.cfg["wting"]["cls-imb"]["norm"]:
             w_ci = w_ci / w_ci.mean()
 
         losses = []
@@ -877,7 +877,7 @@ class BifurcatedBCECriterion(Criterion):
             loss_i2t_1d = (W_i2t * loss_i2t_2d_raw).sum(dim=1)  # pt[B]
             loss_t2i_1d = (W_t2i * loss_t2i_2d_raw).sum(dim=1)  # pt[B]
 
-            if self.cfg["bce"]["targ_mass_neut"]:
+            if self.cfg["bce"]["targ-mass-neut"]:
                 Y_mass = Y_k.sum(dim=1)  # pt[B]
                 loss_i2t_1d = loss_i2t_1d / Y_mass
                 loss_t2i_1d = loss_t2i_1d / Y_mass
@@ -931,13 +931,13 @@ def pos_prevalence(cfg_loss, cfg_loss1, cfg_loss2, dataset, split, train_pt, bat
     Expected weighted positive prevalence p = sum(W * Y) / sum(W) of a BCE-family loss's B x B blended
     target matrix (diagonal included) under uniform batch sampling from the train partition -- the constant
     sigmoid probability minimizing the expected weighted BCE (for binary and soft targets alike), so
-    logit(p) is the matched logit-bias init (logits.bce.bias.init: pos_prevalence). Computed once at the
+    logit(p) is the matched logit-bias init (logits.bce.bias.init: pos-prevalence). Computed once at the
     class level from the pair-probability matrix (_pair_prob_freqs, sums to B), each same-class cell
     split into the anchor's own slot (target 1 under every targ type) and its other same-class slots
     (target 0 under sp, 1 otherwise); the blend Y = sum_k w_k Y_k is taken over the live target specs
     (targ_specs) before the weights, which read it. W holds the loss's weights that are constant given
     the pair's classes -- class-imbalance (per-anchor / per-pair by the criterion's wting_dim), DSMR and
-    targ_mass_neut with the expected (global / per-anchor-class) target masses in place of the batch's
+    targ-mass-neut with the expected (global / per-anchor-class) target masses in place of the batch's
     -- not focal (prediction-dependent). Under loss.blend.type loss the loss is a sum of per-spec terms
     (Criterion.loss_terms), each under its own target's weights W_k, and the minimizing constant is
     p = sum_k w_k sum(W_k * Y_k) / sum_k w_k sum(W_k) -- under the static term weights w_k (loss.unitless'
@@ -970,21 +970,21 @@ def pos_prevalence(cfg_loss, cfg_loss1, cfg_loss2, dataset, split, train_pt, bat
     P_self = torch.diag(counts[encs] / counts.nansum())
     P = torch.stack((P_self, P_full - P_self))
 
-    wting_dim = {"bce": 2, "bif_bce": 1}[cfg_loss["crit"]]
+    wting_dim = {"bce": 2, "bif-bce": 1}[cfg_loss["crit"]]
     mass_WY = mass_W = 0.0
     for w_term, Y_rest in terms:
         Y = torch.stack((torch.ones(K, K, dtype=torch.float64), Y_rest))
         if wting_dim == 2:
-            W = _compute_wts(cfg_loss["wting"]["cls_imb"], P_full)  # per-pair; [K, K]
+            W = _compute_wts(cfg_loss["wting"]["cls-imb"], P_full)  # per-pair; [K, K]
             if cfg_loss["wting"]["bce"]["dsmr"]:
                 mass_pos = B * (P * Y).sum()  # expected batch target mass: each of the B anchor slots contributes sum(P * Y)
                 W = W * _dsmr_weight(Y, mass_pos, B**2 - mass_pos, B)
         else:
-            W = _compute_wts(cfg_loss["wting"]["cls_imb"], counts[encs])[:, None]  # per-anchor (row); [K, 1]
+            W = _compute_wts(cfg_loss["wting"]["cls-imb"], counts[encs])[:, None]  # per-anchor (row); [K, 1]
             row_mass = (P * Y).sum(dim=(0, 2)) / P_self.diagonal()  # expected row target mass given the anchor's class; [K]
             if cfg_loss["wting"]["bce"]["dsmr"]:
                 W = W * _dsmr_weight(Y, row_mass[:, None], B - row_mass[:, None], B)  # _dsmr_weight_rows' B vs B**2 scale: constant factor, cancels in the ratio
-            if cfg_loss["bce"]["targ_mass_neut"]:
+            if cfg_loss["bce"]["targ-mass-neut"]:
                 W = W / row_mass[:, None]
         mass_WY += w_term * (W * P * Y).sum()
         mass_W += w_term * (W * P).sum()
@@ -992,7 +992,7 @@ def pos_prevalence(cfg_loss, cfg_loss1, cfg_loss2, dataset, split, train_pt, bat
     return (mass_WY / mass_W).item()
 
 # ------------------------------------------------------------------------------------------------
-# Tiled / chunked global-batch BCE-family loss (hardware.loss_chunk_size.bce)
+# Tiled / chunked global-batch BCE-family loss (hardware.loss-chunk-size.bce)
 #
 # The full-batch contrastive loss materializes several BxB matrices (sim, logits, weights, loss) and
 # their autograd graph -- O(B^2) VRAM, the wall that OOMs bs32k. The chunked path computes the exact
@@ -1007,31 +1007,31 @@ def pos_prevalence(cfg_loss, cfg_loss1, cfg_loss2, dataset, split, train_pt, bat
 # all-reduces so every rank returns identical full-batch values; the leaves' band-partial dL/dembs sum
 # to the full gradient across ranks (completed by batch_step_chunked's grad all-reduce).
 #
-# Supports the full BCE-family config space (bce and bif_bce, incl. mp/sp/tax/phylo targets and their
-# blend under either loss.blend.type, cls_imb.norm, loss.unitless) -- InfoNCE has its own tiled path
+# Supports the full BCE-family config space (bce and bif-bce, incl. mp/sp/tax/phylo targets and their
+# blend under either loss.blend.type, cls-imb.norm, loss.unitless) -- InfoNCE has its own tiled path
 # (chunked_infonce_loss_backward). The target tiles are the loss terms' (loss_term_spec_fns): the criterion's blended
 # targets under blend.type targ (blend_targ_block_fn: sum_k w_k Q_k over the live target specs, Y = Q for
 # the BCE family), each spec's own Q_k under blend.type loss -- all on the block's one logits tile, or
 # under separate logit scalars (loss.logits.shared false) each term on its own scalar pair's logits tile
-# off the block's one sim tile, grad_proj* then projecting per pair (_crit_center_grad_mean). The
-# reductions that couple across the whole BxB matrix -- the cls_imb.norm weight-mean normalizers (a 2D
-# band sweep for bce; bif_bce's 1D per-anchor vector is O(B) and built outright), bce's global DSMR mass
+# off the block's one sim tile, grad-proj* then projecting per pair (_crit_center_grad_mean). The
+# reductions that couple across the whole BxB matrix -- the cls-imb.norm weight-mean normalizers (a 2D
+# band sweep for bce; bif-bce's 1D per-anchor vector is O(B) and built outright), bce's global DSMR mass
 # per term, and under loss.unitless the terms' loss magnitudes (_term_loss_values) -- are all DETACHED
 # constants, so they are precomputed (cheap embedding-free closed forms + no_grad band sweeps,
 # all-reduced to rank-identical values) before the single grad-carrying backward sweep applies them as
 # constants. See _precompute_crit_consts.
 #
-# A bifurcated criterion (bif_bce) runs each block as TWO branch tiles in the branches' own anchor
+# A bifurcated criterion (bif-bce) runs each block as TWO branch tiles in the branches' own anchor
 # frames -- i2t = (img rows, detached txt), t2i = (txt rows, detached img); Y is symmetric, so one
 # targ block serves both -- with half-live logit scalars (compute_logits), reproducing the full-batch
 # opposite-tower detach routing directly on the leaves (~2x that criterion's per-block compute/memory,
-# same O(C*B) asymptotics). Its row-local weightings (row-wise DSMR, targ_mass_neut) need complete
+# same O(C*B) asymptotics). Its row-local weightings (row-wise DSMR, targ-mass-neut) need complete
 # rows, which every [C, B] tile has.
 #
 # Centering (logits.bce.center) is reproduced exactly, never per-tile: "sim" recovers the full-batch
 # sim mean in-graph per block via the cos bilinearity mean(sim) = mean(img) . mean(txt) (geo sims have
 # no closed form -- TrainConfig rejects center: sim + chunking + geo, and this module asserts it);
-# grad_proj/grad_proj2 precompute the full-batch mean of the incoming gradient at the projection node
+# grad-proj/grad-proj2 precompute the full-batch mean of the incoming gradient at the projection node
 # (_crit_center_grad_mean: a band sweep with tile-local autograd, all-reduced) and every tile subtracts
 # that constant (_ZeroSumGradConst via compute_logits's center_global) in place of the full path's
 # g.mean() -- per branch for a bifurcated criterion (each branch's projection sees only its own
@@ -1131,7 +1131,7 @@ def hard_pair_similarity_margin(S, Q, kappa):
 
     - S ---- [R, B] similarities (a full BxB matrix, or a row-block of one)
     - Q ---- [R, B] target memberships in [0, 1]
-    - kappa  hardness weight; reporting.learning_curves.hpsm.kappas lists the values curved
+    - kappa  hardness weight; reporting.learning-curves.hpsm.kappas lists the values curved
 
     Returns Δs_i(kappa) per row, [R]; the batch statistic is its mean over all B rows. Rows are the
     anchors: on S (image rows, text columns) that is the I2T margin, on S.T with Q.T the T2I one; the
@@ -1513,9 +1513,9 @@ def infonce_sim_grad_entropies(Y, P_i2t, P_t2i, P_opt, R):
 def sim_grad_entropies_actual(grad_sim):
     """
     infonce_sim_grad_entropies' pair / anchor / active trio off the similarity gradient the towers ACTUALLY
-    received: the retained sims' .grad after the backward (batch_diagnostics.sim_grad_sums; bf16 under mixed
+    received: the retained sims' .grad after the backward (batch-diagnostics.sim-grad-sums; bf16 under mixed
     precision, read as it is), which carries every weight the loss does -- class-imbalance, focal, the blend
-    coefficients, loss.unitless, block_res' correction -- where the analytic family reads the unweighted
+    coefficients, loss.unitless, block-res' correction -- where the analytic family reads the unweighted
     loss_raw gradient off the blended target distribution. The measurement beside the decomposition, as the scale
     figures' (actual) panel is beside their dscale ones.
 
@@ -1610,7 +1610,7 @@ def infonce_batch_stats(sim, targs, y, logits, logit_scale, clamp):
       compute_logits applies, so exactly at the cap it goes whichever way the running torch's clamp
       backward breaks the tie (the gradient passes in 2.5 / 2.7, is blocked in 2.14).
 
-      Under loss.xnce.block_res the loss carries a term cancelling the residual, which
+      Under loss.xnce.block-res the loss carries a term cancelling the residual, which
       changes what the optimizer sees, not the decomposition reported here. On a LONE target the
       parameter then follows the struct entry exactly. On a loss blend of two it does NOT: this whole
       family is built from the blended distribution Y, while the loss blocks each term's own residual
@@ -1618,7 +1618,7 @@ def infonce_batch_stats(sim, targs, y, logits, logit_scale, clamp):
       sum_k w_k p*(Y_k) -- struct came out 0.69% off the parameter's gradient on an sp + mp blend at
       alpha 1. (The full entry stays exact there, the loss being affine in the target; under
       loss.unitless neither is, the coefficients then not summing to 1 while Y is renormalized -- a
-      scale this family has never carried, block_res or not.) The exact reading of the
+      scale this family has never carried, block-res or not.) The exact reading of the
       intervention is dlogscale_correction, logged separately: the delta the parameter's gradient
       actually received (grad_after = grad_before + dlogscale_correction; zero under a held clamp or a
       frozen scale, as the parameter's own gradient is).
@@ -1779,7 +1779,7 @@ class _SimTargStatsAccum:
     path can report the same batch_stats keys as sim_targ_batch_stats without holding
     the full BxB matrices. sim/targ min/max/mean are exact; their median is over a strided subsample
     of each tile (an exact BxB median would need the whole matrix). Similarities, targets and probabilities
-    are also summarized as histograms of `hist_bins` bins (reporting.learning_curves.hist_bins), which stream
+    are also summarized as histograms of `hist_bins` bins (reporting.learning-curves.hist-bins), which stream
     exactly -- counts just add across tiles and ranks. The mean hard-pair similarity margins (sim_margin*, one entry per hpsm_kappas
     value) are exact too: a margin is a softmax-weighted mean along its anchor's whole row, so each
     direction is read off the tile that holds its anchors as rows -- I2T off the image-anchor tile, T2I off
@@ -1890,7 +1890,7 @@ def _crit_block_weight_bce(crit, logits_f, targs, class_encs_rows, class_encs_co
     cfg_wting = crit.cfg["wting"]
 
     W_ci = compute_cls_imb_wts(
-        cfg_wting["cls_imb"], 
+        cfg_wting["cls-imb"], 
         crit.counts, 
         class_encs_rows, 
         crit.wting_dim,
@@ -1922,11 +1922,11 @@ def _bif_branches(img, txt):
 def _bif_block_invariants(crit, targs, B):
     """
     Branch-invariant per-block weighting factors (Y symmetric, so both branch frames share them,
-    as the full-batch path computes them once): the row-wise DSMR weights and the targ_mass_neut
+    as the full-batch path computes them once): the row-wise DSMR weights and the targ-mass-neut
     row masses; None when the corresponding toggle is off.
     """
     W_dsmr = _dsmr_weight_rows(targs, B) if crit.cfg["wting"]["bce"]["dsmr"] else None
-    neut_mass = targs.sum(dim=1) if crit.cfg["bce"]["targ_mass_neut"] else None
+    neut_mass = targs.sum(dim=1) if crit.cfg["bce"]["targ-mass-neut"] else None
     return W_dsmr, neut_mass
 
 def _bif_block_num_raw(crit, logits_f, targs, w_rows, W_dsmr, neut_mass):
@@ -1962,7 +1962,7 @@ def _crit_block_logits_f(crit, rows, cols, compute_logits, center, center_global
 
     `center`/`center_globals` (one per scalar pair) are passed through to compute_logits: the chunked
     sweeps supply the full-batch quantity (in-graph global sim mean for "sim"; detached full-batch
-    incoming-grad mean for grad_proj/grad_proj2) so tiles reproduce full-batch centering exactly, never
+    incoming-grad mean for grad-proj/grad-proj2) so tiles reproduce full-batch centering exactly, never
     the per-tile mean.
     """
     sim_block = compute_sim(rows, cols, crit.cfg["sim"])
@@ -1977,8 +1977,8 @@ def _precompute_crit_consts(crit, terms, class_encs_b, B, chunk_size, device, lo
     """
     Detached global constants for the criterion (see module header), one consts dict per loss term. For
     bce, cls_imb_mean (mean of W_ci, shared by the terms) and the term's dsmr_mass are embedding-free;
-    for bif_bce the consts are just the full normalized 1D per-anchor weight vector (O(B), built outright
-    -- its cls_imb.norm mean is over B values, and row-wise DSMR needs no global mass), so the consts
+    for bif-bce the consts are just the full normalized 1D per-anchor weight vector (O(B), built outright
+    -- its cls-imb.norm mean is over B values, and row-wise DSMR needs no global mass), so the consts
     dicts are structurally distinct and a bif crit can never reach the 2D _crit_block_weight_bce. The
     sweeps cover only this rank's row-band [lo, hi); the partial sums are all-reduced so every rank
     derives identical constants.
@@ -1989,18 +1989,18 @@ def _precompute_crit_consts(crit, terms, class_encs_b, B, chunk_size, device, lo
     cfg_w = crit.cfg["wting"]
 
     if crit.bifurcated:
-        # full [B] per-anchor weight vector, incl. the cls_imb.norm batch-mean division -- exactly
+        # full [B] per-anchor weight vector, incl. the cls-imb.norm batch-mean division -- exactly
         # as BifurcatedBCECriterion.__call__ computes it (rank-identical, no collective)
-        w_ci = compute_cls_imb_wts(cfg_w["cls_imb"], crit.counts, class_encs_b, crit.wting_dim, crit.wt_mean, crit.batch_size)
-        if cfg_w["cls_imb"]["norm"]:
+        w_ci = compute_cls_imb_wts(cfg_w["cls-imb"], crit.counts, class_encs_b, crit.wting_dim, crit.wt_mean, crit.batch_size)
+        if cfg_w["cls-imb"]["norm"]:
             w_ci = w_ci / w_ci.mean()
         return [{"w_ci": w_ci} for _ in terms]
 
     cls_imb_mean = None
-    if cfg_w["cls_imb"]["norm"]:  # mean of W_ci over BxB -- embedding-free, tiled to stay O(C*B)
+    if cfg_w["cls-imb"]["norm"]:  # mean of W_ci over BxB -- embedding-free, tiled to stay O(C*B)
         s = torch.zeros((), dtype=torch.float64, device=device)
         for rs in range(lo, hi, chunk_size):
-            W_ci = compute_cls_imb_wts(cfg_w["cls_imb"], crit.counts, class_encs_b[rs:rs + chunk_size],
+            W_ci = compute_cls_imb_wts(cfg_w["cls-imb"], crit.counts, class_encs_b[rs:rs + chunk_size],
                                        crit.wting_dim, crit.wt_mean, crit.batch_size, class_encs_cols=class_encs_b)
             s += W_ci.double().sum()
         if world_size > 1:
@@ -2039,7 +2039,7 @@ def _term_loss_values(crit, img, txt, term_fns, consts_list, class_encs_b, B, co
     normalizes by, which the grad sweep needs before its first tile. A no_grad band sweep of the forward
     (one logits tile per block / branch serves every term sharing its scalars), all-reduced across bands. "sim" centering is
     reproduced through the full-batch sim mean (the cos mean factorization -- the same value in every
-    branch frame); grad_proj* leave the forward untouched.
+    branch frame); grad-proj* leave the forward untouched.
     """
     center = crit.cfg["logits"]["bce"]["center"]
     branches = _bif_branches(img, txt) if crit.bifurcated else ((img, txt),)
@@ -2062,20 +2062,20 @@ def _term_loss_values(crit, img, txt, term_fns, consts_list, class_encs_b, B, co
 def _crit_center_grad_mean(crit, img, txt, term_fns, coeffs, class_encs_b, B, consts_list,
                            compute_logits, chunk_size, autocast_ctx, lo, hi, world_size, device):
     """
-    grad_proj/grad_proj2: the detached full-batch mean of the incoming gradient at the criterion's
+    grad-proj/grad-proj2: the detached full-batch mean of the incoming gradient at the criterion's
     projection node, so every tile of the grad sweep subtracts the same constant the full-batch
     _ZeroSumGrad projection would (a per-tile mean would be wrong). Sweeps this rank's band with
     tile-local autograd (the sim tile as leaf, embeddings detached: graphs stay O(C*B), no param
     .grad touched) over the blended loss -- the terms' numerators under their blend coefficients
     `coeffs` (Criterion.term_coeffs) -- which captures the focal-weight gradient terms exactly; band
-    partials are all-reduced. Returns the constant at the node the mode projects: the sim node for grad_proj
-    (e^t folded in by autograd), the scaled-sim node for grad_proj2 (the post-clamp e^t divided
+    partials are all-reduced. Returns the constant at the node the mode projects: the sim node for grad-proj
+    (e^t folded in by autograd), the scaled-sim node for grad-proj2 (the post-clamp e^t divided
     back out, recovered as a probe gradient through compute_logits -- half_live changes no values
     and no dL/dsim, so the plain probe holds for bifurcated branches too).
 
     One constant per logit-scalar pair (n_scalar_pairs), returned as a list: every compute_logits call
     projects at its own node, which under separate logit scalars sees only its own term's incoming grad
-    (under grad_proj2 at its own e^t). A bifurcated criterion gets a per-branch (i2t, t2i) tuple instead
+    (under grad-proj2 at its own e^t). A bifurcated criterion gets a per-branch (i2t, t2i) tuple instead
     of a scalar: each branch's projection node sees only its own incoming grad (the branches join only
     at the scalar loss), and the two frames' grad means differ under per-anchor row weighting, so a
     shared constant would be silently wrong.
@@ -2106,7 +2106,7 @@ def _crit_center_grad_mean(crit, img, txt, term_fns, coeffs, class_encs_b, B, co
     if world_size > 1:
         dist.all_reduce(g_sums)
     cs = (g_sums / (B * B)).float()  # mean incoming grad at the sim node(s)
-    if crit.cfg["logits"]["bce"]["center"] == "grad_proj2":
+    if crit.cfg["logits"]["bce"]["center"] == "grad-proj2":
         # the scaled-sim node's grad = (sim node's grad) / e^t; recover each pair's post-clamp e^t as a probe gradient
         for g in range(n_pairs):
             probe = torch.zeros(1, 1, device=device, requires_grad=True)
@@ -2132,7 +2132,7 @@ def _row_band(B, chunk_size, rank, world_size):
     if b * world_size != B or b % chunk_size != 0:
         raise ValueError(
             f"global batch ({B}) must split into world_size ({world_size}) equal row-bands, each an exact "
-            f"multiple of hardware.loss_chunk_size ({chunk_size}); got band size {b}"
+            f"multiple of hardware.loss-chunk-size ({chunk_size}); got band size {b}"
         )
     return rank * b, (rank + 1) * b
 
@@ -2174,7 +2174,7 @@ def chunked_bce_loss_backward(img, txt, class_encs_b, targ_data_b, crit, compute
                          text-anchor sim tile (txt rows x all img, no grad) it builds per block for the T2I
                          hard-pair margins included -- and returns batch_stats None.
     - hpsm_kappas ------- kappa values the sim_margin* stats are reported at (one entry each).
-    - hist_bins --------- bins of the *_hist stats (reporting.learning_curves.hist_bins).
+    - hist_bins --------- bins of the *_hist stats (reporting.learning-curves.hist-bins).
 
     Returns (loss, loss_raw, batch_stats, grad_sum_sim), all detached; gradients left in the leaves' /
     params' .grad. grad_sum_sim = sum(dL/dsim), the full-batch sum accumulated tile-by-tile via backward
@@ -2202,12 +2202,12 @@ def chunked_bce_loss_backward(img, txt, class_encs_b, targ_data_b, crit, compute
     )
     coeffs = crit.term_coeffs(term_ws, L_values)
 
-    # grad_proj*: the detached full-batch incoming-grad mean -- the constant every tile of the grad sweep
+    # grad-proj*: the detached full-batch incoming-grad mean -- the constant every tile of the grad sweep
     # subtracts in place of the full path's g.mean() (_ZeroSumGradConst)
     center_const = (
         _crit_center_grad_mean(crit, img, txt, term_fns, coeffs, class_encs_b, B, consts_list, compute_logits,
                                chunk_size, autocast_ctx, lo, hi, world_size, device)
-        if center in ("grad_proj", "grad_proj2") else None
+        if center in ("grad-proj", "grad-proj2") else None
     )
 
     # sim-grad-sum metric (learning-curve strip): accumulated tile-by-tile via backward hooks. Under
@@ -2292,7 +2292,7 @@ def chunked_bce_loss_backward(img, txt, class_encs_b, targ_data_b, crit, compute
     return loss, loss_raw, batch_stats, grad_sum_sim
 
 # ------------------------------------------------------------------------------------------------
-# Tiled / chunked global-batch InfoNCE loss (hardware.loss_chunk_size.xnce)
+# Tiled / chunked global-batch InfoNCE loss (hardware.loss-chunk-size.xnce)
 #
 # InfoNCE's softmax couples every pair of an anchor's row, and its two anchor directions normalize along
 # different axes of the one BxB logit matrix -- image anchors along its rows, text anchors along its columns --
@@ -2303,13 +2303,13 @@ def chunked_bce_loss_backward(img, txt, class_encs_b, targ_data_b, crit, compute
 # transposed -- and in its own frame every tile holds whole anchors: the softmax, the 2D focal weights and the
 # per-anchor class-imbalance weights are tile-local, plain autograd per tile is the exact partial gradient,
 # and the tiles' backwards sum to the full one (both towers are live in both frames and the logit scale takes
-# each frame's share, so nothing is half-live as under bif_bce). The band sharding, the GradCache-style
+# each frame's share, so nothing is half-live as under bif-bce). The band sharding, the GradCache-style
 # embedding leaves and the all-reduced readings are the BCE path's above; ~2x its per-block compute at the
 # same O(C*B) memory (the frames backpropagate one after the other).
 #
-# What couples across tiles is precomputed, or folded after the sweep, as there: the cls_imb.norm normalizer is
+# What couples across tiles is precomputed, or folded after the sweep, as there: the cls-imb.norm normalizer is
 # the mean of the O(B) per-anchor weight vector (built outright), loss.unitless' term magnitudes take a no_grad
-# pre-sweep, and loss.xnce.block_res -- row-wise in the target, contracted against the anchor's sims
+# pre-sweep, and loss.xnce.block-res -- row-wise in the target, contracted against the anchor's sims
 # in both frames -- is applied per tile on the sims (full) and once after the sweep on the scale, its
 # contraction summed over the tiles in float64 (infonce_block_resid).
 #
@@ -2581,7 +2581,7 @@ def chunked_infonce_loss_backward(img, txt, class_encs_b, targ_data_b, crit, com
     the anchors split into world_size equal bands, this rank sweeps its band [rank*b, (rank+1)*b) in blocks of
     C = chunk_size anchors, and each block as two C x B tiles, one per anchor direction in the direction's own
     frame (module header), each backpropagated into the embedding leaves as computed -- peak VRAM O(C*B),
-    per-rank compute O(B^2/world_size). The loss/raw totals, batch stats and block_res record are
+    per-rank compute O(B^2/world_size). The loss/raw totals, batch stats and block-res record are
     all-reduced, so every rank returns identical full-batch values; the leaves' .grad hold this band's PARTIAL
     dL/dembs, which sum to the full gradient across ranks (the caller completes them -- see
     batch_step_chunked). Exact up to floating-point summation order.
@@ -2589,7 +2589,7 @@ def chunked_infonce_loss_backward(img, txt, class_encs_b, targ_data_b, crit, com
     Covers InfoNCECriterion's whole config space: every target and tsm, the blend under either
     loss.blend.type, loss.unitless (a no_grad pre-sweep of the terms' magnitudes), separate logit scalars
     (each term on its own pair's logits tile), class-imbalance + focal weighting, and
-    loss.xnce.block_res, whose record lands on the criterion as the full-batch call leaves it
+    loss.xnce.block-res, whose record lands on the criterion as the full-batch call leaves it
     (crit.block_stats / dlogscale_correction, lambda_eff).
 
     - img, txt --------- detached [B, D] embedding leaves (requires_grad); receive band-partial dL/dembs
@@ -2603,12 +2603,12 @@ def chunked_infonce_loss_backward(img, txt, class_encs_b, targ_data_b, crit, com
     - sim_grad_sums ----- False skips the sim-grad-sum hooks and returns grad_sum_sim None.
     - sim_targ_stats ---- False skips the stats accumulation and the fold pass, and returns batch_stats None.
     - hpsm_kappas ------- kappa values the sim_margin* stats are reported at (one entry each).
-    - hist_bins --------- bins of the *_hist stats (reporting.learning_curves.hist_bins).
+    - hist_bins --------- bins of the *_hist stats (reporting.learning-curves.hist-bins).
 
     Returns (loss, loss_raw, batch_stats, grad_sum_sim), all detached; gradients left in the leaves' /
     params' .grad. batch_stats carries the full-batch path's keys -- sim_targ_batch_stats' (streamed as on
     the BCE path, each direction's margins off its own frame's tiles; no p_hist under InfoNCE),
-    infonce_batch_stats' and, with sim_grad_sums on, sim_grad_entropies_actual's, which the full-batch
+    infonce_batch_stats' and, with sim-grad-sums on, sim_grad_entropies_actual's, which the full-batch
     path's caller adds off the retained sims (TrainPipeline._step_train). The measured gradient is rebuilt
     in float32, where the full-batch path reads a bf16 one under mixed precision. grad_sum_sim =
     sum(dL/dsim), accumulated tile-by-tile over both frames via backward hooks (all-reduced across bands).
@@ -2621,8 +2621,8 @@ def chunked_infonce_loss_backward(img, txt, class_encs_b, targ_data_b, crit, com
 
     cfg = crit.cfg
     clamp = cfg["logits"]["scale"]["clamp"]
-    block = cfg["xnce"]["block_res"]
-    type_block, type_res = block.split("_") if block is not None else (None, None)  # {alpha, full}_{res, ires, ures}
+    block = cfg["xnce"]["block-res"]
+    type_block, type_res = block.split("-") if block is not None else (None, None)  # {alpha, full}-{res, ires, ures}
     block_sims = type_block == "full" and type_res != "ires"  # the irreducible part has no similarity gradient (infonce_block_resid)
     n_pairs = n_scalar_pairs(crit)
     frames = ((img, txt), (txt, img))  # (anchors, candidates) per direction: i2t, t2i
@@ -2632,10 +2632,10 @@ def chunked_infonce_loss_backward(img, txt, class_encs_b, targ_data_b, crit, com
     spec_scales = crit._per_term(lambda t: t, logit_scale, len(spec_fns))  # each live spec's log scale (its tsm's under pinned)
     term_scales = crit._per_term(lambda t: t, logit_scale, n_terms)
 
-    # per-anchor class-imbalance weights, incl. the cls_imb.norm batch-mean division -- exactly as
+    # per-anchor class-imbalance weights, incl. the cls-imb.norm batch-mean division -- exactly as
     # InfoNCECriterion.__call__ computes them (rank-identical, no collective)
     w_ci = crit._cls_imb_wts(class_encs_b)
-    if cfg["wting"]["cls_imb"]["norm"]:
+    if cfg["wting"]["cls-imb"]["norm"]:
         w_ci = w_ci / w_ci.mean()
 
     def targ_tiles(rs, re):
@@ -2828,7 +2828,7 @@ def chunked_infonce_loss_backward(img, txt, class_encs_b, targ_data_b, crit, com
             if fold_actual:
                 (G,) = torch.autograd.grad(tile_loss, sim_leaf)
                 if block_sims:
-                    # block_res' own dL/dsim, -coeff * 0.5 * alpha * (R + R.T) / B per term, both halves
+                    # block-res' own dL/dsim, -coeff * 0.5 * alpha * (R + R.T) / B per term, both halves
                     # off the anchors' row parameters
                     G_block = sum(
                         c64 * 0.5 * alpha64 * (_train_resid_from_params(Y_k, *prm[rs:re].T.unsqueeze(2))

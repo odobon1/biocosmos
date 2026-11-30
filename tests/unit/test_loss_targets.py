@@ -97,7 +97,7 @@ def test_compute_targs_phylo_delegates_to_phylo_matrix() -> None:
 
 
 def _spec(tsm_type, sm_scale):
-    return {"targ": "phylo", "xnce": {"tsm": {"type": tsm_type, "sm_scale": sm_scale}}}
+    return {"targ": "phylo", "xnce": {"tsm": {"type": tsm_type, "sm-scale": sm_scale}}}
 
 
 def _infonce(loss_mod, specs, clamp=True):
@@ -111,7 +111,7 @@ def _infonce(loss_mod, specs, clamp=True):
 def test_targ_dist_is_q_for_bce_and_the_tsm_row_transform_for_infonce() -> None:
     # the target distribution Y a criterion trains against: the BCE family scores each pair against
     # its own target, InfoNCE against Q row-normalized (linear tsm) or row-softmaxed (softmax tsm) --
-    # the pinned scales at the (clamped) live logit scale, a numeric sm_scale as a constant
+    # the pinned scales at the (clamped) live logit scale, a numeric sm-scale as a constant
     loss_mod = import_loss_module()
     Q = torch.tensor([[1.0, 0.5, 0.0], [0.5, 1.0, 0.25], [0.0, 0.25, 1.0]])
     logit_scale = torch.tensor(5.0)  # exp(5) > 100, so the clamped pinned scale reads 100
@@ -133,8 +133,8 @@ def test_targ_dist_is_q_for_bce_and_the_tsm_row_transform_for_infonce() -> None:
 
 def test_softmax_tsm_keeps_full_support_at_the_base_model_scales() -> None:
     # the softmax tsm's negatives reach exp(-2 alpha), which flushes to exact zero in float32 from
-    # alpha ~ 50.6 -- past the scales a run starts from under scale.init null (clip_vitb16 ~100,
-    # siglip_vitb16 ~117.3). Solving in float64 keeps them, which is what holds the row-wise
+    # alpha ~ 50.6 -- past the scales a run starts from under scale.init null (clip-vitb16 ~100,
+    # siglip-vitb16 ~117.3). Solving in float64 keeps them, which is what holds the row-wise
     # target-implied scale bound finite: scale_req = 0.5 log(max Y / min Y) = alpha (max_j Q_ij -
     # min_j Q_ij), the pinned target being exactly reachable at the scale that built it
     loss_mod = import_loss_module()

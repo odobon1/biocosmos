@@ -15,7 +15,7 @@ import torch.nn.functional as F
 import utils.loss as L
 from models import VLMWrapper
 
-HIST_BINS = 20  # the harness' reporting.learning_curves.hist_bins
+HIST_BINS = 20  # the harness' reporting.learning-curves.hist-bins
 KAPPAS = [0.0, 3.0]  # ... and hpsm.kappas
 
 
@@ -23,10 +23,10 @@ def _cfg(crit):
     """The loss-level config (train.yaml's `loss` block, as the criterion reads it)."""
     return {
         "crit": crit, "sim": "cos", "blend": {"lambda": 0.0, "type": "targ"}, "unitless": False,
-        "xnce": {"block_res": None},
-        "bce": {"targ_mass_neut": False},
+        "xnce": {"block-res": None},
+        "bce": {"targ-mass-neut": False},
         "wting": {
-            "cls_imb": {"type": None, "inv_freq": {"gamma": 0.5}, "class_bal": {"beta": 0.9999}, "norm": False},
+            "cls-imb": {"type": None, "inv-freq": {"gamma": 0.5}, "class-bal": {"beta": 0.9999}, "norm": False},
             "bce": {"dsmr": False},
         },
         "logits": {"shared": True, "scale": {"clamp": False}, "bce": {"center": None, "bias": {}}},
@@ -35,7 +35,7 @@ def _cfg(crit):
 
 def _targ(targ):
     """A target spec (train.yaml's loss1 / loss2 block); the tsm is read by InfoNCE only."""
-    return {"targ": targ, "xnce": {"tsm": {"type": "linear", "sm_scale": 1.0}}}
+    return {"targ": targ, "xnce": {"tsm": {"type": "linear", "sm-scale": 1.0}}}
 
 
 def _make_crit(cfg, K, B):
@@ -70,7 +70,7 @@ def _make_harness(crit):
     h.model = Toy().eval()  # the eval pass runs with the model in eval mode; the chunk loss never reads the mode
     h.crit = crit
     h.world_size = 1
-    h.cfg = SimpleNamespace(loss=crit.cfg, reporting={"learning_curves": {"hpsm": {"kappas": KAPPAS}, "hist_bins": HIST_BINS}})
+    h.cfg = SimpleNamespace(loss=crit.cfg, reporting={"learning-curves": {"hpsm": {"kappas": KAPPAS}, "hist-bins": HIST_BINS}})
     return h
 
 

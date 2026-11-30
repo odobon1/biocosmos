@@ -2,15 +2,14 @@ active: true  # {true, false}
 
 datasets: [leps]
 
-n_trials_screen: 3
-n_trials_refine: null  # {null, [int]} >= n_trials_screen; seeds each arm's best coord per dataset is topped up to in the refine phase; (null) no refine phase
-trainval: false  # {true, false}; (true) after the refine phase, retrain each pick on the trainval partition up to its refine-selected checkpoint, one run per refine seed, saving the weights (needs n_trials_refine)
+n-trials-screen: 3
+n-trials-refine: null  # {null, [int]} >= n-trials-screen; seeds each arm's best coord per dataset is topped up to in the refine phase; (null) no refine phase
+trainval: false  # {true, false}; (true) after the refine phase, retrain each pick on the trainval partition up to its refine-selected checkpoint, one run per refine seed, saving the weights (needs n-trials-refine)
 
-baseline_overrides: {}
+baseline-overrides: []
 
-ablation_arms:
+ablation-arms:
   - - {loss.blend.lambda: 0.3, loss.loss2.targ: phylo, htarg.shuffle: true, name: shuffle}
     - {loss.blend.lambda: 0.3, loss.loss2.targ: phylo, htarg.shuffle: false, name: no-shuffle}
 
-hpo_coords:
-  - - {name: base}
+hpo-coords: []

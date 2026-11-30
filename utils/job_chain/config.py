@@ -6,6 +6,7 @@ frozen into a study or a pool. Everything else the chain runs on is a MAGIC para
 from dataclasses import dataclass
 import yaml
 
+from utils.config import field_kwargs
 from utils.paths import paths
 
 
@@ -49,14 +50,14 @@ COMMAND_TIMEOUT_S = 60  # a Slurm client call that takes longer is killed and it
 class PoolConfig:
     max_jobs: int
     spawn_size: int
-    slurm: dict  # gpu, n_gpus, time, cpus, mem
+    slurm: dict  # gpu, n-gpus, time, cpus, mem
 
     def __post_init__(self):
         # the file is edited under a running chain, and a value left blank or mistyped mid-edit still parses: it is
         # an invalid read here, not a failure wherever the value is first used (worker.Worker._reload_cfg keeps the
         # last good read)
         if not (isinstance(self.max_jobs, int) and isinstance(self.spawn_size, int) and isinstance(self.slurm, dict)):
-            raise TypeError(f"config/job_chain.yaml: max_jobs and spawn_size take an integer, slurm a mapping ({self})")
+            raise TypeError(f"config/job_chain.yaml: max-jobs and spawn-size take an integer, slurm a mapping ({self})")
 
     @property
     def continuation_budget(self) -> int:
@@ -69,4 +70,4 @@ class PoolConfig:
 
 def load_pool_config() -> PoolConfig:
     with open(paths["config"] / "job_chain.yaml") as f:
-        return PoolConfig(**yaml.safe_load(f))
+        return PoolConfig(**field_kwargs(yaml.safe_load(f)))

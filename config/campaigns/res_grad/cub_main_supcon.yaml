@@ -15,4 +15,4 @@ ablation-arms:
 hpo-coords:
   - LR: [1.0e-6, 1.0e-5]
   - Scale0: [1, 3, 10, 30, 100]
-  - ScalarsLRX: [100]
+  - ScLRX: [100]

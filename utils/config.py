@@ -263,7 +263,7 @@ class TrainConfig:
     opt: dict  # optimizer.yaml
     lr: dict  # lr_schedule.yaml
     loss: dict
-    htarg: dict  # htargs.yaml
+    ht: dict  # htargs.yaml
 
     reporting: dict  # reporting.yaml contents (get_config_train reads it live when not supplied)
 
@@ -401,12 +401,12 @@ class TrainConfig:
                 "(projection-head dropout needs a projection head)"
             )
 
-        if self.htarg["kernel"] not in ("bm", "laplace", "ou"):
-            raise ValueError(f"Unknown htarg.kernel: '{self.htarg['kernel']}', must be one of {{bm, laplace, ou}}")
+        if self.ht["kernel"] not in ("bm", "laplace", "ou"):
+            raise ValueError(f"Unknown ht.kernel: '{self.ht['kernel']}', must be one of {{bm, laplace, ou}}")
 
-        htarg_beta = self.htarg["exp"]["beta"]
+        htarg_beta = self.ht["exp"]["beta"]
         if isinstance(htarg_beta, bool) or not isinstance(htarg_beta, (int, float)) or htarg_beta <= 0:
-            raise ValueError(f"htarg.exp.beta must be a positive number, got {htarg_beta!r}")
+            raise ValueError(f"ht.exp.beta must be a positive number, got {htarg_beta!r}")
 
         lambda_ = self.loss["blend"]["lambda"]
         if not 0.0 <= lambda_ <= 1.0:
@@ -414,14 +414,14 @@ class TrainConfig:
         # the live target specs: loss1 carries weight 1 - lambda, loss2 weight lambda (utils.loss.targ_specs)
         live_targs = [cfg_targ["targ"] for w, cfg_targ in ((1.0 - lambda_, self.loss["loss1"]), (lambda_, self.loss["loss2"])) if w != 0.0]
 
-        if self.htarg["shuffle"]:
+        if self.ht["shuffle"]:
             if "phylo" not in live_targs:
                 raise ValueError(
-                    "htarg.shuffle=True requires a live phylo target: "
+                    "ht.shuffle=True requires a live phylo target: "
                     "loss.loss1.targ 'phylo' under loss.blend.lambda != 1.0, or loss.loss2.targ 'phylo' under loss.blend.lambda != 0.0"
                 )
             if self.seed is None:
-                raise ValueError("htarg.shuffle=True requires a non-null seed (the shuffle permutation is derived from it and must match across DDP ranks)")
+                raise ValueError("ht.shuffle=True requires a non-null seed (the shuffle permutation is derived from it and must match across DDP ranks)")
 
         if self.loss["crit"] not in ("xnce", "bce", "bif-bce"):
             raise ValueError(f"Unknown loss.crit: '{self.loss['crit']}', must be one of {{xnce, bce, bif-bce}}")
@@ -602,8 +602,8 @@ def inert_params(cfg: TrainConfig) -> dict[str, str]:
         ("model.dropout.siglip.proj-head", cfg.model["arch"]["siglip"]["vis-proj-head"] is None, "model.arch.siglip.vis-proj-head is null"),
         ("opt.wd-excl", cfg.opt["wd"] == 0.0, "opt.wd is 0.0"),
         ("opt.wd-excl.siglip", not is_siglip, "model.arch.model-type is a CLIP model"),
-        ("htarg", "phylo" not in live_targs, "no live target is phylo"),
-        ("htarg.exp", cfg.htarg["kernel"] == "bm", "htarg.kernel is bm"),
+        ("ht", "phylo" not in live_targs, "no live target is phylo"),
+        ("ht.exp", cfg.ht["kernel"] == "bm", "ht.kernel is bm"),
         ("loss.loss1", lambda_ == 1.0, "loss.blend.lambda is 1.0"),
         ("loss.loss2", lambda_ == 0.0, "loss.blend.lambda is 0.0"),
         ("loss.blend.type", lambda_ in (0.0, 1.0), f"loss.blend.lambda is {lambda_} (a lone target)"),
@@ -839,9 +839,9 @@ def get_config_train(cfg_dict: dict) -> TrainConfig:
     cfg_dict = apply_dev_overrides(cfg_dict, dev_overrides)
     cfg_dict = apply_model_specific_defaults(cfg_dict, model_specific)
     cfg_dict = apply_dataset_specific_defaults(cfg_dict, dataset_specific)
-    # htarg is a swept dimension (htarg.* dot-paths in ablation-arms / hpo-coords), so it has to be in place
+    # ht is a swept dimension (ht.* dot-paths in ablation-arms / hpo-coords), so it has to be in place
     # BEFORE the overrides land on it; study trials inject the frozen snapshot, otherwise load live
-    cfg_dict.setdefault("htarg", load_htargs_config_dict())
+    cfg_dict.setdefault("ht", load_htargs_config_dict())
     if overrides is not None:
         cfg_dict = apply_overrides(cfg_dict, overrides)
     # study trials freeze these into the baseline and inject them per trial; otherwise load live

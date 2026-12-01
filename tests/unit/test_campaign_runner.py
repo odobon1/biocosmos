@@ -197,7 +197,7 @@ def _stub_config_files(monkeypatch, train: dict, hardware: dict, htargs: dict, m
 def test_load_or_build_campaign_config_lays_the_campaigns_baseline_overrides_over_the_config_files(tmp_path, monkeypatch) -> None:
     # config/campaigns/CAMP/_baseline_overrides.yaml moves the campaign off the config files' values: each override
     # lands in the snapshot section its key addresses -- general.yaml's fields and its sibling files' in `train`, any
-    # other config file's in its own (hw.* in `hardware`, htarg.* in `htargs`, reporting.*, manifold_viz.*) --
+    # other config file's in its own (hw.* in `hardware`, ht.* in `htargs`, reporting.*, manifold_viz.*) --
     # everything else is the files', and the set is put on record. The result is what is frozen: an edit of the
     # overrides after that reaches the campaign no more than an edit of the files does
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache"})
@@ -205,7 +205,7 @@ def test_load_or_build_campaign_config_lays_the_campaigns_baseline_overrides_ove
                        train={"general": {"n-epochs": 1, "batch-size": 2}, "loss": {"crit": "a", "sim": "b"}, "operational": {"dev": False}},
                        hardware={"mixed-prec": True, "act-chkpt": True}, htargs={"kernel": "k0", "shuffle": False},
                        manifold_viz={"n-seeds": 1, "tsne": {"perplexity": 30}})
-    overrides = {"general.n-epochs": 9, "loss.crit": "z", "hw.mixed-prec": False, "htarg.kernel": "k9",
+    overrides = {"general.n-epochs": 9, "loss.crit": "z", "hw.mixed-prec": False, "ht.kernel": "k9",
                  "reporting.eval.joint": not _EVAL_TOGGLES["joint"], "manifold_viz.tsne.perplexity": 5}
     monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name, aliases: overrides)
 
@@ -1603,8 +1603,8 @@ def test_expand_combo_groups_universal_value_aliases() -> None:
     members = cr._expand_combo_groups(
         [
             [
-                {"htarg.shuffle": True, "general.chain-floor": None},
-                {"htarg.shuffle": False},
+                {"ht.shuffle": True, "general.chain-floor": None},
+                {"ht.shuffle": False},
                 {"loss.blend.lambda": 0.0},
                 {"loss.blend.lambda": 1.0},
             ]
@@ -1614,8 +1614,8 @@ def test_expand_combo_groups_universal_value_aliases() -> None:
                             "universal-value": {True: "T", False: "F", None: "N"}}},
     )
     assert [name for name, _ in members] == [
-        "htarg.shuffle--T_general.chain-floor--N",
-        "htarg.shuffle--F",
+        "ht.shuffle--T_general.chain-floor--N",
+        "ht.shuffle--F",
         "Lambda--0.0",
         "Lambda--1.0",
     ]

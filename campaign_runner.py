@@ -318,8 +318,8 @@ def _load_or_build_campaign_config(camp_name: str) -> dict:
     A study does not build its trials from this snapshot directly but from its own, cut from it at the study's
     first launch (_load_or_build_study_config) and of the same shape. Every trial
     starts from the `train` snapshot and has the sibling snapshots injected per trial (as `hw`, `manifold-viz`,
-    `model-specific`, `dataset-specific`, `reporting`, `dev-overrides`, `htarg`). `htarg` is injected
-    before the arm / coord overrides are applied, since `htarg.*` is a swept dimension. Re-applying the frozen
+    `model-specific`, `dataset-specific`, `reporting`, `dev-overrides`, `ht`). `ht` is injected
+    before the arm / coord overrides are applied, since `ht.*` is a swept dimension. Re-applying the frozen
     `dev` overrides per trial is idempotent -- they are already folded into `train` -- but keeps a later
     `config/train/dev.yaml` edit out of the campaign.
     Model-family `opt` defaults are left unresolved in `train` (kept `null`) and filled per trial from the

@@ -891,7 +891,7 @@ def run_training(cfg):
     seed_libs(cfg.seed)
     apply_backend_flags(cfg.hw)
     configure_phylo_targs(cfg.split["split"], cfg.split["train-pt"], cfg.general["batch-size"],
-                          cfg.htarg["kernel"], cfg.htarg["exp"]["beta"], cfg.htarg["shuffle"], cfg.seed)
+                          cfg.ht["kernel"], cfg.ht["exp"]["beta"], cfg.ht["shuffle"], cfg.seed)
 
     ArtifactManager.set_paths(cfg)
     dist.barrier()  # every rank has read the trial dir's state before rank0 clears a leftover one

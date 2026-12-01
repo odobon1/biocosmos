@@ -12,10 +12,10 @@ baseline-overrides:
   - TSM: linear
 
 ablation-arms:
-  - - {ScalarsFrozen: false, name: UniCL-Learned}
-    - {ScalarsFrozen: true, name: UniCL-Frozen}
+  - - {ScFrz: false, name: UniCL-Learned}
+    - {ScFrz: true, name: UniCL-Frozen}
 
 hpo-coords:
   - LR: [1.0e-6, 1.0e-5]
   - Scale0: [1, 3, 10, 30, 100]
-  - ScalarsLRX: [1000]
+  - ScLRX: [1000]

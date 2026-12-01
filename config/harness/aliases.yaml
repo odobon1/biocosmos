@@ -42,29 +42,36 @@
 config:
   file:
     hardware: hw
-    htargs: htarg
+    htargs: ht
     optimizer: opt
     lr_schedule: lr
   param:  # override key -> name component
     general.batch-size: BS
     general.n-epochs: NEpochs
-    htarg.shuffle: TreeShuffle
+    ht.kernel: Kern
+    ht.shuffle: TreeShuffle
+    ht.exp.beta: KernBeta
     hw.act-chkpt: AC
     loss.blend.lambda: Lambda
     loss.blend.type: Blend
     loss.logits.bce.center: Center
     loss.logits.scalars.bce.bias.init: Bias0
-    loss.logits.scalars.lr-factor: ScalarsLRX
-    loss.logits.scalars.scale.freeze: ScalarsFrozen
+    loss.logits.scalars.lr-factor: ScLRX
+    loss.logits.scalars.scale.freeze: ScFrz
     loss.logits.scalars.scale.init: Scale0
-    loss.logits.scalars.shared: SharedScalars
+    loss.logits.scalars.shared: ScSh
     loss.loss1.targ: Targ
     loss.loss1.xnce.tsm.sm-scale: T2SMScaleX
     loss.loss1.xnce.tsm.type: TSM
     loss.unitless: Unitless
     loss.wting.bce.dsmr: DSMR
+    loss.wting.cls-imb.class-bal-beta: CB
+    loss.wting.cls-imb.inv-freq-gamma: IF
+    loss.wting.cls-imb.norm: BalNorm
+    loss.wting.focal-gamma: Foc
     loss.xnce.block-res: BlockRes
     lr.init: LR
+    lr.warmup: WU
     model.arch.model-type: Model
     opt.wd: WD
   param-value:  # per override key, value -> name component
@@ -75,6 +82,9 @@ config:
       8_192: 8k
       16_384: 16k
       32_768: 32k
+    ht.kernel:
+      bm: BM
+      ou: OU
     loss.loss1.targ:
       sp: SP
       mp: MP

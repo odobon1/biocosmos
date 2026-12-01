@@ -209,7 +209,7 @@ def _test_study(camp_name, study_name, prepared, device):
         # the wrapper resolves a pos-prevalence bias init at build (overwritten by the checkpoint below),
         # which under a phylo target needs the run's phylo-target params set, as in train.py
         configure_phylo_targs(cfg.split["split"], cfg.split["train-pt"], cfg.general["batch-size"],
-                              cfg.htarg["kernel"], cfg.htarg["exp"]["beta"], cfg.htarg["shuffle"], cfg.seed)
+                              cfg.ht["kernel"], cfg.ht["exp"]["beta"], cfg.ht["shuffle"], cfg.seed)
         modelw = VLMWrapper.build(cfg, verbose=(dist.get_rank() == 0))
         text_template_eval = get_text_template(cfg.general["text-template"]["eval"], dataset=dataset)
         eval_pipe = EvaluationPipeline(cfg, text_template_eval, modelw.img_pp_inf, eval_pt="test")

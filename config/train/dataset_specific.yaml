@@ -2,8 +2,8 @@
 # edits never reach an existing campaign; every trial of it, original or added later, reads this snapshot.
 
 cub:
-  general.n-epochs: 100
-  general.n-chkpts: 50
+  general.n-epochs: 200
+  general.n-chkpts: 100
 
 leps:
   general.n-epochs: 50

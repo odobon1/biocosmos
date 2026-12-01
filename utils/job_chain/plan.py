@@ -110,8 +110,8 @@ def _read_camp(camp_name: str) -> str | None:
 def _defn(text: str, camp_name: str, study_name: str) -> tuple:
     """(StudyConfig, arms, coords, cfg_snapshot) of a started study under one read of its yaml (`text`): the read
     expanded over the study's frozen config snapshot (frozen at its kickoff), which never changes."""
-    cfg = StudyConfig(**field_kwargs(yaml.safe_load(text)))
     cfg_snapshot = cr._load_snapshot(cr._fpath_study_config(camp_name, study_name))
+    cfg = StudyConfig(**field_kwargs(yaml.safe_load(text)), aliases=cfg_snapshot["aliases"])
     arms, coords = cr._expand_matrix(cfg.ablation_arms, cfg.hpo_coords, cfg_snapshot["aliases"], cfg.baseline_overrides)
     return cfg, arms, coords, cfg_snapshot
 
@@ -149,7 +149,7 @@ def _kickoff(camp_name: str, study_name: str, text: str, clear: bool) -> dict:
     cleared for a new campaign whose snapshot says so (`clear` off: left as it is, because trials of the chain's
     other campaigns are running, and read it). Raises (_INVALID) for a study that can't be started. Returns the
     study's queue.json entry."""
-    cfg = StudyConfig(**field_kwargs(yaml.safe_load(text)))
+    cfg = StudyConfig(**field_kwargs(yaml.safe_load(text)), aliases=cr._camp_aliases(camp_name))
     cr._expand_matrix(cfg.ablation_arms, cfg.hpo_coords, baseline_overrides=cfg.baseline_overrides)
     cr._check_commit(camp_name)  # before anything of the study is written: a campaign is not resumed under another commit
     new_campaign = not (cr._dpath_campaign(camp_name) / "camp_metadata.json").exists()

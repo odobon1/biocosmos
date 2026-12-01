@@ -1,5 +1,5 @@
 import torch
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, asdict, InitVar
 from copy import deepcopy
 import math
 import yaml
@@ -13,8 +13,22 @@ import pdb
 
 
 def load_aliases_config_dict() -> dict:
+    """config/harness/aliases.yaml, its config.param / config.param-value tables completed for loss2. The file lists
+    no loss.loss2.* entry: a loss2 param goes by its loss1 twin's alias with a '2' appended (loss.loss1.targ: Targ
+    gives loss.loss2.targ: Targ2) and its values by the twin's value aliases, each where the twin has one."""
     with open(paths["config"] / "harness" / "aliases.yaml") as f:
-        return yaml.safe_load(f)
+        aliases = yaml.safe_load(f)
+    param, param_value = aliases["config"]["param"], aliases["config"]["param-value"]
+    listed = sorted({key for table in (param, param_value) for key in table if key.startswith("loss.loss2.")})
+    if listed:
+        raise ValueError(f"aliases.yaml lists {listed}: a loss.loss2.* alias is derived from its loss.loss1.* twin's, not listed")
+    for key, alias in list(param.items()):
+        if key.startswith("loss.loss1."):
+            param[key.replace("loss.loss1.", "loss.loss2.", 1)] = f"{alias}2"
+    for key, table in list(param_value.items()):
+        if key.startswith("loss.loss1."):
+            param_value[key.replace("loss.loss1.", "loss.loss2.", 1)] = dict(table)
+    return aliases
 
 # Aliases used when building arm / coord names from `ablation-arms` / `hpo-coords` keys/values (an arm's derived
 # name for an unnamed item and its combo-list name components; every coord's name): keys map through CFG_PARAM_ALIASES and
@@ -138,6 +152,21 @@ def canonical_key_path(key_path: str) -> str:
     overrides.json -- sees one. Anything else passes through verbatim."""
     first, sep, rest = key_path.partition(".")
     return cfg_key(first) + sep + rest
+
+def override_key(key: str, aliases: dict | None = None) -> str:
+    """An override key of a campaign's / study's yaml (baseline-overrides, ablation-arms, hpo-coords) in its cfg-key
+    spelling. The key may be written as a config.param alias, which stands for the param it names (Targ ->
+    loss.loss1.targ); any other key is a dot-path (canonical_key_path). Resolved as the yaml is read, so everything
+    downstream -- the dict walk, the names, overrides.json, the disjointness / inert checks -- sees the dot-path
+    alone. `aliases`: the campaign's alias tables -- its FROZEN copy once it has launched, so a later aliases.yaml
+    edit never changes what the keys of its yamls stand for, as with its arm / coord names
+    (campaign_runner._alias_tables) -- else the live ones loaded at import. An alias two params share names
+    neither, and is refused as a key."""
+    param_aliases = CFG_PARAM_ALIASES if aliases is None else aliases["config"]["param"]
+    params = [param for param, alias in param_aliases.items() if alias == key]
+    if len(params) > 1:
+        raise ValueError(f"override key '{key}' is the alias of {len(params)} params ({', '.join(params)}): write the param's own key")
+    return canonical_key_path(params[0] if params else key)
 
 def inject_snapshots(cfg_dict: dict, cfg_snapshot: dict) -> None:
     """Lay every sibling snapshot of a frozen campaign config onto a trial's config dict (`train` is
@@ -971,9 +1000,9 @@ def load_zip_config_dict() -> dict:
 
 CAMP_BASELINE_OVERRIDES_FNAME = "_baseline_overrides.yaml"  # under config/campaigns/CAMP/: the campaign's own, not a study
 
-def parse_baseline_overrides(entries: list) -> dict:
+def parse_baseline_overrides(entries: list, aliases: dict | None = None) -> dict:
     """A `baseline-overrides` list -- a study yaml's, or its campaign's (load_camp_baseline_overrides) -- as the
-    {key: value} mapping it amounts to, the keys in their cfg-key spelling (canonical_key_path). Baseline overrides
+    {key: value} mapping it amounts to, the keys in their cfg-key spelling (override_key, under `aliases`). Baseline overrides
     are not a matrix dimension: the list is flat like hpo-coords', one override key per entry, but each assigned ONE
     value -- it takes scalars only (a dict would be a combo group and a list a combo list) -- and a key is listed
     once."""
@@ -989,18 +1018,19 @@ def parse_baseline_overrides(entries: list) -> dict:
             f"baseline-overrides takes scalar values -- no combo groups or combo lists: {nested}. "
             f"It applies to every trial, so it has nothing to vary over; sweep in ablation-arms / hpo-coords instead."
         )
-    overrides = [(canonical_key_path(k), v) for entry in entries for k, v in entry.items()]
+    overrides = [(override_key(k, aliases), v) for entry in entries for k, v in entry.items()]
     keys = [k for k, _ in overrides]
     repeated = sorted({k for k in keys if keys.count(k) > 1})
     if repeated:
         raise ValueError(f"baseline-overrides lists {repeated} more than once; each variable takes one entry.")
     return dict(overrides)
 
-def load_camp_baseline_overrides(camp_name: str) -> dict:
+def load_camp_baseline_overrides(camp_name: str, aliases: dict | None = None) -> dict:
     """A campaign's own baseline overrides -- config/campaigns/CAMP/_baseline_overrides.yaml's `baseline-overrides`
-    list, written as a study's is -- as the {key: value} mapping it amounts to (parse_baseline_overrides)."""
+    list, written as a study's is -- as the {key: value} mapping it amounts to (parse_baseline_overrides), its keys
+    read under `aliases`: the alias tables the campaign is about to freeze."""
     with open(paths["config"] / "campaigns" / camp_name / CAMP_BASELINE_OVERRIDES_FNAME) as f:
-        return parse_baseline_overrides(yaml.safe_load(f)["baseline-overrides"])
+        return parse_baseline_overrides(yaml.safe_load(f)["baseline-overrides"], aliases)
 
 
 @dataclass
@@ -1015,8 +1045,9 @@ class StudyConfig:
     empty -- listed as hpo-coords is, one override key per entry, but each assigned ONE value; held here as the
     {key: value} mapping the list amounts to (parse_baseline_overrides).
     Override keys are dot-paths into the trial config (utils.config.load_train_config_dict's shape: every
-    file's fields under its stem or its config.file alias), rewritten here to their
-    cfg-key spelling (canonical_key_path). active is the study's on/off switch: (false) it stays under its
+    file's fields under its stem or its config.file alias) or the config.param aliases that stand for them,
+    rewritten here to their cfg-key spelling (override_key) -- under `aliases`, the alias tables of the study's
+    campaign (its frozen copy once it has launched; None: the live ones). active is the study's on/off switch: (false) it stays under its
     campaign's config dir but is not run -- the runners skip it, and stop launching its trials when it is switched
     off while it runs (campaign_runner._switched_off)."""
 
@@ -1028,8 +1059,9 @@ class StudyConfig:
     baseline_overrides: list  # the yaml's list of single-key entries; the {key: value} mapping from __post_init__ on
     ablation_arms: list
     hpo_coords: list
+    aliases: InitVar[dict | None] = None
 
-    def __post_init__(self):
+    def __post_init__(self, aliases):
 
         # a strict bool: the runners read the switch two ways -- off the raw yaml (`active: false`, short of
         # validating the file: campaign_runner._switched_off) and off this config -- and a falsy non-bool (a blank
@@ -1037,7 +1069,7 @@ class StudyConfig:
         if not isinstance(self.active, bool):
             raise ValueError(f"active must be true or false, got {self.active!r}")
 
-        self.baseline_overrides = parse_baseline_overrides(self.baseline_overrides)
+        self.baseline_overrides = parse_baseline_overrides(self.baseline_overrides, aliases)
 
         if self.n_trials_refine is not None and self.n_trials_screen > self.n_trials_refine:
             raise ValueError(
@@ -1068,13 +1100,14 @@ class StudyConfig:
                     f"got {values!r}"
                 )
 
-        # one spelling per key from here on (hardware.x -> hw.x), so the names, overrides.json, the disjointness /
-        # inert checks and the alias tables never see the same field under two keys
+        # one spelling per key from here on (hardware.x -> hw.x, a param alias -> the key it stands for), so the
+        # names, overrides.json, the disjointness / inert checks and the alias tables never see the same field
+        # under two keys
         def canonical_items(combo_groups):
-            return [[{k if k == "name" else canonical_key_path(k): v for k, v in item.items()} for item in group]
+            return [[{k if k == "name" else override_key(k, aliases): v for k, v in item.items()} for item in group]
                     for group in combo_groups]
         self.ablation_arms = canonical_items(self.ablation_arms)
-        self.hpo_coords = [{canonical_key_path(k): values for k, values in variable.items()} for variable in self.hpo_coords]
+        self.hpo_coords = [{override_key(k, aliases): values for k, values in variable.items()} for variable in self.hpo_coords]
 
         keys = [k for variable in self.hpo_coords for k in variable]
         repeated = sorted({k for k in keys if keys.count(k) > 1})

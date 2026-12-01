@@ -41,7 +41,7 @@ def _set_study(monkeypatch, active=True, **spec) -> None:
     before every trial, so calling this again -- between launches, or from inside a fake trial subprocess -- edits
     the study the way saving the file would."""
     cfg = StudyConfig(**{"active": active, "baseline_overrides": [], **spec})
-    monkeypatch.setattr(cr, "_load_study_config", lambda camp_name, study_name: cfg)
+    monkeypatch.setattr(cr, "_load_study_config", lambda camp_name, study_name, aliases=None: cfg)
 
 
 @pytest.fixture(autouse=True)
@@ -148,7 +148,7 @@ def test_load_or_build_campaign_config_reads_the_frozen_file_once_there_is_one(t
     ht_b = {"kernel": "ou"}
     al_b = {"config": {"param": {"b": "B"}, "param-value": {}, "universal-value": {}}}
 
-    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name: {})
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name, aliases: {})
     monkeypatch.setattr(cr, "load_train_config_dict", lambda: train_a)
     monkeypatch.setattr(cr, "load_hardware_config_dict", lambda: hw_a)
     monkeypatch.setattr(cr, "load_manifold_viz_config_dict", lambda: mviz_a)
@@ -207,7 +207,7 @@ def test_load_or_build_campaign_config_lays_the_campaigns_baseline_overrides_ove
                        manifold_viz={"n-seeds": 1, "tsne": {"perplexity": 30}})
     overrides = {"general.n-epochs": 9, "loss.crit": "z", "hw.mixed-prec": False, "htarg.kernel": "k9",
                  "reporting.eval.joint": not _EVAL_TOGGLES["joint"], "manifold_viz.tsne.perplexity": 5}
-    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name: overrides)
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name, aliases: overrides)
 
     snapshot = cr._load_or_build_campaign_config(_CAMP)
 
@@ -219,7 +219,7 @@ def test_load_or_build_campaign_config_lays_the_campaigns_baseline_overrides_ove
     assert snapshot["baseline_overrides"] == overrides
 
     cr._freeze_snapshot(snapshot, cr._fpath_camp_config(_CAMP))
-    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name: {"general.n-epochs": 5})  # the yaml moves on
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name, aliases: {"general.n-epochs": 5})  # the yaml moves on
     assert cr._load_or_build_campaign_config(_CAMP) == snapshot
     assert cr._load_or_build_campaign_config("grp_other")["train"]["general"]["n-epochs"] == 5  # another campaign reads its own
 
@@ -229,7 +229,7 @@ def test_load_or_build_campaign_config_refuses_a_baseline_override_of_no_config_
     # nothing is frozen -- the campaign can be launched again once the yaml is fixed
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache"})
     _stub_config_files(monkeypatch, train={"general": {"n-epochs": 1}, "operational": {"dev": False}}, hardware={"mixed-prec": True}, htargs={"kernel": "k0"})
-    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name: {"hw.mixed-precision": False})
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name, aliases: {"hw.mixed-precision": False})
 
     with pytest.raises(ValueError, match="Unknown override key 'hw.mixed-precision'"):
         cr._load_or_build_campaign_config(_CAMP)
@@ -247,7 +247,7 @@ def test_load_or_build_campaign_config_keeps_unresolved_nulls(tmp_path, monkeypa
         "model": {"arch": {"model-type": "siglip-vitb16"}},
         "opt": {"wd": None, "beta2": None},
     }
-    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name: {})
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name, aliases: {})
     monkeypatch.setattr(cr, "load_train_config_dict", lambda: train_cfg)
     monkeypatch.setattr(cr, "load_hardware_config_dict", lambda: {"max-retries": 2, "use-img-cache": False})
     monkeypatch.setattr(cr, "load_manifold_viz_config_dict", lambda: {})
@@ -852,7 +852,7 @@ def test_run_study_freezes_the_config_once_per_campaign(tmp_path, monkeypatch) -
     _setup_completing_study(tmp_path, monkeypatch)
     live = cr._load_or_build_campaign_config(_CAMP)  # the stand-in snapshot: here, what the live yamls hold
     monkeypatch.setattr(cr, "_load_or_build_campaign_config", real_loader)
-    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name: {})
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name, aliases: {})
 
     def _live_config(n_epochs: int) -> None:
         monkeypatch.setattr(cr, "load_train_config_dict", lambda: {**live["train"], "general": {"n-epochs": n_epochs}})
@@ -900,7 +900,7 @@ def test_run_study_study_level_overrides_take_priority_over_the_campaigns(tmp_pa
     _stub_config_files(monkeypatch, train={"general": {param.removeprefix("general."): "file" for param in levels.values()},
                                            "operational": {"dev": False, "del-base-eval-cache": None}},
                        hardware={"max-retries": 2, "use-img-cache": False}, htargs={})
-    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name: {param: "camp" for param in levels.values()})
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name, aliases: {param: "camp" for param in levels.values()})
     fake_ok, trained_under = cr._run_trial_subprocess, []
 
     def _record(cfg_dict: dict, spare_render_pid=None):
@@ -1539,9 +1539,9 @@ def test_expand_hpo_coords_crosses_the_variables_into_a_full_grid() -> None:
     # overrides in that order too. A one-value variable is pinned: in every coord's name and overrides
     coords = cr._expand_hpo_coords([{"lr.init": [7.0e-6, 2.0e-4]}, {"loss.logits.scalars.scale.init": [10.0, 100.0]}, {"general.batch-size": [2048]}])
     assert [name for name, _ in coords] == [
-        "LR--7.0e-6_Alpha--10.0_BS--2k", "LR--7.0e-6_Alpha--100.0_BS--2k", "LR--2e-4_Alpha--10.0_BS--2k", "LR--2e-4_Alpha--100.0_BS--2k",
+        "LR--7.0e-6_Scale0--10.0_BS--2k", "LR--7.0e-6_Scale0--100.0_BS--2k", "LR--2e-4_Scale0--10.0_BS--2k", "LR--2e-4_Scale0--100.0_BS--2k",
     ]
-    assert list(dict(coords)["LR--2e-4_Alpha--100.0_BS--2k"].items()) == [("lr.init", 2.0e-4), ("loss.logits.scalars.scale.init", 100.0), ("general.batch-size", 2048)]
+    assert list(dict(coords)["LR--2e-4_Scale0--100.0_BS--2k"].items()) == [("lr.init", 2.0e-4), ("loss.logits.scalars.scale.init", 100.0), ("general.batch-size", 2048)]
     assert cr._expand_hpo_coords([{"loss.sim": ["cos", "geo"]}]) == [("loss.sim--cos", {"loss.sim": "cos"}), ("loss.sim--geo", {"loss.sim": "geo"})]
 
 
@@ -1597,7 +1597,7 @@ def test_expand_combo_groups_derives_name_from_overrides_when_omitted() -> None:
 
 
 def test_expand_combo_groups_universal_value_aliases() -> None:
-    # True/False/None values map through CFG_UNIVERSAL_VALUE_ALIASES (key-independent) -> T/F/N;
+    # True/False/None values map through the universal-value table (key-independent) -> T/F/N;
     # numeric values equal to a bool (0.0 == False, 1.0 == True) must NOT alias -- the lookup is
     # identity-guarded against Python's bool/int equality
     members = cr._expand_combo_groups(
@@ -1610,6 +1610,8 @@ def test_expand_combo_groups_universal_value_aliases() -> None:
             ]
         ],
         "ablation-arms",
+        aliases={"config": {"param": {"loss.blend.lambda": "Lambda"}, "param-value": {},
+                            "universal-value": {True: "T", False: "F", None: "N"}}},
     )
     assert [name for name, _ in members] == [
         "htarg.shuffle--T_general.chain-floor--N",
@@ -3539,6 +3541,26 @@ def test_load_study_config_rejects_screen_exceeding_refine(tmp_path, monkeypatch
     assert "campaign_queue: entry 'bad/study' is invalid -- passed over until it is fixed: n-trials-screen" in capsys.readouterr().out
 
 
+def test_load_study_config_reads_alias_keys_under_its_campaigns_aliases(tmp_path, monkeypatch) -> None:
+    # an override key written as a config.param alias stands for the param the CAMPAIGN's alias tables give it:
+    # aliases.yaml as it reads now until the campaign has launched, its frozen copy from then on -- so an edit of the
+    # file never changes what a launched campaign's yaml says -- and a caller holding a config snapshot reads the
+    # yaml under that one's
+    dpath_config = _wire_queue(tmp_path, monkeypatch)
+    _add_study_config(dpath_config, "camp/study", text=_VALID_STUDY_YAML.replace("hpo-coords: []", "hpo-coords: [{Rate: [1, 2]}]"))
+
+    def _aliases(param):
+        return {"config": {"param": param, "param-value": {}, "universal-value": {}}}
+
+    monkeypatch.setattr(cr, "load_aliases_config_dict", lambda: _aliases({"lr.init": "Rate"}))
+    assert cr._load_study_config("camp", "study").hpo_coords == [{"lr.init": [1, 2]}]
+
+    cr._freeze_snapshot({"aliases": cr._camp_aliases("camp")}, cr._fpath_camp_config("camp"))  # the campaign launches
+    monkeypatch.setattr(cr, "load_aliases_config_dict", lambda: _aliases({"opt.wd": "Rate"}))  # the file moves on
+    assert cr._load_study_config("camp", "study").hpo_coords == [{"lr.init": [1, 2]}]
+    assert cr._load_study_config("camp", "study", _aliases({"opt.beta2": "Rate"})).hpo_coords == [{"opt.beta2": [1, 2]}]
+
+
 def test_load_study_config_exits_on_a_missing_config_dir_or_yaml(tmp_path, monkeypatch) -> None:
     # a campaign with no config dir and a study with no yaml under it: each exit names what is missing and what
     # there is to choose from
@@ -4528,7 +4550,7 @@ def test_run_study_live_edit_invalid_yaml_keeps_last_plan(tmp_path, monkeypatch,
     fake_ok = cr._run_trial_subprocess
     arms_sp_hp = [[{"loss.loss1.targ": "sp", "name": "sp"}, {"loss.loss1.targ": "phylo", "name": "hp"}]]
 
-    def _unparseable(camp_name, study_name):
+    def _unparseable(camp_name, study_name, aliases=None):
         raise yaml.YAMLError("mapping values are not allowed here")
 
     def _edit_between_trials(cfg_dict, spare_render_pid=None):

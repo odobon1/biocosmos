@@ -6,7 +6,7 @@
 # family default; a value set in the config wins, and a family default only ever fills a hole.
 
 siglip:
-  opt.wd: 0.0  # SigLIP paper recommends weight_decay = 0.0 for finetuning (?)
+  opt.wd: 0.0  # SigLIP paper recommends weight_decay = 0.0 for finetuning
   opt.beta2: 0.95  # SigLIP paper recommends Beta2 = 0.95
   loss.crit: bce  # SigLIP's sigmoid pairwise loss
 

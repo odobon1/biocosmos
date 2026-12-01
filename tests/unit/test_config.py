@@ -1433,6 +1433,65 @@ def test_study_config_canonicalizes_override_keys() -> None:
     assert cfg.hpo_coords == [{"lr.init": [1.0e-5, 2.0e-5]}]
 
 
+def test_study_and_campaign_yamls_take_a_param_alias_as_an_override_key(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # an override key may be written as its config.param alias, the name component the param goes by: read as the
+    # dot-path it stands for in every override set -- a study's three and its campaign's baseline overrides -- so
+    # nothing downstream sees the alias; the param listed under both spellings is still listed twice, and an alias
+    # two params share stands for neither. The aliases are those of the tables handed in (the campaign's): the live
+    # ones stand in only where none are, and an alias of theirs alone is no key of the campaign's
+    aliases = {"config": {"param": {
+        "loss.loss1.targ": "T1", "lr.init": "Rate", "hw.mixed-prec": "MP", "opt.wd": "Dup", "opt.beta2": "Dup"}}}
+    monkeypatch.setattr(config, "CFG_PARAM_ALIASES", {"general.n-epochs": "Rate", "opt.eps": "Live"})
+
+    cfg = StudyConfig(**field_kwargs(_make_study_config_dummy(
+        baseline_overrides=[{"T1": "sp"}, {"general.batch-size": 512}],
+        ablation_arms=[[{"MP": True, "name": "amp"}, {"hardware.mixed-prec": False}]],
+        hpo_coords=[{"Rate": [1.0e-5, 2.0e-5]}, {"Live": [1.0e-6]}],
+    )), aliases=aliases)
+    assert cfg.baseline_overrides == {"loss.loss1.targ": "sp", "general.batch-size": 512}
+    assert cfg.ablation_arms == [[{"hw.mixed-prec": True, "name": "amp"}, {"hw.mixed-prec": False}]]
+    assert cfg.hpo_coords == [{"lr.init": [1.0e-5, 2.0e-5]}, {"Live": [1.0e-6]}]
+    assert StudyConfig(**field_kwargs(_make_study_config_dummy(hpo_coords=[{"Rate": [1, 2]}, {"Live": [1.0e-6]}]))).hpo_coords == [
+        {"general.n-epochs": [1, 2]}, {"opt.eps": [1.0e-6]}]
+
+    with pytest.raises(ValueError, match=r"baseline-overrides lists \['loss.loss1.targ'\] more than once"):
+        StudyConfig(**field_kwargs(_make_study_config_dummy(baseline_overrides=[{"T1": "sp"}, {"loss.loss1.targ": "mp"}])), aliases=aliases)
+    with pytest.raises(ValueError, match=r"override key 'Dup' is the alias of 2 params \(opt.wd, opt.beta2\)"):
+        StudyConfig(**field_kwargs(_make_study_config_dummy(hpo_coords=[{"Dup": [0.1]}])), aliases=aliases)
+
+    monkeypatch.setattr(config, "paths", {"config": tmp_path})
+    fpath = tmp_path / "campaigns" / "camp" / "_baseline_overrides.yaml"
+    fpath.parent.mkdir(parents=True)
+    fpath.write_text("baseline-overrides:\n  - T1: sp\n  - Rate: 1.0e-5\n")
+    assert config.load_camp_baseline_overrides("camp", aliases) == {"loss.loss1.targ": "sp", "lr.init": 1.0e-5}
+
+
+def test_load_aliases_config_dict_derives_loss2s_aliases_from_loss1s(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # aliases.yaml lists no loss.loss2.* entry: a loss2 param takes its loss1 twin's key alias with a '2' appended and
+    # the twin's value aliases, each only where the twin has one; every other entry reads as written, and a
+    # loss.loss2.* entry listed in either table is refused
+    monkeypatch.setattr(config, "paths", {"config": tmp_path})
+    fpath = tmp_path / "harness" / "aliases.yaml"
+    fpath.parent.mkdir()
+    text = ("config:\n  param:\n    loss.loss1.a: A\n    loss.loss1.b.c: BC\n    lr.init: Rate\n"
+            "  param-value:\n    loss.loss1.a:\n      x: X\n    loss.loss1.d:\n      1.0e-5: small\n    lr.init:\n      2: two\n"
+            "  universal-value:\n    true: T\n")
+
+    fpath.write_text(text)
+    cfg = config.load_aliases_config_dict()["config"]
+    assert cfg["param"] == {"loss.loss1.a": "A", "loss.loss1.b.c": "BC", "lr.init": "Rate", "loss.loss2.a": "A2", "loss.loss2.b.c": "BC2"}
+    assert cfg["param-value"] == {"loss.loss1.a": {"x": "X"}, "loss.loss1.d": {1.0e-5: "small"}, "lr.init": {2: "two"},
+                                  "loss.loss2.a": {"x": "X"}, "loss.loss2.d": {1.0e-5: "small"}}
+    assert cfg["universal-value"] == {True: "T"}
+
+    in_param = text.replace("  param-value:", "    loss.loss2.a: Other\n  param-value:")
+    in_param_value = text.replace("  universal-value:", "    loss.loss2.a:\n      x: Y\n  universal-value:")
+    for listed in (in_param, in_param_value):
+        fpath.write_text(listed)
+        with pytest.raises(ValueError, match=r"aliases.yaml lists \['loss.loss2.a'\]"):
+            config.load_aliases_config_dict()
+
+
 def test_load_camp_baseline_overrides_reads_the_campaigns_list_as_a_studys(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     # config/campaigns/CAMP/_baseline_overrides.yaml holds a `baseline-overrides` list written as a study yaml's:
     # read back as the same {key: value} mapping, keys in their cfg-key spelling, and held to the same rules

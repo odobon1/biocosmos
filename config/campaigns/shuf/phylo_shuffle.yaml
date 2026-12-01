@@ -10,7 +10,7 @@ trainval: false  # {true, false}; (true) after the refine phase, retrain each pi
 baseline-overrides: []
 
 ablation-arms:
-  - - {loss.blend.lambda: 0.3, loss.loss2.targ: phylo, htarg.shuffle: true, name: shuffle}
-    - {loss.blend.lambda: 0.3, loss.loss2.targ: phylo, htarg.shuffle: false, name: no-shuffle}
+  - - {Lambda: 0.3, Targ2: phylo, TreeShuffle: true, name: shuffle}
+    - {Lambda: 0.3, Targ2: phylo, TreeShuffle: false, name: no-shuffle}
 
 hpo-coords: []

@@ -10,7 +10,7 @@ import pytest
 from openpyxl import load_workbook
 
 from utils import report
-from utils.config import StatsConfig, freeze_aliases, group_path, load_aliases_config_dict
+from utils.config import StatsConfig, freeze_aliases, group_path
 from utils.train import ArtifactManager
 from utils.utils import load_pickle, save_pickle
 from utils.paths import paths
@@ -667,12 +667,17 @@ def _write_coord_overrides(dpath_phase, dataset, arm, coord, coord_payload) -> N
     (dpath_coord / "overrides.json").write_text(json.dumps({"arm": {}, "coord": coord_payload}))
 
 
-def _campaign_phase(tmp_path, phase="screen", aliases=None) -> Path:
+# the alias tables the hpo2d tests' studies froze unless a test freezes its own: an alias for two of the variables
+# they sweep (lr.init with value aliases too), none for the third
+_ALIASES = {"param": {"lr.init": "LR", "loss.logits.scalars.scale.init": "Scale0"},
+            "param-value": {"lr.init": {2.0e-5: "2e-5", 2.0e-4: "2e-4"}},
+            "universal-value": {True: "T", False: "F", None: "N"}}
+
+
+def _campaign_phase(tmp_path, phase="screen", aliases=_ALIASES) -> Path:
     """A phase dir in its study's tree, tmp_path/camp/_study/s/_phase/PHASE, the study's study_baseline_config.json
     holding its frozen aliases as the runner writes them (utils.config.freeze_aliases): the hpo2d tables spell their
-    variables and values by those. `aliases` their `config` block -- the repo's aliases.yaml's by default."""
-    if aliases is None:
-        aliases = load_aliases_config_dict()["config"]
+    variables and values by those. `aliases` their `config` block."""
     dpath_study = tmp_path / "camp" / "_study" / "s"
     dpath_study.mkdir(parents=True, exist_ok=True)
     (dpath_study / "study_baseline_config.json").write_text(json.dumps({"aliases": freeze_aliases({"config": aliases})}))
@@ -716,14 +721,14 @@ def test_update_arm_metrics_hpo2d_table(tmp_path, monkeypatch) -> None:
 
     drawn = _draw_hpo2d(monkeypatch, dpath_phase)
 
-    assert sorted(drawn) == ["scores-hpo2d_LR_Alpha.png", "scores-hpo2d_LR_Alpha_joint-macro.png", "scores-hpo2d_LR_Alpha_joint.png",
-                             "scores-hpo2d_LR_Alpha_native-macro.png"]  # one per eval group
-    fpath, title, grid, winners, killed = drawn["scores-hpo2d_LR_Alpha.png"]
+    assert sorted(drawn) == ["scores-hpo2d_LR_Scale0.png", "scores-hpo2d_LR_Scale0_joint-macro.png", "scores-hpo2d_LR_Scale0_joint.png",
+                             "scores-hpo2d_LR_Scale0_native-macro.png"]  # one per eval group
+    fpath, title, grid, winners, killed = drawn["scores-hpo2d_LR_Scale0.png"]
     assert fpath.parent.parts[-2:] == ("arm_summary", "performance")
-    assert drawn["scores-hpo2d_LR_Alpha_joint-macro.png"][0].parent.parts[-2:] == ("performance", "secondary")
+    assert drawn["scores-hpo2d_LR_Scale0_joint-macro.png"][0].parent.parts[-2:] == ("performance", "secondary")
     assert title == "Composite mAP (Native; mean ± STD)\nhp\nCUB"  # two swept variables: nothing to take a maximum over
     assert grid == [
-        ["LR \\ Alpha", "1", "4", "16"],  # the corner cell names the variables by their aliases
+        ["LR \\ Scale0", "1", "4", "16"],  # the corner cell names the variables by their aliases
         ["2e-5", "40.00", "60.00", "50.00"],
         ["2e-4", "55.00", "-", "-"],
     ]
@@ -752,28 +757,28 @@ def test_update_arm_metrics_hpo2d_tables_take_every_pair_at_the_best_of_the_rest
 
     drawn = _draw_hpo2d(monkeypatch, dpath_phase)
 
-    stems = ["scores-hpo2d_LR_Alpha", f"scores-hpo2d_LR_{slf}", f"scores-hpo2d_Alpha_{slf}"]
+    stems = ["scores-hpo2d_LR_Scale0", f"scores-hpo2d_LR_{slf}", f"scores-hpo2d_Scale0_{slf}"]
     assert sorted(drawn) == sorted(f"{stem}{suffix}.png" for stem in stems for suffix in ("", "_joint", "_joint-macro", "_native-macro"))
-    _, title, grid, winners, killed = drawn["scores-hpo2d_LR_Alpha.png"]
+    _, title, grid, winners, killed = drawn["scores-hpo2d_LR_Scale0.png"]
     assert title == f"Composite mAP (Native; mean ± STD; max over {slf})\nhp\nCUB"
     assert grid == [
-        ["LR \\ Alpha", "1", "4"],
+        ["LR \\ Scale0", "1", "4"],
         ["2e-5", "20.00", "30.00"],          # c1 over c0, c2 over c3
         ["2e-4", "50.00", "65.00 ± 7.07"],   # c4 (killed) over c5; c6 alone (c7 has no trial), over its two trials
     ]
     assert winners == {(2, 2)} and killed == {(2, 1)}
     _, title, grid, winners, killed = drawn[f"scores-hpo2d_LR_{slf}.png"]
-    assert title == "Composite mAP (Native; mean ± STD; max over Alpha)\nhp\nCUB"
+    assert title == "Composite mAP (Native; mean ± STD; max over Scale0)\nhp\nCUB"
     assert grid == [
         [f"LR \\ {slf}", "100", "1000"],
         ["2e-5", "30.00", "25.00"],          # c2 over c0, c3 over c1
         ["2e-4", "65.00 ± 7.07", "45.00"],   # c6 over c4 -- the killed c4 is not the coord shown; c5 alone
     ]
     assert winners == {(2, 1)} and killed == set()
-    _, title, grid, _, killed = drawn[f"scores-hpo2d_Alpha_{slf}.png"]
+    _, title, grid, _, killed = drawn[f"scores-hpo2d_Scale0_{slf}.png"]
     assert title == "Composite mAP (Native; mean ± STD; max over LR)\nhp\nCUB"
     assert grid == [
-        [f"Alpha \\ {slf}", "100", "1000"],
+        [f"Scale0 \\ {slf}", "100", "1000"],
         ["1", "50.00", "45.00"],             # c4 over c0, c5 over c1
         ["4", "65.00 ± 7.07", "25.00"],      # c6 over c2; c3 alone
     ]
@@ -784,7 +789,7 @@ def test_update_arm_metrics_hpo2d_tables_spell_by_the_campaigns_frozen_aliases(t
     # a grid's file name, corner cell, axis values and title go by the aliases the STUDY froze at its launch
     # (study_baseline_config.json's -- the tables its arm / coord names were built from), not by config/harness/aliases.yaml as
     # it reads now: an alias added, changed or dropped there while the campaign runs can't part the grids from the
-    # coord dirs and the scores tables' rows. Here the study froze other aliases than the repo's (LR / Alpha,
+    # coord dirs and the scores tables' rows. Here the study froze other aliases than the repo's (LR / Scale0,
     # 2e-5): a variable alias and a value alias of its own for lr.init, none for the two other variables
     slf = "loss.logits.scalars.lr-factor"
     dpath_phase = _campaign_phase(tmp_path, aliases={"param": {"lr.init": "Rate"}, "param-value": {"lr.init": {2.0e-5: "slow"}},
@@ -818,7 +823,7 @@ def test_update_arm_metrics_hpo2d_tables_follow_the_plan(tmp_path, monkeypatch) 
     slf = "loss.logits.scalars.lr-factor"
 
     def plan(lrs, scales, factors):
-        return {f"LR--{lr}_Alpha--{scale}_{slf}--{factor}": {"lr.init": lr, "loss.logits.scalars.scale.init": scale, slf: factor}
+        return {f"LR--{lr}_Scale0--{scale}_{slf}--{factor}": {"lr.init": lr, "loss.logits.scalars.scale.init": scale, slf: factor}
                 for lr in lrs for scale in scales for factor in factors}
 
     def hpo2d_pngs(phase, coords):
@@ -841,9 +846,9 @@ def test_update_arm_metrics_hpo2d_tables_follow_the_plan(tmp_path, monkeypatch) 
     assert hpo2d_pngs("screen", plan((1.0e-6,), (1,), (1000,))) == []  # nothing swept
     assert hpo2d_pngs("screen", plan((1.0e-6,), (1, 3), (1000,))) == []  # one swept variable, beside two pinned ones
 
-    assert hpo2d_pngs("screen", coords) == pngs(("LR", "Alpha"))  # the factor is pinned
-    assert hpo2d_pngs("screen", plan((1.0e-6, 1.0e-5), (1, 3), (100, 1000))) == pngs(("LR", "Alpha"), ("LR", slf), ("Alpha", slf))
-    assert hpo2d_pngs("screen", coords) == pngs(("LR", "Alpha"))  # the value is taken back out: its grids go
+    assert hpo2d_pngs("screen", coords) == pngs(("LR", "Scale0"))  # the factor is pinned
+    assert hpo2d_pngs("screen", plan((1.0e-6, 1.0e-5), (1, 3), (100, 1000))) == pngs(("LR", "Scale0"), ("LR", slf), ("Scale0", slf))
+    assert hpo2d_pngs("screen", coords) == pngs(("LR", "Scale0"))  # the value is taken back out: its grids go
 
 
 def _write_scale_series(dpath_trial, scale, scale2=()) -> None:
@@ -1424,7 +1429,7 @@ def test_render_strips_caption_names_score_and_bolds_the_best(tmp_path, monkeypa
 def test_strip_blocks_group_by_the_coords_top_level_dimension() -> None:
     # a coord's name joins its variables' pairs with '_' and the study crosses the first-listed variable slowest, so
     # the component before the first '_' is the coarsest sweep the names carry: one block per LR here
-    strips = [(coord,) for coord in ("LR--1e-5_Alpha--100", "LR--1e-5_Alpha--10", "LR--2e-5_Alpha--100")]
+    strips = [(coord,) for coord in ("LR--1e-5_Scale0--100", "LR--1e-5_Scale0--10", "LR--2e-5_Scale0--100")]
 
     assert report._strip_blocks(strips, ["ax0", "ax1", "ax2"]) == [["ax0", "ax1"], ["ax2"]]
     # one variable (no '_' level) would box every strip on its own -- no boxes at all instead

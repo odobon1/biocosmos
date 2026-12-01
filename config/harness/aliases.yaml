@@ -24,6 +24,17 @@
 # `param-value` (per original key), falling back to `universal-value` (key-independent) when no
 # per-key alias exists.
 #
+# `loss.loss2.*` takes NO entry in `param` or `param-value` (one listed is an error): a loss2 param goes by its
+# loss1 twin's alias with a `2` appended (loss.loss1.targ: Targ gives loss.loss2.targ: Targ2), and its values by
+# the twin's value aliases -- each where the twin has one (utils.config.load_aliases_config_dict).
+#
+# `param` reads the other way as well: a campaign's or a study's yaml (config/campaigns/CAMP/: baseline-overrides,
+# ablation-arms, hpo-coords) may write an override key as its alias -- `Targ: sp` for `loss.loss1.targ: sp` -- and
+# it is replaced by the key it stands for as the yaml is read (utils.config.override_key). FROZEN with the rest: a
+# launched campaign's yamls are read under its own copy of the table, so an edit here never changes what a key of
+# theirs stands for -- and an alias added here since its launch is none of its keys (write the param's own key
+# there). One that two params share can't be used as a key.
+#
 # NOTE: a float key must be written with a decimal point -- YAML parses scientific notation without one
 # (e.g. 1e-6) as a string, which would never match the numeric override value it is meant to alias.
 
@@ -36,19 +47,25 @@ config:
     lr_schedule: lr
   param:  # override key -> name component
     general.batch-size: BS
-    general.n-epochs: E
+    general.n-epochs: NEpochs
+    htarg.shuffle: TreeShuffle
     hw.act-chkpt: AC
     loss.blend.lambda: Lambda
     loss.blend.type: Blend
-    loss.unitless: Unit
-    loss.logits.scalars.shared: ShSc
-    loss.wting.bce.dsmr: DSMR
-    loss.logits.scalars.scale.init: Alpha
-    loss.logits.scalars.bce.bias.init: Binit
-    loss.logits.bce.center: Bcent
+    loss.logits.bce.center: Center
+    loss.logits.scalars.bce.bias.init: Bias0
+    loss.logits.scalars.lr-factor: ScalarsLRX
+    loss.logits.scalars.scale.freeze: ScalarsFrozen
+    loss.logits.scalars.scale.init: Scale0
+    loss.logits.scalars.shared: SharedScalars
     loss.loss1.targ: Targ
-    loss.loss2.targ: Targ2
+    loss.loss1.xnce.tsm.sm-scale: T2SMScaleX
+    loss.loss1.xnce.tsm.type: TSM
+    loss.unitless: Unitless
+    loss.wting.bce.dsmr: DSMR
+    loss.xnce.block-res: BlockRes
     lr.init: LR
+    model.arch.model-type: Model
     opt.wd: WD
   param-value:  # per override key, value -> name component
     general.batch-size:
@@ -62,8 +79,9 @@ config:
       sp: SP
       mp: MP
       phylo: hp
-    loss.loss2.targ:
-      phylo: hp
+    loss.loss1.xnce.tsm.type:
+      linear: Lin
+      softmax: SM
     lr.init:
       1.0e-7: 1e-7
       2.0e-7: 2e-7

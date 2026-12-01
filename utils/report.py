@@ -1248,7 +1248,7 @@ def _render_strips(strips, fpath_plot, best, label, sym, color, unit, plot_title
     margin carries every label; the captions on a side start at a common x (their pads make up the
     difference between each strip's tick labels and the widest block that side has to clear). The
     coords' top-level dimension -- a coord's name joins its variables' pairs with '_' and
-    the first-listed variable varies slowest, so LR--5.0e-6_Alpha--{100,10,1} groups under its LR -- boxes each run of
+    the first-listed variable varies slowest, so LR--5.0e-6_Scale0--{100,10,1} groups under its LR -- boxes each run of
     strips sharing it in a double-width border (_finish_curves' axes_blocks). The legend is the figure's,
     not a panel's (the strips draw the same series), pooled by label and laid out in one row above the top
     strip, right-aligned opposite the title."""
@@ -1319,7 +1319,7 @@ def _render_strips(strips, fpath_plot, best, label, sym, color, unit, plot_title
 def _strip_blocks(strips, axes):
     """The strip runs to box, grouped by the coords' top-level dimension: a coord's name joins its variables'
     pairs with '_' and the study crosses the first-listed variable slowest, so the component before the first '_'
-    is the coarsest sweep the names carry -- LR--5.0e-6_Alpha--{100,10,1}, LR--5.0e-5_Alpha--{100,10,1} groups under
+    is the coarsest sweep the names carry -- LR--5.0e-6_Scale0--{100,10,1}, LR--5.0e-5_Scale0--{100,10,1} groups under
     its LR. A coord set with no such level (one variable, so every name its own group) gets no boxes rather
     than a box per strip."""
     blocks, level = [], None

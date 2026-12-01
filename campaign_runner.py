@@ -335,6 +335,7 @@ def _load_or_build_campaign_config(camp_name: str) -> dict:
         return _load_snapshot(fpath)
 
     cfg_dev = load_dev_config_dict()
+    aliases = load_aliases_config_dict()
     return apply_baseline_overrides({
         "train": apply_dev_overrides(load_train_config_dict(), cfg_dev),
         "hardware": load_hardware_config_dict(),
@@ -344,9 +345,9 @@ def _load_or_build_campaign_config(camp_name: str) -> dict:
         "reporting": load_reporting_config_dict(),
         "dev": cfg_dev,
         "htargs": load_htargs_config_dict(),
-        "aliases": load_aliases_config_dict(),
+        "aliases": aliases,
         "baseline_overrides": {},
-    }, load_camp_baseline_overrides(camp_name))
+    }, load_camp_baseline_overrides(camp_name, aliases))
 
 def _load_or_build_study_config(camp_name: str, study_name: str, cfg_camp: dict, baseline_overrides: dict) -> dict:
     """The study's config snapshot: loaded once it is frozen (`artifacts/CAMP/_study/STUDY/study_baseline_config.json`),
@@ -371,9 +372,16 @@ def _alias_tables(aliases: dict | None):
     cfg_aliases = aliases["config"]
     return cfg_aliases["param"], cfg_aliases["param-value"], cfg_aliases["universal-value"]
 
+def _camp_aliases(camp_name: str) -> dict:
+    """The alias tables a campaign's yamls are read under (the aliases their override keys may be written as:
+    utils.config.override_key): its frozen copy once it has launched, config/harness/aliases.yaml as it reads now
+    -- what its launch would freeze -- until then."""
+    fpath = _fpath_camp_config(camp_name)
+    return _load_snapshot(fpath)["aliases"] if fpath.exists() else load_aliases_config_dict()
+
 def _alias_pair(k: str, v, aliases: dict | None = None) -> str:
     """Render one override as a 'key--value' name component -- a double dash between the two, since either may
-    carry single ones of its own (loss.logits.scalars.lr-factor--1000, LR--1e-4) -- with the key mapped through
+    carry single ones of its own (loss.wting.focal-gamma--2.0, LR--1e-4) -- with the key mapped through
     CFG_PARAM_ALIASES and the value spelled by utils.config.name_value: through CFG_PARAM_VALUE_ALIASES (per
     original key), falling back to CFG_UNIVERSAL_VALUE_ALIASES (key-independent) when no per-key alias exists,
     e.g. ('general.batch-size', 2048) -> 'BS--2k'."""
@@ -1139,7 +1147,7 @@ class _Study:
 
     def read(self) -> tuple[StudyConfig, list, list]:
         try:
-            cfg = _load_study_config(self.camp_name, self.study_name)
+            cfg = _load_study_config(self.camp_name, self.study_name, self.cfg_snapshot["aliases"])
             arms, coords = _expand_matrix(cfg.ablation_arms, cfg.hpo_coords, self.cfg_snapshot["aliases"],
                                           cfg.baseline_overrides)
             if (cfg, arms, coords) != self.last:
@@ -1497,7 +1505,7 @@ def _validate_campaign(camp_name: str, cfg_camp: dict) -> None:
         if _switched_off(camp_name, study_name):
             continue
         try:
-            cfg = _load_study_config(camp_name, study_name)
+            cfg = _load_study_config(camp_name, study_name, cfg_camp["aliases"])
             _Study(camp_name, study_name, _load_or_build_study_config(camp_name, study_name, cfg_camp, cfg.baseline_overrides)).read()
         except (SystemExit, yaml.YAMLError, TypeError, ValueError) as e:
             invalid[study_name] = e
@@ -1612,10 +1620,11 @@ def _study_names(camp_name: str) -> list[str]:
     dpath = paths["config"] / "campaigns" / camp_name
     return sorted(p.stem for p in dpath.glob("*.yaml") if p.name != CAMP_BASELINE_OVERRIDES_FNAME)
 
-def _load_study_config(camp_name: str, study_name: str | None) -> StudyConfig:
-    """A study's yaml as a StudyConfig. Raises SystemExit, naming what there is to choose from, for a
-    campaign with no config dir (the one case `study_name` is None in: _queue_entries) and for a study with
-    no yaml under it."""
+def _load_study_config(camp_name: str, study_name: str | None, aliases: dict | None = None) -> StudyConfig:
+    """A study's yaml as a StudyConfig, its override keys read under `aliases` -- the alias tables of a config
+    snapshot the caller holds, else its campaign's (_camp_aliases). Raises SystemExit, naming what there is to
+    choose from, for a campaign with no config dir (the one case `study_name` is None in: _queue_entries) and for
+    a study with no yaml under it."""
     dpath = paths["config"] / "campaigns" / camp_name
     if not dpath.is_dir():
         avail = ", ".join(sorted(p.name for p in dpath.parent.iterdir() if p.is_dir()))
@@ -1625,7 +1634,7 @@ def _load_study_config(camp_name: str, study_name: str | None) -> StudyConfig:
         avail = ", ".join(_study_names(camp_name))
         raise SystemExit(f"Study config not found: {fpath}\nAvailable studies of '{camp_name}': {avail}")
     with open(fpath) as f:
-        return StudyConfig(**field_kwargs(yaml.safe_load(f)))
+        return StudyConfig(**field_kwargs(yaml.safe_load(f)), aliases=_camp_aliases(camp_name) if aliases is None else aliases)
 
 def _switched_off(camp_name: str, study_name: str) -> bool:
     """Whether the study is not to be run, as its yaml reads now: it says `active: false` -- or is gone. Read

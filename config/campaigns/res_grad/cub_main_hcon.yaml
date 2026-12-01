@@ -14,5 +14,5 @@ ablation-arms:
 
 hpo-coords:
   - lr.init: [1.0e-5, 1.0e-4]
-  - loss.logits.scale.init: [1, 3, 10, 30, 100]
-  - loss.logits.scalar-lr-factor: [100]
+  - loss.logits.scalars.scale.init: [1, 3, 10, 30, 100]
+  - loss.logits.scalars.lr-factor: [100]

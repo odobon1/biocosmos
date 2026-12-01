@@ -17,7 +17,7 @@ phase_summary/{armcoords,arms}/CAMP_STUDY_PHASE-<kind>.xlsx (+ secondary/CAMP_ST
 (Native, the primary eval group, takes the plain name; every other group sits under secondary/.) Each
 arm's _arm/ARM/arm_summary/coord_strips/ (its coords' logit-scale and pair-entropy panels stacked), its
 arm_summary/{scale,logscale}/{trials/TRIAL_IDX,agg}/convergence.png (the coords' logit scales overlaid, coloured by lr.init; a
-lr.init x loss.logits.scale.init sweep only) and, when the arm is
+lr.init x loss.logits.scalars.scale.init sweep only) and, when the arm is
 complete, its arm_summary/best_coord/ copy of the best coord's learning curves + eval/{best,sel}/ are rebuilt with its arm_summary/. All using
 the CURRENT config/render/stats.yaml settings (spread-type/bold-high/ordered/heatmap/supp-scores/overrides/dpi), so edits to any
 of them take effect for an already-run study,  Each trial's cached per-checkpoint

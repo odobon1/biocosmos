@@ -373,7 +373,7 @@ def _alias_tables(aliases: dict | None):
 
 def _alias_pair(k: str, v, aliases: dict | None = None) -> str:
     """Render one override as a 'key--value' name component -- a double dash between the two, since either may
-    carry single ones of its own (loss.logits.scalar-lr-factor--1000, LR--1e-4) -- with the key mapped through
+    carry single ones of its own (loss.logits.scalars.lr-factor--1000, LR--1e-4) -- with the key mapped through
     CFG_PARAM_ALIASES and the value spelled by utils.config.name_value: through CFG_PARAM_VALUE_ALIASES (per
     original key), falling back to CFG_UNIVERSAL_VALUE_ALIASES (key-independent) when no per-key alias exists,
     e.g. ('general.batch-size', 2048) -> 'BS--2k'."""

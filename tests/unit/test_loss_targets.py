@@ -103,7 +103,7 @@ def _spec(tsm_type, sm_scale):
 def _infonce(loss_mod, specs, clamp=True):
     """An InfoNCE criterion over explicit (weight, target spec) pairs (Criterion.targ_specs)."""
     crit = loss_mod.InfoNCECriterion.__new__(loss_mod.InfoNCECriterion)  # bypass build_wting (no dataset needed)
-    crit.cfg = {"logits": {"scale": {"clamp": clamp}}}
+    crit.cfg = {"logits": {"scalars": {"scale": {"clamp": clamp}}}}
     crit.targ_specs = specs
     return crit
 

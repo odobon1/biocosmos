@@ -20,7 +20,7 @@ from utils.utils import (
 from utils import chkpt
 from utils.paths import paths
 from utils.timing import TimeTracker, Timer
-from utils.config import eval_groups, group_path, targ_dependent_loss, yaml_keys
+from utils.config import cls_imb_on, eval_groups, group_path, targ_dependent_loss, yaml_keys
 from utils.ddp import rank0
 
 import pdb
@@ -71,14 +71,14 @@ class TrialData:
             "delta_norm_model": [],  # ||delta theta||: the L2 norm of each step's parameter update
             "grad_sum_sim": [],
             # the logit scalars, scale as the alpha the logits carry -- exp(logit_scale), capped at
-            # 100 under loss.logits.scale.clamp (TrainPipeline._logit_scalar_values), read before the
+            # 100 under loss.logits.scalars.scale.clamp (TrainPipeline._logit_scalar_values), read before the
             # batch's optimizer step so a point is the value the batch's logits and batch stats were
             # computed under; logit_scale is the scale parameter itself, read off the model as is (log
             # alpha: no exp, no clamp -- so it keeps reading the raw value while a held clamp pins scale
             # at 100). The scale's pair is recorded frozen or not (a frozen one a flat line on its figures);
             # the bias only while learnable under a BCE-family loss, its series staying empty otherwise
             # (TrainPipeline._tracked_logit_scalars) and then getting no curve panel. scale2 / logit_scale2 /
-            # bias2: loss2's term's own pair under separate logit scalars (loss.logits.shared false),
+            # bias2: loss2's term's own pair under separate logit scalars (loss.logits.scalars.shared false),
             # empty otherwise
             "scale": [],
             "logit_scale": [],
@@ -138,7 +138,7 @@ class TrialData:
             # value an [all, positive-mass, negative-mass] triple (a list, not a scalar), one curve
             # strip per key with a line per entry; dlogscale_*: the same for the log-scale parameter
             # the model learns (alpha times the dscale sums, the same ratios -- the sums zero and the ratios NaN while
-            # logits.scale.clamp holds the parameter above its cap, the clamp passing no gradient, so
+            # logits.scalars.scale.clamp holds the parameter above its cap, the clamp passing no gradient, so
             # there is no pressure on it whose cancellation could be reported;
             # dscale_* is the pressure on the effective, post-clamp scale either way). Recorded only for
             # an InfoNCE loss (VLMWrapper._batch_stats), so a BCE-family loss's series stay empty and
@@ -190,13 +190,13 @@ class TrialData:
             # gradient, signed so that grad_after = grad_before + dlogscale_correction -- i.e. MINUS the blocked
             # residual, sum_k c_k * d(alpha)/d(log alpha_raw) * (the term's residual scale gradient over the rows
             # the correction was APPLIED to; a skipped row adds zero) (utils.loss.infonce_block_resid). The
-            # correction the parameter actually received: zero while logits.scale.clamp holds or the scale is
+            # correction the parameter actually received: zero while logits.scalars.scale.clamp holds or the scale is
             # frozen. The exact reading of the intervention: the dlogscale_* family is built from the blended
             # target distribution, which on a loss blend is not what the correction is applied per term against
             # (see utils.loss.infonce_batch_stats). A scalar; recorded only under loss.xnce.block-res
             # (utils.loss.InfoNCECriterion.block_stats, whether or not sim-targ-stats is on), so the series stays
             # empty otherwise. dlogscale_correction2 is the same for logit_scale2 under separate logit scalars
-            # (loss.logits.shared: false), the second term's correction; empty otherwise.
+            # (loss.logits.scalars.shared: false), the second term's correction; empty otherwise.
             "dlogscale_correction": [],
             "dlogscale_correction2": [],
             # block_coverage: per batch, one [applied, feasible, skipped] triple of anchor-row fractions per loss
@@ -545,18 +545,18 @@ class ArtifactManager:
             # factor that reads the target (unitless, focal, DSMR, targ-mass-neut, block-res) the loss
             # is affine in it -- a loss blend is then the target blend's loss, value and gradients. Taken
             # from the one predicate inert_params reads, so a param this prunes is exactly one a study
-            # may not override. logits.shared: only a live loss blend has two terms to give separate scalars
+            # may not override. logits.scalars.shared: only a live loss blend has two terms to give separate scalars
             targ_dep = targ_dependent_loss(loss)
             if lambda_ in (0.0, 1.0) or loss["blend"]["type"] == "targ":
-                del loss["logits"]["shared"]
+                del loss["logits"]["scalars"]["shared"]
             if lambda_ in (0.0, 1.0) or not targ_dep:
                 del loss["blend"]["type"]
 
             # the logit bias goes with the criterion (models.py): InfoNCE carries none, whichever the family,
             # so the whole bias block is never read; and under a BCE-family loss a CLIP model's is a fixed 0.0
             # buffer under bias.init: null (logits = sim * scale.exp() + 0), a no-op block just the same
-            if crit == "xnce" or (not is_siglip and loss["logits"]["bce"]["bias"]["init"] is None):
-                del loss["logits"]["bce"]["bias"]
+            if crit == "xnce" or (not is_siglip and loss["logits"]["scalars"]["bce"]["bias"]["init"] is None):
+                del loss["logits"]["scalars"]["bce"]
 
             # per-target xnce sub-block: the BCE losses never read it, and under sp the linear tsm
             # mapping is an identical no-op (row sums already 1)
@@ -573,26 +573,26 @@ class ArtifactManager:
                 del loss["bce"]
 
             # weighting: drop params the loss type never reads (the bce sub-block is BCE-only -- absent
-            # from InfoNCE's 1D weighting), params their own toggle disables (cls-imb.type null;
-            # focal.gamma 0.0 is already pruned from the working config at load), and cls-imb.norm under
-            # loss.unitless: the unitless rescale (loss / loss.detach()) cancels any per-batch scalar
-            # factor on a loss term
+            # from InfoNCE's 1D weighting), params at their disabling value (cls-imb.inv-freq-gamma /
+            # class-bal-beta 0.0; focal-gamma 0.0 is already pruned from the working config at load), and
+            # cls-imb.norm under loss.unitless: the unitless rescale (loss / loss.detach()) cancels any
+            # per-batch scalar factor on a loss term
             wting = loss["wting"]
-            cls_imb_on = wting["cls-imb"]["type"] is not None
-            focal_on = "focal" in wting
+            cls_imb_live = cls_imb_on(loss)
+            focal_on = "focal-gamma" in wting
             dsmr_on = is_bce_family and wting["bce"]["dsmr"]
-            if not (cls_imb_on or focal_on or dsmr_on):
+            if not (cls_imb_live or focal_on or dsmr_on):
                 del loss["wting"]  # no active weight factor -> W == ones -> whole block inert
             else:
                 cls_imb = wting["cls-imb"]
-                if not cls_imb_on:
+                if not cls_imb_live:
                     del wting["cls-imb"]
-                elif cls_imb["type"] == "inv-freq":
-                    del cls_imb["class-bal"]
-                elif cls_imb["type"] == "class-bal":
-                    del cls_imb["inv-freq"]
-                if cls_imb_on and loss["unitless"]:
-                    del cls_imb["norm"]
+                else:
+                    for key in ("inv-freq-gamma", "class-bal-beta"):  # the method left off
+                        if cls_imb[key] == 0.0:
+                            del cls_imb[key]
+                    if loss["unitless"]:
+                        del cls_imb["norm"]
 
                 if not is_bce_family:
                     del wting["bce"]

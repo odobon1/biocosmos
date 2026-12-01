@@ -2,7 +2,7 @@
 Unit tests for bifurcated BCE (loss.crit: bif-bce) and the unified full-batch loss path.
 
 Contract under test (see BifurcatedBCECriterion / _loss_full_batch): with no anchor-wise
-method active (cls-imb: null, dsmr off, targ-mass-neut off; focal is value-symmetric
+method active (cls-imb off, dsmr off, targ-mass-neut off; focal is value-symmetric
 across branches so it may stay on), bifurcated BCE reads 2x the non-bifurcated loss (un-halved
 branch sum) while every gradient -- towers, logit scale/bias (half-live) -- matches non-bifurcated
 BCE 1x. The tests bind the REAL VLMWrapper methods to a lightweight harness `self` (single
@@ -21,19 +21,18 @@ import utils.loss as L
 from models import VLMWrapper
 
 
-def _cfg(crit, lambda_=0.0, cls_imb=None, focal_gamma=0.0, dsmr=False, neut=False, center=None):
+def _cfg(crit, lambda_=0.0, inv_freq_gamma=0.0, focal_gamma=0.0, dsmr=False, neut=False, center=None):
     """The loss-level config (loss.yaml, as the criterion reads it)."""
     return {
         "crit": crit, "sim": "cos", "blend": {"lambda": lambda_, "type": "targ"}, "unitless": False,
         "xnce": {"block-res": None},
         "bce": {"targ-mass-neut": neut},
         "wting": {
-            "cls-imb": {"type": cls_imb, "inv-freq": {"gamma": 0.5}, "class-bal": {"beta": 0.9999},
-                        "norm": False},
-            **({"focal": {"gamma": focal_gamma}} if focal_gamma > 0.0 else {}),  # config load prunes the block when gamma = 0.0
+            "cls-imb": {"inv-freq-gamma": inv_freq_gamma, "class-bal-beta": 0.0, "norm": False},
+            **({"focal-gamma": focal_gamma} if focal_gamma > 0.0 else {}),  # config load prunes the key when gamma = 0.0
             "bce": {"dsmr": dsmr},
         },
-        "logits": {"shared": True, "scale": {"clamp": False}, "bce": {"center": center, "bias": {}}},
+        "logits": {"scalars": {"shared": True, "scale": {"clamp": False}, "bce": {"bias": {}}}, "bce": {"center": center}},
     }
 
 
@@ -161,7 +160,7 @@ def test_bif_criterion_consumes_t2i_transposed():
     class_encs_b = torch.randint(0, K, (B,), generator=g)
     A = torch.randn(B, B, generator=g)
     C = torch.randn(B, B, generator=g)
-    crit = _make_crit(_cfg("bif-bce", cls_imb="inv-freq", dsmr=True, neut=True), K, B)
+    crit = _make_crit(_cfg("bif-bce", inv_freq_gamma=0.5, dsmr=True, neut=True), K, B)
 
     loss, _, _, _ = crit((A, C), class_encs_b, [None] * B, train=True, logit_scale=None, sim=None)
 

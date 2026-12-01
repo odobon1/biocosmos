@@ -402,9 +402,9 @@ def test_run_study_writes_split_overrides(tmp_path, monkeypatch) -> None:
 def test_write_overrides_keeps_declaration_order(tmp_path) -> None:
     # each side's keys land in the order the study yaml declares them (the payload order _expand_combo_groups /
     # _expand_hpo_coords build), not sorted
-    cr._write_overrides(tmp_path, {"loss.loss1.targ": "sp"}, {"lr.init": 2.0e-5, "loss.logits.scale.init": 4})
+    cr._write_overrides(tmp_path, {"loss.loss1.targ": "sp"}, {"lr.init": 2.0e-5, "loss.logits.scalars.scale.init": 4})
 
-    assert list(json.loads((tmp_path / "overrides.json").read_text())["coord"]) == ["lr.init", "loss.logits.scale.init"]
+    assert list(json.loads((tmp_path / "overrides.json").read_text())["coord"]) == ["lr.init", "loss.logits.scalars.scale.init"]
 
 
 def test_run_study_defers_coord_dir_until_trial_launch(tmp_path, monkeypatch) -> None:
@@ -1537,11 +1537,11 @@ def test_expand_hpo_coords_crosses_the_variables_into_a_full_grid() -> None:
     # Cartesian product, the first-listed variable varying slowest, each named by its (aliased) 'key--value' pairs in
     # the yaml's order -- floats reading like the YAML that declared them (7e-06 -> '7.0e-6') -- and carrying its
     # overrides in that order too. A one-value variable is pinned: in every coord's name and overrides
-    coords = cr._expand_hpo_coords([{"lr.init": [7.0e-6, 2.0e-4]}, {"loss.logits.scale.init": [10.0, 100.0]}, {"general.batch-size": [2048]}])
+    coords = cr._expand_hpo_coords([{"lr.init": [7.0e-6, 2.0e-4]}, {"loss.logits.scalars.scale.init": [10.0, 100.0]}, {"general.batch-size": [2048]}])
     assert [name for name, _ in coords] == [
         "LR--7.0e-6_Alpha--10.0_BS--2k", "LR--7.0e-6_Alpha--100.0_BS--2k", "LR--2e-4_Alpha--10.0_BS--2k", "LR--2e-4_Alpha--100.0_BS--2k",
     ]
-    assert list(dict(coords)["LR--2e-4_Alpha--100.0_BS--2k"].items()) == [("lr.init", 2.0e-4), ("loss.logits.scale.init", 100.0), ("general.batch-size", 2048)]
+    assert list(dict(coords)["LR--2e-4_Alpha--100.0_BS--2k"].items()) == [("lr.init", 2.0e-4), ("loss.logits.scalars.scale.init", 100.0), ("general.batch-size", 2048)]
     assert cr._expand_hpo_coords([{"loss.sim": ["cos", "geo"]}]) == [("loss.sim--cos", {"loss.sim": "cos"}), ("loss.sim--geo", {"loss.sim": "geo"})]
 
 
@@ -1800,17 +1800,17 @@ def test_expand_combo_groups_null_name_skips_component() -> None:
                 {"loss.loss1.targ": "mp", "name": "mp"},
             ],
             [
-                {"loss.wting.cls-imb.type": "inv-freq", "name": "if"},
-                {"loss.wting.cls-imb.type": "class-bal", "name": None},
+                {"loss.wting.cls-imb.inv-freq-gamma": 0.5, "name": "if"},
+                {"loss.wting.cls-imb.class-bal-beta": 0.9, "name": None},
             ],
         ],
         "ablation-arms",
     )
     assert dict(members) == {
-        "hp_if": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "loss.wting.cls-imb.type": "inv-freq"},
-        "hp": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "loss.wting.cls-imb.type": "class-bal"},
-        "mp_if": {"loss.loss1.targ": "mp", "loss.wting.cls-imb.type": "inv-freq"},
-        "mp": {"loss.loss1.targ": "mp", "loss.wting.cls-imb.type": "class-bal"},
+        "hp_if": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "loss.wting.cls-imb.inv-freq-gamma": 0.5},
+        "hp": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "loss.wting.cls-imb.class-bal-beta": 0.9},
+        "mp_if": {"loss.loss1.targ": "mp", "loss.wting.cls-imb.inv-freq-gamma": 0.5},
+        "mp": {"loss.loss1.targ": "mp", "loss.wting.cls-imb.class-bal-beta": 0.9},
     }
 
 

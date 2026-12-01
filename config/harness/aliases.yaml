@@ -41,10 +41,10 @@ config:
     loss.blend.lambda: Lambda
     loss.blend.type: Blend
     loss.unitless: Unit
-    loss.logits.shared: ShSc
+    loss.logits.scalars.shared: ShSc
     loss.wting.bce.dsmr: DSMR
-    loss.logits.scale.init: Alpha
-    loss.logits.bce.bias.init: Binit
+    loss.logits.scalars.scale.init: Alpha
+    loss.logits.scalars.bce.bias.init: Binit
     loss.logits.bce.center: Bcent
     loss.loss1.targ: Targ
     loss.loss2.targ: Targ2

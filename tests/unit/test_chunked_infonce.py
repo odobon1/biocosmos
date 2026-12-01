@@ -62,16 +62,16 @@ def _make_targ_data(B, K, R, class_encs_b):
 
 
 def _cfg(lambda_=0.0, blend_type="targ", unitless=False, shared=True, clamp=False, block=None, type_res="res", focal_gamma=0.0,
-         cls_imb=None, norm=False, sim="cos"):
+         inv_freq_gamma=0.0, norm=False, sim="cos"):
     """The loss-level config (loss.yaml, as InfoNCECriterion reads it)."""
     return {
         "crit": "xnce", "sim": sim, "blend": {"lambda": lambda_, "type": blend_type}, "unitless": unitless,
         "xnce": {"block-res": None if block is None else f"{block}-{type_res}"},
         "wting": {
-            "cls-imb": {"type": cls_imb, "inv-freq": {"gamma": 0.5}, "class-bal": {"beta": 0.9999}, "norm": norm},
-            **({"focal": {"gamma": focal_gamma}} if focal_gamma > 0.0 else {}),  # config load prunes the block when gamma = 0.0
+            "cls-imb": {"inv-freq-gamma": inv_freq_gamma, "class-bal-beta": 0.0, "norm": norm},
+            **({"focal-gamma": focal_gamma} if focal_gamma > 0.0 else {}),  # config load prunes the key when gamma = 0.0
         },
-        "logits": {"shared": shared, "scale": {"clamp": clamp}, "bce": {"center": None, "bias": {}}},
+        "logits": {"scalars": {"shared": shared, "scale": {"clamp": clamp}, "bce": {"bias": {}}}, "bce": {"center": None}},
     }
 
 
@@ -94,7 +94,7 @@ def _make_crit(cfg, spec1, spec2, K, B):
 
 def _params(log_scale, freeze=False, dtype=torch.float32):
     # loss2's term's own scale (separate logit scalars) sits apart from the primary; unused -- no grad -- otherwise.
-    # freeze: the log-scale parameters take no gradient (loss.logits.scale.freeze)
+    # freeze: the log-scale parameters take no gradient (loss.logits.scalars.scale.freeze)
     return {"scale": torch.tensor(log_scale, dtype=dtype, requires_grad=not freeze),
             "scale2": torch.tensor(log_scale + 0.4, dtype=dtype, requires_grad=not freeze)}
 
@@ -117,7 +117,7 @@ def _full_reference(crit, img, txt, class_encs_b, targ_data_b, p):
     """The full-batch loss, backpropagated, with everything the production path reads off it: (loss, loss_raw,
     the retained dL/dsim, batch stats as VLMWrapper._batch_stats + TrainPipeline._step_train assemble them)."""
     clogits = _compute_logits_fn(p)
-    clamp = crit.cfg["logits"]["scale"]["clamp"]
+    clamp = crit.cfg["logits"]["scalars"]["scale"]["clamp"]
     sim = compute_sim(img, txt, crit.cfg["sim"])
     sim.retain_grad()
     logits = [clogits(sim, clamp, secondary=sec) for sec in ((False, True) if crit.sep_scalars else (False,))]
@@ -218,7 +218,7 @@ def _run(cfg, spec1, spec2, C, log_scale=0.5, seed=0, freeze_scale=False):
 
 CASES = [
     # (name, cfg, spec1, spec2)
-    ("mp", _cfg(), _spec("mp"), _spec("sp")),                                         # hard binary rows (FLYP / SupCon)
+    ("mp", _cfg(), _spec("mp"), _spec("sp")),                                         # hard binary rows (FLYP / UniCL)
     ("sp", _cfg(), _spec("sp"), _spec("mp")),
     ("tax_linear", _cfg(), _spec("tax"), _spec("sp")),                                # graded rows holding zeros: the subtracted residual
     ("phylo_linear", _cfg(), _spec("phylo"), _spec("sp")),                            # graded, full-support rows past the band
@@ -231,8 +231,8 @@ CASES = [
     ("targ_blend_softmax", _cfg(lambda_=0.3), _spec("mp"), _spec("tax", "softmax", "pinned")),  # one normalizer per spec
     ("loss2_alone", _cfg(lambda_=1.0), _spec("mp"), _spec("tax")),
     ("focal", _cfg(focal_gamma=2.0), _spec("mp"), _spec("sp")),                       # the softmax coupling through the focal weights
-    ("focal_cls_imb_norm", _cfg(focal_gamma=1.5, cls_imb="inv-freq", norm=True), _spec("tax"), _spec("sp")),
-    ("loss_blend_focal", _cfg(lambda_=0.3, blend_type="loss", focal_gamma=2.0, cls_imb="inv-freq"), _spec("mp"), _spec("tax")),
+    ("focal_cls_imb_norm", _cfg(focal_gamma=1.5, inv_freq_gamma=0.5, norm=True), _spec("tax"), _spec("sp")),
+    ("loss_blend_focal", _cfg(lambda_=0.3, blend_type="loss", focal_gamma=2.0, inv_freq_gamma=0.5), _spec("mp"), _spec("tax")),
     ("loss_blend_unitless", _cfg(lambda_=0.3, blend_type="loss", unitless=True), _spec("mp"), _spec("tax")),
     ("targ_blend_unitless", _cfg(lambda_=0.3, unitless=True), _spec("mp"), _spec("tax")),
     ("lone_unitless_focal", _cfg(unitless=True, focal_gamma=2.0), _spec("mp"), _spec("sp")),
@@ -315,7 +315,7 @@ def test_chunked_is_exact_in_float64(name, monkeypatch):
     B, K, img0, txt0, class_encs_b, targ_data_b = _batch()
     img0 = torch.nn.functional.normalize(img0.double(), dim=1)
     txt0 = torch.nn.functional.normalize(txt0.double(), dim=1)
-    clamp = cfg["logits"]["scale"]["clamp"]
+    clamp = cfg["logits"]["scalars"]["scale"]["clamp"]
 
     crit = _make_crit(cfg, spec1, spec2, K, B)
     img, txt, p = img0.clone().requires_grad_(True), txt0.clone().requires_grad_(True), _params(0.5, dtype=torch.float64)
@@ -376,7 +376,7 @@ def test_fold_pass_rebuilds_the_full_batch_sim_gradient(name, monkeypatch):
 
 @pytest.mark.parametrize("block", [None, "alpha", "full"])
 def test_chunked_matches_full_with_a_frozen_scale(block):
-    # loss.logits.scale.freeze: the log-scale parameter takes no gradient, so the tiles' logits carry the towers'
+    # loss.logits.scalars.scale.freeze: the log-scale parameter takes no gradient, so the tiles' logits carry the towers'
     # alone, the scale's part of the block term has nothing to backpropagate into and its recorded correction is
     # zero -- while `full` still reaches the towers through the sims
     _, stats_block = _run(_cfg(lambda_=0.3, blend_type="loss", shared=False, block=block), _spec("mp"), _spec("tax"), 16,
@@ -387,7 +387,7 @@ def test_chunked_matches_full_with_a_frozen_scale(block):
 
 @pytest.mark.parametrize("block", [None, "alpha", "full"])
 def test_chunked_matches_full_under_a_held_clamp(block):
-    # loss.logits.scale.clamp with the raw parameter above ln(100): the logits run at alpha 100, the clamp's
+    # loss.logits.scalars.scale.clamp with the raw parameter above ln(100): the logits run at alpha 100, the clamp's
     # backward blocks the parameter's gradient (the dlogscale family and the correction read zero) and a tsm
     # pinned to the scale is pinned to the capped one
     stats, stats_block = _run(_cfg(clamp=True, block=block), _spec("mp"), _spec("sp"), 16, log_scale=5.0)

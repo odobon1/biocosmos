@@ -25,7 +25,7 @@ tax-target case (the tax target tiles under sharding), two centering cases, two 
 banded two-branch tiles with row-wise dsmr + targ-mass-neut, and a blend with per-branch grad-proj
 constants -- the branch grad-mean all-reduce under sharding), two unitless loss blends (loss.blend.type
 loss + loss.unitless: the per-term dsmr masses and the banded term-magnitude pre-sweep's all-reduce, bce and
-bif-bce + grad-proj), and two loss blends on separate logit scalars (loss.logits.shared false: the second
+bif-bce + grad-proj), and two loss blends on separate logit scalars (loss.logits.scalars.shared false: the second
 scalar pair's band-partial grads under the manual all-reduce, per-pair grad-proj constants, bce and bif-bce).
 The 2-rank test requires >= 2 CUDA devices;
 skipped otherwise. An assertion failure in any rank propagates out of mp.spawn and fails the test.
@@ -55,12 +55,11 @@ def cfg_loss(lambda_=0.0, cls_imb_norm=False, center=None, crit="bce", neut=Fals
         "crit": crit, "sim": "cos", "blend": {"lambda": lambda_, "type": blend_type}, "unitless": unitless,
         "bce": {"targ-mass-neut": neut},  # read by bif-bce only
         "wting": {
-            "cls-imb": {"type": "inv-freq", "inv-freq": {"gamma": 0.5},
-                        "class-bal": {"beta": 0.9999}, "norm": cls_imb_norm},
-            "focal": {"gamma": 2.0},
+            "cls-imb": {"inv-freq-gamma": 0.5, "class-bal-beta": 0.0, "norm": cls_imb_norm},
+            "focal-gamma": 2.0,
             "bce": {"dsmr": True},
         },
-        "logits": {"shared": shared, "scale": {"clamp": False}, "bce": {"center": center, "bias": {}}},
+        "logits": {"scalars": {"shared": shared, "scale": {"clamp": False}, "bce": {"bias": {}}}, "bce": {"center": center}},
     }
 
 
@@ -193,7 +192,7 @@ def full_batch_reference(toy, compute_sim, crit, fi, ft, fc, ftd):
             sim_scaled = sim_scaled - sim_scaled.mean()
         return sim_scaled + b
 
-    clamp = crit.cfg["logits"]["scale"]["clamp"]
+    clamp = crit.cfg["logits"]["scalars"]["scale"]["clamp"]
     center = crit.cfg["logits"]["bce"]["center"]
     secondaries = (False, True) if crit.sep_scalars else (False,)  # per-term logits, as _loss_full_batch builds them
     if crit.bifurcated:

@@ -6,7 +6,7 @@ Where the logit bias lives (VLMWrapper.__init__): it goes with the CRITERION, no
   than left in unused: a SigLIP model's pretrained bias is a trainable parameter, and DDP (no
   find_unused_parameters) would wait on a gradient that never comes.
 - a BCE-family loss always carries one: a SigLIP model's own, and for a CLIP model (none of its own) a fixed
-  0.0 buffer under loss.logits.bce.bias.init: null, a learnable parameter under a set one.
+  0.0 buffer under loss.logits.scalars.bce.bias.init: null, a learnable parameter under a set one.
 
 Either family trains under either criterion, so a pretrained model can be held fixed across a
 softmax-vs-sigmoid comparison. The real constructor runs here against a stand-in open_clip model.
@@ -50,8 +50,8 @@ def _build(monkeypatch, model_type, crit, bias_init=None, bias_freeze=False, sep
     monkeypatch.setattr(models.dist, "get_world_size", lambda: 1)
     loss = {
         "crit": crit, "blend": {"lambda": 0.3 if sep else 0.0, "type": "loss"},
-        "logits": {"shared": not sep, "scale": {"init": None, "freeze": False},
-                   "bce": {"bias": {"init": bias_init, "freeze": bias_freeze}}},
+        "logits": {"scalars": {"shared": not sep, "scale": {"init": None, "freeze": False},
+                               "bce": {"bias": {"init": bias_init, "freeze": bias_freeze}}}},
     }
     config = SimpleNamespace(
         model={"arch": {"model-type": model_type, "siglip": {"vis-proj-head": None}}}, device=torch.device("cpu"),

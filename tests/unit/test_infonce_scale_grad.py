@@ -10,7 +10,7 @@ the residual splits again along s* into (p* - y)(s - s*) (the model's geometry s
 each is attributed to the positive / negative target mass by the soft masks q / 1 - q, and reported
 summed, summed in magnitude (A) with the coherence ratio |sum| / A, and summed in magnitude per
 anchor row (C = sum_i |sum_j .|, over each direction's own anchors) with |sum| / C; the dlogscale family is
-the log-scale parameter's own gradient, alpha times the dscale sums, and zero while logits.scale.clamp
+the log-scale parameter's own gradient, alpha times the dscale sums, and zero while logits.scalars.scale.clamp
 holds the parameter above its cap. The KL decomposition: per anchor, D_KL(y || p) = D_KL(y || p*) +
 D_KL(p* || p) + <y - p*, log(p* / p)> = E_ir + E_u + E_ur, batch-meaned. Both averaged over the I2T /
 T2I anchor directions.
@@ -396,7 +396,7 @@ def test_batch_stats_row_wise_scale_bounds():
 
 def _grad_log_scale(S, Y, log_alpha_raw, clamp):
     # the optimizer's view: d(loss_raw)/d(log alpha_raw) by autograd through compute_logits' scale path
-    # (exp(clamp(log alpha_raw, max=ln 100)) * S under logits.scale.clamp, exp(log alpha_raw) * S
+    # (exp(clamp(log alpha_raw, max=ln 100)) * S under logits.scalars.scale.clamp, exp(log alpha_raw) * S
     # without), the loss the two directions' per-anchor mean CE averaged
     a = torch.tensor(log_alpha_raw, dtype=torch.float64, requires_grad=True)
     Z = (a.clamp(max=math.log(100)) if clamp else a).exp() * S
@@ -408,7 +408,7 @@ def _grad_log_scale(S, Y, log_alpha_raw, clamp):
 @pytest.mark.parametrize("log_alpha_raw", [math.log(40.0), math.log(100), math.log(100) + 0.3])
 def test_batch_stats_log_scale_family_is_the_parameter_gradient_through_the_clamp(log_alpha_raw):
     # dscale* is the pressure on the effective scale the logits carry -- exp(min(log alpha_raw, ln 100))
-    # under logits.scale.clamp -- so with the clamp on every non-dlogscale stat matches the clamp-off
+    # under logits.scalars.scale.clamp -- so with the clamp on every non-dlogscale stat matches the clamp-off
     # stats at that scale; dlogscale* is the raw parameter's gradient: alpha times dscale* while the
     # clamp is slack, and zero throughout once the parameter sits above the cap and the clamp blocks
     # it, the pressure on the effective scale notwithstanding. Exactly at the cap the family follows
@@ -756,8 +756,8 @@ def _hard_targ_crit(L, targ, B, K, block, specs=None, lambda_=0.0, blend_type="t
     crit.cfg = {
         "crit": "xnce", "sim": "cos", "blend": {"lambda": lambda_, "type": blend_type}, "unitless": unitless,
         "xnce": {"block-res": None if block is None else f"{block}-{type_res}"},
-        "wting": {"cls-imb": {"type": None, "norm": False}},
-        "logits": {"shared": True, "scale": {"clamp": False}},
+        "wting": {"cls-imb": {"inv-freq-gamma": 0.0, "class-bal-beta": 0.0, "norm": False}},
+        "logits": {"scalars": {"shared": True, "scale": {"clamp": False}}},
     }
     linear = lambda t: {"targ": t, "xnce": {"tsm": {"type": "linear", "sm-scale": "pinned"}}}
     crit.targ_specs = specs or [(1.0, linear(targ))]
@@ -909,7 +909,7 @@ def test_blocked_stat_is_the_correction_a_loss_blend_actually_applies(unitless):
 def test_correction_is_the_one_the_parameter_actually_receives(case):
     # applied, not counterfactual: the logged correction carries the same gradient eligibility as the
     # parameter path it describes -- the clamp-then-exp Jacobian d(alpha)/d(log alpha_raw) (zero once
-    # logits.scale.clamp holds the raw parameter above ln 100) and nothing at all under a frozen scale.
+    # logits.scalars.scale.clamp holds the raw parameter above ln 100) and nothing at all under a frozen scale.
     # Logged analytically as -alpha * resid it would report +0.34 of "correction" on a frozen scale whose
     # gradient is exactly zero
     L = import_loss_module()
@@ -1508,7 +1508,7 @@ def test_block_resid_runs_the_solver_only_where_the_spec_leaves_rows_to_it(monke
 
 
 def test_block_stats_cover_separate_logit_scalars():
-    # under separate logit scalars (loss.logits.shared false on a loss blend) each term's correction lands on
+    # under separate logit scalars (loss.logits.scalars.shared false on a loss blend) each term's correction lands on
     # its own parameter: the record carries the primary's as dlogscale_correction and the second's as
     # dlogscale_correction2, each the delta its parameter's gradient actually took, with one coverage per term
     L = import_loss_module()
@@ -1521,7 +1521,7 @@ def test_block_stats_cover_separate_logit_scalars():
     def run(block):
         scales = [torch.tensor(v, dtype=torch.float64, requires_grad=True) for v in (0.0, math.log(3.0))]
         crit = _hard_targ_crit(L, None, B, K, block, specs=specs, lambda_=lambda_, blend_type="loss")
-        crit.cfg["logits"]["shared"] = False
+        crit.cfg["logits"]["scalars"]["shared"] = False
         assert crit.sep_scalars
         logits = [S * s.exp() for s in scales]
         loss, _, _, _ = crit(logits, class_encs, None, True, scales, S)

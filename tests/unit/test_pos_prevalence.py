@@ -1,6 +1,6 @@
 """
 pos-prevalence: the expected weighted positive prevalence of a BCE-family loss's B x B target matrix, the
-p behind logits.bce.bias.init: pos-prevalence (bias = log(p / (1 - p))). Closed forms (sp: 1/B; mp: the
+p behind logits.scalars.bce.bias.init: pos-prevalence (bias = log(p / (1 - p))). Closed forms (sp: 1/B; mp: the
 same-class pair probability; inv-freq gamma 1 on pairs: 1/K; DSMR on binary targets: 1/2) plus Monte Carlo
 agreement with uniform without-replacement batch sampling.
 """
@@ -37,13 +37,13 @@ class FakePhyloVCV:
         return targs
 
 
-def make_cfg_loss(crit="bce", wting_type=None, gamma=1.0, dsmr=False, targ_mass_neut=False, lambda_=0.0, blend_type="targ"):
+def make_cfg_loss(crit="bce", inv_freq_gamma=0.0, dsmr=False, targ_mass_neut=False, lambda_=0.0, blend_type="targ"):
     return {
         "crit": crit,
         "blend": {"lambda": lambda_, "type": blend_type},
         "bce": {"targ-mass-neut": targ_mass_neut},
         "wting": {
-            "cls-imb": {"type": wting_type, "inv-freq": {"gamma": gamma}, "class-bal": {"beta": 0.9999}, "norm": False},
+            "cls-imb": {"inv-freq-gamma": inv_freq_gamma, "class-bal-beta": 0.0, "norm": False},
             "bce": {"dsmr": dsmr},
         },
     }
@@ -122,7 +122,7 @@ def test_soft_targets_exceed_binary_and_stay_in_range():
 def test_inv_freq_gamma_one_pair_weighting_equalizes_class_pairs():
     # W = 1 / P_full on every class pair -> every (present) class pair counts equally -> 1 / K under mp
     K = len(present_counts())
-    assert prevalence(make_cfg_loss(crit="bce", wting_type="inv-freq", gamma=1.0), "mp") == pytest.approx(1 / K)
+    assert prevalence(make_cfg_loss(crit="bce", inv_freq_gamma=1.0), "mp") == pytest.approx(1 / K)
 
 
 def test_inv_freq_gamma_one_anchor_weighting_equalizes_anchor_classes():
@@ -131,7 +131,7 @@ def test_inv_freq_gamma_one_anchor_weighting_equalizes_anchor_classes():
     n = np.array(present_counts())
     N = n.sum()
     expected = float(np.mean((1 + (BATCH_SIZE - 1) * (n - 1) / (N - 1)) / BATCH_SIZE))
-    assert prevalence(make_cfg_loss(crit="bif-bce", wting_type="inv-freq", gamma=1.0), "mp") == pytest.approx(expected)
+    assert prevalence(make_cfg_loss(crit="bif-bce", inv_freq_gamma=1.0), "mp") == pytest.approx(expected)
 
 
 @pytest.mark.parametrize("crit", ["bce", "bif-bce"])

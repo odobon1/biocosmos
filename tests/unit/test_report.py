@@ -712,7 +712,7 @@ def test_update_arm_metrics_hpo2d_table(tmp_path, monkeypatch) -> None:
     for coord, score in {"lo_s1": 0.40, "lo_s4": 0.60, "lo_s16": 0.50, "hi_s1": 0.55}.items():
         _complete_trial(dpath_phase, coord, score, killed=coord == "hi_s1")
     _dpath_coord(dpath_phase, "cub", "hp", "hi_s4").mkdir(parents=True)
-    _write_meta(dpath_phase, ["hp"], {coord: {"lr.init": lr, "loss.logits.scale.init": scale} for coord, (lr, scale) in coords.items()}, ["cub"])
+    _write_meta(dpath_phase, ["hp"], {coord: {"lr.init": lr, "loss.logits.scalars.scale.init": scale} for coord, (lr, scale) in coords.items()}, ["cub"])
 
     drawn = _draw_hpo2d(monkeypatch, dpath_phase)
 
@@ -737,9 +737,9 @@ def test_update_arm_metrics_hpo2d_tables_take_every_pair_at_the_best_of_the_rest
     # flag), which the title says. A variable with a single value (opt.wd) is pinned, not swept: no axis, and nothing
     # a maximum is taken over. An unaliased variable goes by its key
     dpath_phase = _campaign_phase(tmp_path)
-    slf = "loss.logits.scalar-lr-factor"
+    slf = "loss.logits.scalars.lr-factor"
     grid_values = [(lr, scale, factor) for lr in (2.0e-5, 2.0e-4) for scale in (1, 4) for factor in (100, 1000)]
-    coords = {f"c{i}": {"lr.init": lr, "loss.logits.scale.init": scale, slf: factor, "opt.wd": 0.1}
+    coords = {f"c{i}": {"lr.init": lr, "loss.logits.scalars.scale.init": scale, slf: factor, "opt.wd": 0.1}
               for i, (lr, scale, factor) in enumerate(grid_values)}
     #          c0    c1    c2    c3    c4    c5    c6 (two trials, below)  c7 (never launched)
     scores = [0.10, 0.20, 0.30, 0.25, 0.50, 0.45, None, None]
@@ -786,10 +786,10 @@ def test_update_arm_metrics_hpo2d_tables_spell_by_the_campaigns_frozen_aliases(t
     # it reads now: an alias added, changed or dropped there while the campaign runs can't part the grids from the
     # coord dirs and the scores tables' rows. Here the study froze other aliases than the repo's (LR / Alpha,
     # 2e-5): a variable alias and a value alias of its own for lr.init, none for the two other variables
-    slf = "loss.logits.scalar-lr-factor"
+    slf = "loss.logits.scalars.lr-factor"
     dpath_phase = _campaign_phase(tmp_path, aliases={"param": {"lr.init": "Rate"}, "param-value": {"lr.init": {2.0e-5: "slow"}},
                                                      "universal-value": {True: "T", False: "F", None: "N"}})
-    coords = {f"c{i}": {"lr.init": lr, "loss.logits.scale.init": scale, slf: factor}
+    coords = {f"c{i}": {"lr.init": lr, "loss.logits.scalars.scale.init": scale, slf: factor}
               for i, (lr, scale, factor) in enumerate((lr, scale, factor) for lr in (2.0e-5, 2.0e-4) for scale in (1, 4) for factor in (100, 1000))}
     _complete_trial(dpath_phase, "c0", 0.40)
     _write_meta(dpath_phase, ["hp"], coords, ["cub"])
@@ -797,15 +797,15 @@ def test_update_arm_metrics_hpo2d_tables_spell_by_the_campaigns_frozen_aliases(t
     drawn = _draw_hpo2d(monkeypatch, dpath_phase)
 
     assert {name for name in drawn if "_joint" not in name and "_native" not in name} == {
-        "scores-hpo2d_Rate_loss.logits.scale.init.png", f"scores-hpo2d_Rate_{slf}.png", f"scores-hpo2d_loss.logits.scale.init_{slf}.png"}
-    _, title, grid, _, _ = drawn["scores-hpo2d_Rate_loss.logits.scale.init.png"]
+        "scores-hpo2d_Rate_loss.logits.scalars.scale.init.png", f"scores-hpo2d_Rate_{slf}.png", f"scores-hpo2d_loss.logits.scalars.scale.init_{slf}.png"}
+    _, title, grid, _, _ = drawn["scores-hpo2d_Rate_loss.logits.scalars.scale.init.png"]
     assert title == f"Composite mAP (Native; mean ± STD; max over {slf})\nhp\nCUB"
     assert grid == [
-        ["Rate \\ loss.logits.scale.init", "1", "4"],
+        ["Rate \\ loss.logits.scalars.scale.init", "1", "4"],
         ["slow", "40.00", "-"],
         ["2.0e-4", "-", "-"],  # no alias frozen for it: formatted like any unaliased value
     ]
-    assert drawn[f"scores-hpo2d_loss.logits.scale.init_{slf}.png"][1] == "Composite mAP (Native; mean ± STD; max over Rate)\nhp\nCUB"
+    assert drawn[f"scores-hpo2d_loss.logits.scalars.scale.init_{slf}.png"][1] == "Composite mAP (Native; mean ± STD; max over Rate)\nhp\nCUB"
 
 
 def test_update_arm_metrics_hpo2d_tables_follow_the_plan(tmp_path, monkeypatch) -> None:
@@ -815,10 +815,10 @@ def test_update_arm_metrics_hpo2d_tables_follow_the_plan(tmp_path, monkeypatch) 
     # phase (the refine phase has one coord per arm). A variable given a second value mid-run gets its grids at the
     # next render, before any of its new coords has launched, and loses them again when the value is taken back out
     monkeypatch.setattr(report, "_plot_convergence", lambda *a: None)
-    slf = "loss.logits.scalar-lr-factor"
+    slf = "loss.logits.scalars.lr-factor"
 
     def plan(lrs, scales, factors):
-        return {f"LR--{lr}_Alpha--{scale}_{slf}--{factor}": {"lr.init": lr, "loss.logits.scale.init": scale, slf: factor}
+        return {f"LR--{lr}_Alpha--{scale}_{slf}--{factor}": {"lr.init": lr, "loss.logits.scalars.scale.init": scale, slf: factor}
                 for lr in lrs for scale in scales for factor in factors}
 
     def hpo2d_pngs(phase, coords):
@@ -1121,11 +1121,11 @@ def _write_strip_trial(dpath_phase, dataset, arm, coord, trial, scale, n_epochs=
 
 
 def test_update_scale_convergence_writes_per_trial_and_agg_figures(tmp_path, monkeypatch) -> None:
-    # an arm sweeping lr.init x loss.logits.scale.init gets its logit-scale convergence plots: one figure per trial
+    # an arm sweeping lr.init x loss.logits.scalars.scale.init gets its logit-scale convergence plots: one figure per trial
     # plus the agg one, in both parameterizations of the logit scale, under arm_summary/{scale,logscale}/
     dpath_phase = tmp_path / "screen"
     for coord, lr, init in (("lo_s1", 1.0e-5, 1), ("hi_s1", 1.0e-4, 1), ("lo_s4", 1.0e-5, 4)):
-        _write_coord_overrides(dpath_phase, "cub", "hp", coord, {"lr.init": lr, "loss.logits.scale.init": init})
+        _write_coord_overrides(dpath_phase, "cub", "hp", coord, {"lr.init": lr, "loss.logits.scalars.scale.init": init})
         for trial in (1, 2):
             _write_strip_trial(dpath_phase, "cub", "hp", coord, trial, [init + float(i) for i in range(4)])
     _write_meta(dpath_phase, ["hp"], ["lo_s1", "hi_s1", "lo_s4"], ["cub"], seeds=[42, 43])
@@ -1145,11 +1145,11 @@ def test_update_scale_convergence_curves_and_gate(tmp_path, monkeypatch) -> None
     # a trial's figure draws that trial per coord on the epoch axis, unbanded; the agg one the mean over the
     # coord's trials with a spread band (flat for a lone trial); a coord with no completed trial at a trial number
     # is left out of that trial's figure; the lines keep study coord order and each one's colour key is its
-    # coord's lr.init. An arm whose coords don't declare both lr.init and loss.logits.scale.init (mp: lr.init
+    # coord's lr.init. An arm whose coords don't declare both lr.init and loss.logits.scalars.scale.init (mp: lr.init
     # alone) gets no figure at all
     dpath_phase = tmp_path / "screen"
     for coord, lr in (("a", 1.0e-5), ("b", 1.0e-4)):
-        _write_coord_overrides(dpath_phase, "cub", "hp", coord, {"lr.init": lr, "loss.logits.scale.init": 10})
+        _write_coord_overrides(dpath_phase, "cub", "hp", coord, {"lr.init": lr, "loss.logits.scalars.scale.init": 10})
         _write_coord_overrides(dpath_phase, "cub", "mp", coord, {"lr.init": lr})
     _write_strip_trial(dpath_phase, "cub", "hp", "a", 1, [10.0, 20.0])
     _write_strip_trial(dpath_phase, "cub", "hp", "a", 2, [30.0, 40.0])
@@ -3207,7 +3207,7 @@ def test_logscale_figure_draws_the_scale_parameters_grad_with_the_correction(tmp
 
 
 def test_a_frozen_scale_keeps_its_panel_on_both_figures(tmp_path, monkeypatch) -> None:
-    # a frozen scale (loss.logits.scale.freeze) is recorded all the same: a flat line on the scale figure and
+    # a frozen scale (loss.logits.scalars.scale.freeze) is recorded all the same: a flat line on the scale figure and
     # on the logscale one, captioned as frozen, its (actual) gradient panel under it flat zero (a frozen
     # parameter has no .grad: it received nothing -- the empty .grad series is how the figure reads it as
     # frozen). The y axis of a panel drawing the one value and nothing else has no range to autoscale: it gets
@@ -3267,7 +3267,7 @@ def test_a_frozen_scale_keeps_its_panel_on_both_figures(tmp_path, monkeypatch) -
     assert panels[1][1]["actual"] == [-0.2] * n
     assert len(_plot_scale.seen["yticklabels"][r"$\log \alpha$"]) > 1 and len(_plot_scale.seen["yticklabels"][label_grad]) > 1
 
-    # separate logit scalars share loss.logits.scale.freeze, so the second scale is frozen alongside
+    # separate logit scalars share loss.logits.scalars.scale.freeze, so the second scale is frozen alongside
     both = dict(logit_scale=[0.7] * n, logit_scale2=[0.7] * n)
     panels = _plot_scale(_scale_data_epoch(n, **both), n, tmp_path, monkeypatch, "logit_scale", "dlogscale", r"\log \alpha")
     assert [caption for caption, _ in panels] == [

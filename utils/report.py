@@ -13,7 +13,7 @@ workbooks (artifacts/CAMP/_study/STUDY/_phase/test/phase_summary/arms/CAMP_STUDY
 + per-dataset score tables
 _dataset/DATASET/dataset_summary/performance/{scores,secondary/scores_GROUP}.png, from the score files test.py writes), per-trial
 learning-curve plots, each arm's coords' logit-scale and pair-entropy panels stacked into strip figures
-(_arm/ARM/arm_summary/coord_strips/) -- and, for an arm sweeping lr.init x loss.logits.scale.init, its coords'
+(_arm/ARM/arm_summary/coord_strips/) -- and, for an arm sweeping lr.init x loss.logits.scalars.scale.init, its coords'
 logit scales overlaid on one axes coloured by lr (_arm/ARM/arm_summary/{scale,logscale}/{trials/TRIAL_IDX,agg}/convergence.png)
 -- and each finished arm's best coord's copy of its
 learning curves + eval/{best,sel}/ (_arm/ARM/arm_summary/best_coord/) -- all
@@ -94,7 +94,7 @@ _SCALE_PARAMS = (("scale", "scale", "Logit Scale α", r"$\alpha$", "scale_req", 
                  ("logit_scale", "logscale", "Logit Log-Scale log α", r"$\log \alpha$", "log_scale_req", r"\log \alpha"))
 # the logit-scale tables (the series read, the png / sheet name, the title heading), as two sets: for the rows
 # recording the primary logit scale alone (a 1-loss arm), and for those recording loss2's term's own as well (separate
-# logit scalars, loss.logits.shared false: the scale2 / logit_scale2 series), the two then numbered. A scope mixing
+# logit scalars, loss.logits.scalars.shared false: the scale2 / logit_scale2 series), the two then numbered. A scope mixing
 # both kinds of row renders both sets, each over its own rows (_scale_row_sets)
 _SCALE_TABLES = (tuple((key, name, heading) for key, name, heading, *_ in _SCALE_PARAMS),
                  tuple(table for key, name, heading, *_ in _SCALE_PARAMS
@@ -696,7 +696,7 @@ def _trial_scales(dpath_trial):
     n_samps_seen is that batch's stamp (TrainPipeline.train) -- the value one optimizer step short of the
     checkpointed parameter, which is never recorded; checkpoint 0 (the base eval, no batch behind it) reads the
     first batch's, the parameter as initialized. The second pair, loss2's term's own scale, is recorded under
-    separate logit scalars only (loss.logits.shared false; TrialData): an empty series reads as no readings, {}."""
+    separate logit scalars only (loss.logits.scalars.shared false; TrialData): an empty series reads as no readings, {}."""
     data = load_pickle(dpath_trial / "data_trial.pkl")
     n_samps = np.asarray(data["epoch"]["n_samps_seen"])
     idxs = {name: max(int(np.searchsorted(n_samps, data["eval"]["n_samps_seen"][k], side="right")) - 1, 0)
@@ -1388,14 +1388,14 @@ def update_scale_convergence(dataset, arm, cfg_stats):
     (scale/) or the log-scale parameter the model learns (logscale/) over the epoch axis (_coord_panels) -- coloured
     by the coord's lr.init, one legend entry per value (_plot_scale_convergence). trials/TRIAL_IDX/ draws trial n per
     coord, agg/ the mean over the coord's trials with a '± <spread_type>' band, series truncated to the shortest as
-    the strips' are (_strip_data). Only for an arm sweeping BOTH lr.init and loss.logits.scale.init -- every
+    the strips' are (_strip_data). Only for an arm sweeping BOTH lr.init and loss.logits.scalars.scale.init -- every
     coord drawn declaring both on the coord side of its overrides.json (a coord's params are read off its dir,
     written at its first trial's launch): with either fixed there is nothing to colour by, or one line per colour,
     which the strips draw already. Rendered with the arm's tables (update_arm_metrics)."""
     panels = _coord_panels(dataset, arm, _matrix()[dataset][arm])
     payloads = {coord: load_json(_dpath_coord(dataset, arm, coord) / "overrides.json")["coord"] for coord in panels}
     # no completed trial on this dataset yet, or not the sweep this figure is for
-    if not panels or not all({"lr.init", "loss.logits.scale.init"} <= payload.keys() for payload in payloads.values()):
+    if not panels or not all({"lr.init", "loss.logits.scalars.scale.init"} <= payload.keys() for payload in payloads.values()):
         return
     lrs = {coord: payload["lr.init"] for coord, payload in payloads.items()}
     dpath_arm = ArtifactManager.dpath_phase / "_dataset" / dataset / "_arm" / arm / "arm_summary"
@@ -1763,7 +1763,7 @@ def update_phase_metrics(eval_groups, cfg_stats):
     per-dataset means), an arms/ row reading its best coords' trials. The rows split by the scales they record
     (_scale_row_sets): 'scale' / 'logscale' carry the rows recording the primary logit scale alone (1-loss arms),
     and 'scale1', 'scale2', 'logscale1', 'logscale2' -- after them, before 'HW' -- those recording loss2's term's
-    own as well (separate logit scalars, loss.logits.shared false), each set written only where it has rows.
+    own as well (separate logit scalars, loss.logits.scalars.shared false), each set written only where it has rows.
     Column widths
     hug each column's longest header/data cell (banner/label text overflows); blank separator columns
     get a small ~square width. Regenerated at the end of each full seed sweep of the matrix (train.py,
@@ -2294,7 +2294,7 @@ def plot_metrics(
     )
     for name, panels in (
         # each tracked logit bias (TrialData bias series; empty when untracked: a BCE-family loss with a learnable
-        # bias only) -- bias2 is loss2's term's own under separate logit scalars (loss.logits.shared false). The
+        # bias only) -- bias2 is loss2's term's own under separate logit scalars (loss.logits.scalars.shared false). The
         # logit scales have their own figures (plot_scale_curves)
         ("bias", [("bias", r"$b$", dict(color="blue")), ("bias2", r"$b_2$", dict(color="blue"))]),
         # the effective lambda (sim-targ-stats on; loss.unitless over a live loss blend only): loss2's term's share
@@ -2729,11 +2729,11 @@ def plot_scale_curves(
     output_filename,
 ):
     # one figure per parameterization of the logit scale (`scale_key` / `prefix` its series, `sym` its
-    # symbol): scale / dscale*, the alpha the logits carry (pinned at 100 while logits.scale.clamp
+    # symbol): scale / dscale*, the alpha the logits carry (pinned at 100 while logits.scalars.scale.clamp
     # holds), and logit_scale / dlogscale*, the log alpha parameter the model learns, as the model
     # holds it. A trial recording none of a figure's series gets no figure.
     # On top, each scale gets a panel -- the "2" series is loss2's term's own under separate logit scalars
-    # (loss.logits.shared false), empty otherwise. A frozen scale (loss.logits.scale.freeze) keeps its panel:
+    # (loss.logits.scalars.shared false), empty otherwise. A frozen scale (loss.logits.scalars.scale.freeze) keeps its panel:
     # a flat line, but the alpha the bound lines on it and the gradient decomposition below read against.
     # Its caption says so -- frozen is read off the parameter's .grad series, recorded for a learnable scale
     # only (TrainPipeline._tracked_logit_scalars)
@@ -2748,7 +2748,7 @@ def plot_scale_curves(
     # the parameter the model learns -- the parameter's own signed .grad, as the optimizer consumed it
     # (TrainPipeline._logit_scalar_values: read after the backward, before the step); on the scale figure that
     # same .grad carried into alpha's units, (1 / alpha) * .grad (alpha = exp(log alpha), so dL/dlogscale =
-    # alpha * dL/dscale) -- zero like the .grad it is derived from wherever logits.scale.clamp holds, the dscale
+    # alpha * dL/dscale) -- zero like the .grad it is derived from wherever logits.scalars.scale.clamp holds, the dscale
     # panels below still carrying the pressure on the effective scale. A frozen scale has no .grad series and
     # draws flat zero on both figures: the parameter received nothing.
     # It is the measurement; the dscale / dlogscale panels further down are an analytical
@@ -2771,7 +2771,7 @@ def plot_scale_curves(
     # gradient, its structural / residual parts and the residual's own structural / irreducible split
     # (utils.loss.infonce_batch_stats), every panel drawing the all /
     # positive-mass / negative-mass attributions -- bar the logscale figure's ten ratio panels, which
-    # repeat the scale figure's and are left blank. dlogscale* is flat zero wherever logits.scale.clamp
+    # repeat the scale figure's and are left blank. dlogscale* is flat zero wherever logits.scalars.scale.clamp
     # holds the parameter above its cap -- its sums zero and its ratios NaN, there being no pressure on the
     # parameter to cancel -- dscale* still carrying the pressure on the effective scale.
     # The three residual comps carry the provenance mark (_RESID_UNVALIDATED) on all five of their aggs:
@@ -2822,7 +2822,7 @@ def plot_scale_curves(
             # per batch, the row-wise target-implied scale bound (utils.loss.infonce_batch_stats'
             # scale_req; an InfoNCE loss only, so a BCE-family loss's panel gets no lines), read
             # against the scale this figure plots -- scale_req on the scale panel (the series sits at
-            # 100 while logits.scale.clamp holds), log(scale_req) on the logscale one, each reduced
+            # 100 while logits.scalars.scale.clamp holds), log(scale_req) on the logscale one, each reduced
             # over rows in its own units: for row i, the smallest alpha whose logit range alpha * S
             # over S in [-1, 1] spans the blended
             # target distribution Y_i as optimal logits log(Y_i) (up to a constant), 0.5 * log(max_j Y_ij

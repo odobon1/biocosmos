@@ -31,11 +31,11 @@ import pdb
 
 def resolve_bias_init(config):
     """
-    loss.logits.bce.bias.init as a float (or None): pos-prevalence -> logit of the loss's expected weighted
+    loss.logits.scalars.bce.bias.init as a float (or None): pos-prevalence -> logit of the loss's expected weighted
     positive prevalence over its blended target matrix (utils.loss.pos_prevalence), so the initial sigmoid
     matches the target prior where the scaled sims average to zero.
     """
-    init = config.loss["logits"]["bce"]["bias"]["init"]
+    init = config.loss["logits"]["scalars"]["bce"]["bias"]["init"]
     if init == "pos-prevalence":
         p = pos_prevalence(config.loss, config.loss["loss1"], config.loss["loss2"], config.dataset, config.split["split"], config.split["train-pt"], config.general["batch-size"])
         init = math.log(p / (1 - p))
@@ -315,11 +315,11 @@ class VLMWrapper(abc.ABC):
             self.model.set_grad_checkpointing(True)
 
         if hasattr(config, "loss"):
-            cfg_logits = config.loss["logits"]
-            if cfg_logits["scale"]["init"] is not None:  # scale.init set in config
+            cfg_scalars = config.loss["logits"]["scalars"]
+            if cfg_scalars["scale"]["init"] is not None:  # scale.init set in config
                 if hasattr(self.model, "logit_scale"):  # logit_scale attribute exists
                     with torch.no_grad():
-                        self.model.logit_scale.fill_(math.log(cfg_logits["scale"]["init"]))  # alpha -> log(alpha)
+                        self.model.logit_scale.fill_(math.log(cfg_scalars["scale"]["init"]))  # alpha -> log(alpha)
             # the logit bias is the sigmoid / BCE path's, so it goes with the CRITERION, not the model family
             # (either family may train under either: a CLIP model under bce, a SigLIP model under xnce):
             # - InfoNCE carries none, whichever the family -- logit_bias = None, as open_clip itself spells a
@@ -344,14 +344,14 @@ class VLMWrapper(abc.ABC):
                     else:  # logit_bias attribute is not a nn.Parameter
                         delattr(self.model, "logit_bias")
                         self.model.register_parameter("logit_bias", nn.Parameter(torch.tensor(bias_init, device=self.device)))
-            if cfg_logits["scale"]["freeze"] and isinstance(self.model.logit_scale, nn.Parameter):
+            if cfg_scalars["scale"]["freeze"] and isinstance(self.model.logit_scale, nn.Parameter):
                 self.model.logit_scale.requires_grad_(False)
-            if cfg_logits["bce"]["bias"]["freeze"] and isinstance(self.model.logit_bias, nn.Parameter):
+            if cfg_scalars["bce"]["bias"]["freeze"] and isinstance(self.model.logit_bias, nn.Parameter):
                 self.model.logit_bias.requires_grad_(False)
 
-            # separate logit scalars (loss.logits.shared false under a live loss blend): loss2's term runs on
+            # separate logit scalars (loss.logits.scalars.shared false under a live loss blend): loss2's term runs on
             # its own pair, logit_scale2 / logit_bias2 (compute_logits' secondary) -- a copy of the first
-            # pair as just initialized, so the two share loss.logits.* (init, freeze) and part ways in training.
+            # pair as just initialized, so the two share loss.logits.scalars.* (init, freeze) and part ways in training.
             # Under InfoNCE there is no bias to copy, so the second pair has none either (logit_bias2 = None)
             if sep_logit_scalars(config.loss):
                 for attr in ("logit_scale", "logit_bias"):
@@ -495,7 +495,7 @@ class VLMWrapper(abc.ABC):
         exponent -- and the sims' own bf16 quantization is untouched by this, being upstream of the head.
 
         `secondary` selects the second logit-scalar pair (logit_scale2 / logit_bias2), loss2's term's own
-        under separate logit scalars (loss.logits.shared false; utils.loss.sep_logit_scalars) -- the pair
+        under separate logit scalars (loss.logits.scalars.shared false; utils.loss.sep_logit_scalars) -- the pair
         exists only then.
 
         `half_live` (bifurcated branches): uses 0.5*p + 0.5*p.detach() for the logit scale/bias, so
@@ -616,7 +616,7 @@ class VLMWrapper(abc.ABC):
         """
         model = self._unwrapped_model
         crit = self.crit
-        clamp = crit.cfg["logits"]["scale"]["clamp"]
+        clamp = crit.cfg["logits"]["scalars"]["scale"]["clamp"]
         # loss.logits.bce.* is the sigmoid / BCE path's and declared inert under InfoNCE (utils.config.inert_params),
         # so it is not read there. It is a no-op there in exact arithmetic -- a row softmax is shift-invariant, so
         # dL/dsim has zero row (i2t) and column (t2i) sums under any weighting that reads the logits through p:
@@ -669,7 +669,7 @@ class VLMWrapper(abc.ABC):
                                      logits=stat_logits(logits, cfg_loss))
         if cfg_loss["crit"] == "xnce":
             logit_scale = self._unwrapped_model.logit_scale
-            stats.update(infonce_batch_stats(sims[0], targs, y, logits[0], logit_scale.detach(), cfg_loss["logits"]["scale"]["clamp"]))
+            stats.update(infonce_batch_stats(sims[0], targs, y, logits[0], logit_scale.detach(), cfg_loss["logits"]["scalars"]["scale"]["clamp"]))
         if self.crit.lambda_eff is not None:  # a unitless loss blend's effective lambda (Criterion.term_coeffs)
             stats["lambda_eff"] = self.crit.lambda_eff.item()
         return stats

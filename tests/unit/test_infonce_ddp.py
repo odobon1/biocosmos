@@ -62,10 +62,10 @@ def cfg_infonce(lambda_=0.0, blend_type="targ", block=None, type_res="res", unit
         "unitless": unitless,
         "xnce": {"block-res": None if block is None else f"{block}-{type_res}"},
         "wting": {
-            "cls-imb": {"type": None, "inv-freq": {"gamma": 0.5}, "class-bal": {"beta": 0.9999}, "norm": False},
-            "focal": {"gamma": 0.0},
+            "cls-imb": {"inv-freq-gamma": 0.0, "class-bal-beta": 0.0, "norm": False},
+            "focal-gamma": 0.0,
         },
-        "logits": {"shared": shared, "scale": {"clamp": clamp}, "bce": {"center": None, "bias": {}}},
+        "logits": {"scalars": {"shared": shared, "scale": {"clamp": clamp}, "bce": {"bias": {}}}, "bce": {"center": None}},
     }
 
 
@@ -204,8 +204,8 @@ def run(rank, world_size, port):
 
     for name, cfg, spec1, spec2, log_scale, expect in CASES:
         block_res = cfg["xnce"]["block-res"]
-        block, type_res = block_res.split("_") if block_res is not None else (None, None)
-        sep = not cfg["logits"]["shared"]
+        block, type_res = block_res.split("-") if block_res is not None else (None, None)
+        sep = not cfg["logits"]["scalars"]["shared"]
         torch.manual_seed(0)
         base = ToyInfoNCE(d_in, D, log_scale, sep_scalars=sep)
         toy_gt = copy.deepcopy(base).to(device).train()

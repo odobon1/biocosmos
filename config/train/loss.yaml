@@ -8,7 +8,7 @@ crit: null  # {null, xnce, bce, bif-bce}; (null) Resolved from the model family'
 # (model_specific.yaml: clip -> xnce, siglip -> bce) -- a default only: either family trains under either criterion,
 # so a pretrained model can be held fixed across a softmax-vs-sigmoid comparison. The logit bias goes with the
 # criterion, not the family: InfoNCE never carries one (a shared scalar cannot move a row softmax; a SigLIP model's
-# pretrained bias is dropped), a BCE-family loss always does (loss.logits.bce.bias).
+# pretrained bias is dropped), a BCE-family loss always does (loss.logits.scalars.bce.bias).
 # note: Bifurcated BCE makes the loss reading x2, but other than that it reduces
 # to standard BCE (identical gradient flows) if no anchor-wise methods are applied
 sim: cos  # {cos, geo}
@@ -23,7 +23,7 @@ blend:  # Blend of loss1's / loss2's targets, under weights (1 - lambda, lambda)
   # target-dependent factor is on: focal / DSMR / targ-mass-neut / xnce.block-res then read each term's
   # own target, and unitless rescales each term;
   # Inert iff (loss.blend.lambda: 0.0 | 1.0) or none of (loss.unitless, focal, DSMR, targ-mass-neut, xnce.block-res, 
-  # loss.logits.shared: false) is live
+  # loss.logits.scalars.shared: false) is live
 unitless: false  # {true, false}; (true) Rescale each loss term by its detached magnitude, L / L.detach() (bif-bce: by
 # L/2, its gradient-scale-equivalent value): a lone term reads a constant 1.0 (bif-bce 2.0), and under blend.type:
 # loss the terms are equalized to unit magnitude so lambda is loss2's share of the loss reading -- equivalently (with
@@ -50,7 +50,7 @@ xnce:  # Inert iff (loss.crit != xnce)
   # and full-ures block it from the towers, and there is no full-ires -- it would coincide with alpha-ires.
   # Applied as a zero-valued correction term, so the loss reading is untouched. RELIABILITY-GATED, per anchor row of
   # each term's target distribution (utils.loss.infonce_train_resid): a two-level row of binary memberships (SP, MP:
-  # hard under the linear tsm -- FLYP, SupCon -- or soft under a softmax tsm past the band, pinned4 or a fixed
+  # hard under the linear tsm -- FLYP, UniCL -- or soft under a softmax tsm past the band, pinned4 or a fixed
   # sm-scale above 2 alpha) is blocked exactly, in closed form; a row inside the band has nothing to block -- under
   # sm-scale pinned / pinned1 that is every row of every target, by construction, so blocking is inert there and
   # reads as 100% feasible (a control); any other row -- a graded target's (tax / phylo) outside the band, under the
@@ -68,42 +68,51 @@ bce:  # Inert iff (loss.crit != bif-bce)
   # (row) mass; anchor-wise, so bif-bce-only (no-op under sp targets, whose row mass is already 1: inert iff every
   # live target is sp)
 wting:
-  cls-imb:  # Class-imbalance weighting params; Inert iff (cls-imb.type: null)
-    type: null  # {null, inv-freq, class-bal}; (inv-freq) Inverse-frequency; (class-bal) Class-balanced;
-    # (null) Disable class-imbalance weighting
-    inv-freq:  # Inverse-frequency weighting params; Inert iff (cls-imb.type != inv-freq)
-      gamma: 0.5  # (0.0, 1.0]; 1 / n_c^gamma; (1.0) Classic inverse-frequency; (0.5) Inverse-sqrt-frequency;
-      # As gamma → 0.0, weights → uniform (no weighting)
-    class-bal:  # Class-balanced weighting params; Inert iff (cls-imb.type != class-bal)
-      beta: 0.9999  # [0.0, 1.0)
+  cls-imb:  # Class-imbalance weighting params; two methods, each disabled at 0.0 -- at most one may be on (config
+    # error if inv-freq-gamma and class-bal-beta are both non-zero)
+    inv-freq-gamma: 0.0  # [0.0, 1.0]; Inverse-frequency weighting; set to 0.0 to disable; 1 / n_c^gamma; (1.0) Classic
+    # inverse-frequency; (0.5) Inverse-sqrt-frequency; As gamma → 0.0, weights → uniform (no weighting)
+    class-bal-beta: 0.0  # [0.0, 1.0); Class-balanced weighting; set to 0.0 to disable; (1 - beta) / (1 - beta^n_c);
+    # typical values are 0.9-0.99999; As beta → 1.0, class-balanced weighting → classic inverse frequency weighting
     norm: false  # {true, false}; Rescale the batch's class-imbalance weights to mean 1.0 (weighted loss
     # retains the unweighted scale batch-by-batch rather than in expectation, at the cost of a
-    # batch-composition-dependent normalizer); Inert iff (loss.unitless: true)
-  focal:  # Focal loss params; Inert if (focal.gamma: 0.0)
-    gamma: 0.0  # [0.0, inf); Down-weights easy samples, larger gamma → stronger focus on hard cases; (0.0) Disable
-    # focal loss (FL --> CE iff gamma = 0.0); Recommended: 1-2 for InfoNCE, 2 for BCE; (<1.0 | >3.0) May be unstable
+    # batch-composition-dependent normalizer); Inert iff (cls-imb.inv-freq-gamma: 0.0 and cls-imb.class-bal-beta: 0.0)
+    # or (loss.unitless: true)
+  focal-gamma: 0.0  # [0.0, inf); Focal loss; Down-weights easy samples, larger gamma → stronger focus on hard cases;
+  # (0.0) Disable focal loss (FL --> CE iff gamma = 0.0); Recommended: 1-2 for InfoNCE, 2 for BCE; (<1.0 | >3.0) May be
+  # unstable
   bce:  # BCE-specific weighting params; Inert iff (loss.crit: xnce)
     dsmr: false  # {true, false}; Dynamic similarity mass rebalancing
 logits:
-  shared: true  # {true, false}; (true) Both loss terms of a loss blend run on one set of logit scalars (scale +
-  # bias); (false) Each term on its own pair (loss1: logit_scale / logit_bias, loss2: logit_scale2 / logit_bias2), so
-  # each target's loss is scored on its own logits off the one sim matrix -- the pairs share every setting below
-  # (the second starts as a copy of the first as initialized: same init, freeze, clamp, center, LR factor) and part
-  # ways in training; the scale2 / bias2 curves track the second pair, while the logit-dependent batch diagnostics
-  # (P histogram, InfoNCE dscale / KL / scale_req, logit grad-norm) read loss1's; Inert iff (loss.blend.type: targ)
-  # or (loss.blend.lambda: 0.0 | 1.0) -- a target blend or a lone target is one loss on one set of logits
-  scalar-lr-factor: 100.0  # (0.0, inf); LR multiplier for the logit scalars (scale/bias) relative to
-  # lr.init (e.g. 10.0 -> x10 backbone LR); ratio held through warmup + cosine decay; scalars are
-  # weight-decay-decoupled; (1.0) Backbone LR
-  scale:  # logit scale (alpha = 1 / tau), the multiplier on sims; the learnable param (model.logit_scale) is log(alpha)
-    init: null  # {null, [float]}; (null) Existing learnable param (or 0.0 non-learnable if non-existent);
-    # ([float]) Override init (alpha, not its log); base: (siglip-vitb16: ~117.3), (clip-vitb16: ~100.0);
-    # Increasing scale/alpha --> sharper, decreasing --> softer
-    freeze: false  # {true, false}; (true) Non-learnable log-scale
-    clamp: false  # {true, false}; (true) Cap logit scale at ln(100) before exp() so scale multiplier stays <= 100
-    # (CLIP's stability cap; guards exp() overflow + bf16 quantization blowup) -- a held cap passes no gradient to
-    # the log-scale (the scale curve then sits at 100, the dlogscale strips at zero); (false) Unbounded;
-    # Google's SigLIP does not impose the exp(log-scale) <= 100 cap (although OpenCLIP does)
+  scalars:
+    shared: true  # {true, false}; (true) Both loss terms of a loss blend run on one set of logit scalars (scale +
+    # bias); (false) Each term on its own pair (loss1: logit_scale / logit_bias, loss2: logit_scale2 / logit_bias2), so
+    # each target's loss is scored on its own logits off the one sim matrix -- the pairs share every setting below
+    # (the second starts as a copy of the first as initialized: same init, freeze, clamp, center, LR factor) and part
+    # ways in training; the scale2 / bias2 curves track the second pair, while the logit-dependent batch diagnostics
+    # (P histogram, InfoNCE dscale / KL / scale_req, logit grad-norm) read loss1's; Inert iff (loss.blend.type: targ)
+    # or (loss.blend.lambda: 0.0 | 1.0) -- a target blend or a lone target is one loss on one set of logits
+    lr-factor: 100.0  # (0.0, inf); LR multiplier for the logit scalars (scale/bias) relative to
+    # lr.init (e.g. 10.0 -> x10 backbone LR); ratio held through warmup + cosine decay; scalars are
+    # weight-decay-decoupled; (1.0) Backbone LR
+    scale:  # logit scale (alpha = 1 / tau), the multiplier on sims; the learnable param (model.logit_scale) is log(alpha)
+      init: null  # {null, [float]}; (null) Existing learnable param (or 0.0 non-learnable if non-existent);
+      # ([float]) Override init (alpha, not its log); base: (siglip-vitb16: ~117.3), (clip-vitb16: ~100.0);
+      # Increasing scale/alpha --> sharper, decreasing --> softer
+      freeze: false  # {true, false}; (true) Non-learnable log-scale
+      clamp: false  # {true, false}; (true) Cap logit scale at ln(100) before exp() so scale multiplier stays <= 100
+      # (CLIP's stability cap; guards exp() overflow + bf16 quantization blowup) -- a held cap passes no gradient to
+      # the log-scale (the scale curve then sits at 100, the dlogscale strips at zero); (false) Unbounded;
+      # Google's SigLIP does not impose the exp(log-scale) <= 100 cap (although OpenCLIP does)
+    bce:  # Sigmoid/BCE-path logit scalar params; Inert iff (loss.crit: xnce)
+      bias:
+        init: null  # {null, pos-prevalence, [float]}; (null) Use base model bias (or 0.0 non-learnable if non-existent,
+        # i.e. a CLIP model under a BCE-family loss);
+        # (pos-prevalence) log(p / (1 - p)), p the expected positive prevalence of the blended target matrix under the
+        # loss's class-imbalance / DSMR / targ-mass-neut weighting (utils.loss.pos_prevalence; sp: 1/B), so the initial
+        # sigmoid matches the target prior where scaled sims average to zero; requires a BCE-family crit; ([float])
+        # Override init; base: (siglip-vitb16: -12.9324)
+        freeze: false  # {true, false}; (true) Non-learnable bias
   bce:  # Sigmoid/BCE-path logit params; Inert iff (loss.crit: xnce)
     center: null  # {null, sim, grad-proj, grad-proj2}; Make dL/dsim zero-sum; (null) Disabled; (sim) Center
     # scaled sims about their mean before bias -- changes the forward (batch-dependent operating-point shift);
@@ -111,14 +120,6 @@ logits:
     # learn from raw BCE grads); (grad-proj2) Same but projected at the scaled sims (bias raw, scale projected);
     # Chunked path (hw.loss-chunk-size.bce) reproduces full-batch centering exactly; (sim) under chunking requires
     # sim: cos (config error otherwise -- no closed-form global mean for geo); sensitive to mixed precision
-    bias:
-      init: null  # {null, pos-prevalence, [float]}; (null) Use base model bias (or 0.0 non-learnable if non-existent,
-      # i.e. a CLIP model under a BCE-family loss);
-      # (pos-prevalence) log(p / (1 - p)), p the expected positive prevalence of the blended target matrix under the
-      # loss's class-imbalance / DSMR / targ-mass-neut weighting (utils.loss.pos_prevalence; sp: 1/B), so the initial
-      # sigmoid matches the target prior where scaled sims average to zero; requires a BCE-family crit; ([float])
-      # Override init; base: (siglip-vitb16: -12.9324)
-      freeze: false  # {true, false}; (true) Non-learnable bias
 
 loss1:  # Primary target params; Inert iff (loss.blend.lambda: 1.0)
   targ: mp  # {sp, mp, tax, phylo}

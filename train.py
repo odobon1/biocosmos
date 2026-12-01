@@ -211,8 +211,8 @@ class TrainPipeline:
 
     def init_opt_and_lr_sched(self):
 
-        # logit scalars (scale/bias) train at lr * loss.logits.scalar-lr-factor, decay-decoupled
-        scalar_factor = self.cfg.loss["logits"]["scalar-lr-factor"]
+        # logit scalars (scale/bias) train at lr * loss.logits.scalars.lr-factor, decay-decoupled
+        scalar_factor = self.cfg.loss["logits"]["scalars"]["lr-factor"]
 
         # embeddings kept out of weight decay, by name suffix (all but the CLS token are >= 2-D, so the 1-D rule below misses them)
         embed_suffixes = (
@@ -269,7 +269,7 @@ class TrainPipeline:
         else:
             frac = min(self.n_samps_seen / self.lr_warmup, 1.0)
             lr = self.lr_init_nom * frac
-            # per-group bases so the logit scalars keep their scalar-lr-factor through warmup
+            # per-group bases so the logit scalars keep their lr-factor through warmup
             for pg, lr_base in zip(self.opt.param_groups, self.lr_sched.base_lrs):
                 pg["lr"] = lr_base * frac
         return lr
@@ -353,7 +353,7 @@ class TrainPipeline:
     @rank0
     def _logit_scalar_values(self):
         # the scale series carries the alpha the logits carry: exp(logit_scale) (the quantity scale.init specifies),
-        # capped at 100 under loss.logits.scale.clamp as compute_logits applies it -- so a held clamp reads as
+        # capped at 100 under loss.logits.scalars.scale.clamp as compute_logits applies it -- so a held clamp reads as
         # the series pinned at the cap (the raw parameter above it, its gradient zero); the logit_scale series
         # is that raw parameter as the model holds it (log alpha: no exp, no clamp) and the bias series the raw
         # bias. Read by the train loop BEFORE the batch's optimizer step, so a point carries the value the
@@ -374,7 +374,7 @@ class TrainPipeline:
                 continue
             value = getattr(model, attr).detach()
             if key.startswith("scale"):
-                if self.cfg.loss["logits"]["scale"]["clamp"]:
+                if self.cfg.loss["logits"]["scalars"]["scale"]["clamp"]:
                     value = value.clamp(max=math.log(100))
                 value = value.exp()
             values[key] = value.item()

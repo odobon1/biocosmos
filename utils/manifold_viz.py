@@ -55,7 +55,7 @@ _EVAL_PT_NAME = {"val": "Validation", "test": "Test"}  # the partition tier as t
 def _manifold_title(method, viz_context, subject, tag):
     """Four-line suptitle for a manifold grid: the subject + partition tier (prefixed by the method for the
     per-method grids; the cross-method grids pass None -- their column headers name the methods), the arm,
-    the coord, then the dataset + eval tag, e.g. 'ID Validation\nSupCon\nLR-6e-5_Alpha--30\nCUB - Eval 1'."""
+    the coord, then the dataset + eval tag, e.g. 'ID Validation\nUniCL\nLR-6e-5_Alpha--30\nCUB - Eval 1'."""
     head = f"{subject} {_EVAL_PT_NAME[viz_context.eval_pt]}"
     if method is not None:
         head = f"{method}: {head}"

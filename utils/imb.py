@@ -80,14 +80,13 @@ def _compute_wts(cfg_wting, freqs):
     Weighting formula, unnormalized; dimension-agnostic -- applied to per-class counts (1D) or
     class-pair probabilities (2D) alike.
     """
-    if cfg_wting["type"] is None:
-        wts = torch.ones_like(freqs)
-    elif cfg_wting["type"] == "inv-freq":
-        gamma = cfg_wting["inv-freq"]["gamma"]
+    gamma, beta = cfg_wting["inv-freq-gamma"], cfg_wting["class-bal-beta"]
+    if gamma != 0.0:  # inverse-frequency
         wts = 1.0 / freqs.pow(gamma)
-    elif cfg_wting["type"] == "class-bal":
-        beta = cfg_wting["class-bal"]["beta"]
+    elif beta != 0.0:  # class-balanced
         log_beta = torch.log(torch.tensor(beta, dtype=freqs.dtype))
         wts = (1.0 - beta) / (-torch.expm1(freqs * log_beta))  # (1 - β) / (1 - β^n_c); expm1 form stays exact for freqs << 1 (2D pair probabilities)
+    else:  # both 0.0: no class-imbalance weighting
+        wts = torch.ones_like(freqs)
 
     return wts

@@ -10,9 +10,9 @@ trainval: true  # {true, false}; (true) after the refine phase, retrain each pic
 baseline-overrides: []
 
 ablation-arms:
-  - - {loss.loss1.targ: mp, loss.loss1.xnce.tsm.type: linear, name: SupCon}
+  - - {loss.loss1.targ: mp, loss.loss1.xnce.tsm.type: linear, name: UniCL}
     - {loss.loss1.targ: phylo, loss.loss1.xnce.tsm.type: softmax, name: HCon}
 
 hpo-coords:
   - lr.init: [6.0e-5, 6.0e-4]
-  - loss.logits.scale.init: [10, 30]
+  - loss.logits.scalars.scale.init: [10, 30]

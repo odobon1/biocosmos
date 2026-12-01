@@ -34,19 +34,17 @@ def _full_loss_cfg(crit="bce", lambda_=0.0):
         "xnce": {"block-res": None},
         "bce": {"targ-mass-neut": False},
         "wting": {
-            "cls-imb": {
-                "type": "inv-freq",
-                "inv-freq": {"gamma": 0.5},
-                "class-bal": {"beta": 0.9999},
-                "norm": True,
-            },
-            "focal": {"gamma": 2.0},
+            "cls-imb": {"inv-freq-gamma": 0.5, "class-bal-beta": 0.0, "norm": True},
+            "focal-gamma": 2.0,
             "bce": {"dsmr": True},
         },
         "logits": {
-            "shared": True,
-            "scale": {"init": None, "freeze": False, "clamp": False},
-            "bce": {"center": None, "bias": {"init": None, "freeze": False}},
+            "scalars": {
+                "shared": True,
+                "scale": {"init": None, "freeze": False, "clamp": False},
+                "bce": {"bias": {"init": None, "freeze": False}},
+            },
+            "bce": {"center": None},
         },
         "loss1": _targ_cfg("mp"),
         "loss2": _targ_cfg("phylo"),
@@ -147,13 +145,11 @@ def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
     assert "stoch-depth" in config["model"]["dropout"]["siglip"]
     assert "loss2" not in config["loss"]  # lambda 0.0
     assert "type" not in config["loss"]["blend"] and config["loss"]["unitless"] is False  # a lone target: nothing to blend
-    assert "shared" not in config["loss"]["logits"]  # ... and no second term to give its own logit scalars
+    assert "shared" not in config["loss"]["logits"]["scalars"]  # ... and no second term to give its own logit scalars
     assert config["loss"]["loss1"] == {"targ": "mp"}  # the InfoNCE-only tsm sub-block pruned under a BCE crit
     assert "bce" not in config["loss"]  # targ-mass-neut is bif-bce-only
-    cls_imb = config["loss"]["wting"]["cls-imb"]
-    assert "class-bal" not in cls_imb and cls_imb["inv-freq"] == {"gamma": 0.5}  # type inv-freq
-    assert cls_imb["norm"] is True
-    assert "freeze" in config["loss"]["logits"]["bce"]["bias"]  # SigLIP logit_bias is a real Parameter
+    assert config["loss"]["wting"]["cls-imb"] == {"inv-freq-gamma": 0.5, "norm": True}  # class-bal off (beta 0.0)
+    assert "freeze" in config["loss"]["logits"]["scalars"]["bce"]["bias"]  # SigLIP logit_bias is a real Parameter
     assert config["opt"] == {"wd": 0.0}  # no weight decay: nothing for wd-excl to keep out of it
 
     # SigLIP under a weight decay: both wd-excl toggles are read
@@ -172,8 +168,7 @@ def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
     cfg.model["arch"] = {"model-type": "clip-vitb16", "clip": {"non-causal": True}, "siglip": {"vis-proj-head": None}}
     cfg.opt["wd"] = 0.2
     cfg.loss = _full_loss_cfg(crit="xnce")
-    cfg.loss["wting"]["cls-imb"]["type"] = "class-bal"
-    cfg.loss["wting"]["cls-imb"]["norm"] = False
+    cfg.loss["wting"]["cls-imb"] = {"inv-freq-gamma": 0.0, "class-bal-beta": 0.9999, "norm": False}
     ArtifactManager.save_metadata_coord(cfg)
     config = json.loads((tmp_path / "s2" / "config.json").read_text())
     assert "siglip" not in config["model"]["arch"] and "siglip" not in config["model"]["dropout"]
@@ -181,10 +176,8 @@ def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
     assert config["loss"]["loss1"]["xnce"] == {"tsm": {"type": "linear", "sm-scale": "pinned"}}  # xnce + mp: block live
     wting = config["loss"]["wting"]
     assert "bce" not in wting  # BCE-only
-    assert wting["cls-imb"] == {  # inv-freq inert (type class-bal)
-        "type": "class-bal", "class-bal": {"beta": 0.9999}, "norm": False,
-    }
-    assert "bias" not in config["loss"]["logits"]["bce"]  # InfoNCE carries no logit bias, whichever the family
+    assert wting["cls-imb"] == {"class-bal-beta": 0.9999, "norm": False}  # inv-freq off (gamma 0.0)
+    assert "bce" not in config["loss"]["logits"]["scalars"]  # InfoNCE carries no logit bias, whichever the family
     assert config["opt"]["wd-excl"] == {"text-vocab": True}  # a CLIP model has no pooling query
 
     # bif-bce: 1D per-anchor weighting, and the BCE-family blocks stay live
@@ -202,8 +195,8 @@ def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
     (tmp_path / "s3").mkdir()
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path / "s3")
     cfg = _FakeCoordCfg()
-    cfg.loss["wting"]["cls-imb"]["type"] = None
-    del cfg.loss["wting"]["focal"]  # config load prunes the block when gamma = 0.0
+    cfg.loss["wting"]["cls-imb"]["inv-freq-gamma"] = 0.0
+    del cfg.loss["wting"]["focal-gamma"]  # config load prunes the key when gamma = 0.0
     cfg.loss["wting"]["bce"]["dsmr"] = False
     cfg.loss["blend"]["lambda"] = 0.3
     ArtifactManager.save_metadata_coord(cfg)
@@ -233,7 +226,7 @@ def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
     assert config["loss"]["loss1"] == {"targ": "sp"}
     assert config["loss"]["loss2"]["xnce"] == {"tsm": {"type": "linear", "sm-scale": "pinned"}}
     assert config["loss"]["blend"]["type"] == "targ"  # a live blend under focal: the blend types differ
-    assert "shared" not in config["loss"]["logits"]  # a target blend is one loss on one set of logits
+    assert "shared" not in config["loss"]["logits"]["scalars"]  # a target blend is one loss on one set of logits
     assert config["loss"]["xnce"] == {"block-res": None}
 
     # unitless: its rescale cancels cls-imb.norm's per-batch normalizer, and makes a blend's type matter
@@ -242,13 +235,13 @@ def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
     cfg = _FakeCoordCfg()
     cfg.loss = _full_loss_cfg(lambda_=0.3)
     cfg.loss["unitless"], cfg.loss["blend"]["type"] = True, "loss"
-    del cfg.loss["wting"]["focal"]
+    del cfg.loss["wting"]["focal-gamma"]
     cfg.loss["wting"]["bce"]["dsmr"] = False
     ArtifactManager.save_metadata_coord(cfg)
     config = json.loads((tmp_path / "s7" / "config.json").read_text())
     assert (config["loss"]["blend"]["type"], config["loss"]["unitless"]) == ("loss", True)
-    assert config["loss"]["logits"]["shared"] is True  # a live loss blend: its terms could run on separate scalars
-    assert config["loss"]["wting"]["cls-imb"] == {"type": "inv-freq", "inv-freq": {"gamma": 0.5}}
+    assert config["loss"]["logits"]["scalars"]["shared"] is True  # a live loss blend: its terms could run on separate scalars
+    assert config["loss"]["wting"]["cls-imb"] == {"inv-freq-gamma": 0.5}
 
     # block-res is a target-dependent factor too (each term's residual is its own target's), so a
     # loss blend under it keeps blend.type -- which that configuration REQUIRES, making a pruned one a
@@ -260,8 +253,8 @@ def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
     cfg.loss["blend"]["type"] = "loss"
     cfg.loss["xnce"]["block-res"] = "alpha-res"
     cfg.loss["loss1"], cfg.loss["loss2"] = _targ_cfg("mp"), _targ_cfg("sp")
-    del cfg.loss["wting"]["focal"]
-    cfg.loss["wting"]["cls-imb"]["type"] = None
+    del cfg.loss["wting"]["focal-gamma"]
+    cfg.loss["wting"]["cls-imb"]["inv-freq-gamma"] = 0.0
     ArtifactManager.save_metadata_coord(cfg)
     config = json.loads((tmp_path / "s8" / "config.json").read_text())
     assert config["loss"]["blend"]["type"] == "loss"
@@ -446,7 +439,7 @@ def _fake_pipe(loss_crit, requires_grad, sep=False):
     attrs = {attr: SimpleNamespace(requires_grad=requires_grad[attr]) for attr in ("logit_scale", "logit_bias")}
     if sep:
         attrs.update({f"{attr}2": scalar for attr, scalar in attrs.items()})
-    loss = {"crit": loss_crit, "blend": {"lambda": 0.3 if sep else 0.0, "type": "loss"}, "logits": {"shared": not sep}}
+    loss = {"crit": loss_crit, "blend": {"lambda": 0.3 if sep else 0.0, "type": "loss"}, "logits": {"scalars": {"shared": not sep}}}
     return SimpleNamespace(cfg=SimpleNamespace(loss=loss), modelw=SimpleNamespace(_unwrapped_model=SimpleNamespace(**attrs)))
 
 
@@ -483,12 +476,12 @@ def test_tracked_logit_scalars_keep_a_frozen_scale_and_skip_a_frozen_or_inert_bi
 
 def test_logit_scalar_values_cap_the_scale_under_the_clamp() -> None:
     # the scale series carries the alpha the logits carry, exp(logit_scale) held at 100 by
-    # loss.logits.scale.clamp (compute_logits' cap) once the raw parameter sits above ln(100); the
+    # loss.logits.scalars.scale.clamp (compute_logits' cap) once the raw parameter sits above ln(100); the
     # logit_scale series the parameter as the model holds it (log alpha: no exp, no clamp), the
     # bias series the raw bias
     model = SimpleNamespace(logit_scale=torch.tensor(140.0).log(), logit_bias=torch.tensor(-0.5))
     pipe = SimpleNamespace(
-        cfg=SimpleNamespace(loss={"logits": {"scale": {"clamp": True}}}),
+        cfg=SimpleNamespace(loss={"logits": {"scalars": {"scale": {"clamp": True}}}}),
         modelw=SimpleNamespace(_unwrapped_model=model),
         _logit_scalars_tracked={"scale": "logit_scale", "logit_scale": "logit_scale", "bias": "logit_bias"},
     )
@@ -499,7 +492,7 @@ def test_logit_scalar_values_cap_the_scale_under_the_clamp() -> None:
     pipe._logit_scalars_tracked = {"scale2": "logit_scale2"}
     assert TrainPipeline._logit_scalar_values(pipe) == pytest.approx({"scale2": 50.0}, rel=1e-5)
     pipe._logit_scalars_tracked = {"scale": "logit_scale", "bias": "logit_bias"}
-    pipe.cfg.loss["logits"]["scale"]["clamp"] = False  # unbounded: the raw scale, wherever it sits
+    pipe.cfg.loss["logits"]["scalars"]["scale"]["clamp"] = False  # unbounded: the raw scale, wherever it sits
     assert TrainPipeline._logit_scalar_values(pipe)["scale"] == pytest.approx(140.0, rel=1e-5)
 
 
@@ -512,7 +505,7 @@ def test_logit_scalar_values_read_the_scale_parameters_own_signed_grad() -> None
     scale, scale2 = torch.nn.Parameter(torch.tensor(140.0).log()), torch.nn.Parameter(torch.tensor(2.0))
     (-3.0 * scale + 0.25 * scale2).backward()  # a loss pulling the two scales opposite ways
     pipe = SimpleNamespace(
-        cfg=SimpleNamespace(loss={"logits": {"scale": {"clamp": True}}}),  # a held clamp must not touch a grad
+        cfg=SimpleNamespace(loss={"logits": {"scalars": {"scale": {"clamp": True}}}}),  # a held clamp must not touch a grad
         modelw=SimpleNamespace(_unwrapped_model=SimpleNamespace(logit_scale=scale, logit_scale2=scale2)),
         _logit_scalars_tracked={"scale": "logit_scale", "logit_scale_grad": "logit_scale", "logit_scale2_grad": "logit_scale2"},
     )
@@ -682,7 +675,7 @@ def test_rng_untouched_puts_every_generator_back() -> None:
 def test_lr_warmup_hands_the_full_base_lrs_to_the_cosine(lr_warmup) -> None:
     # the train loop's LR sequence: each batch adds B to n_samps_seen, sets the warmup LR, and steps the cosine
     # once n_samps_seen >= lr_warmup. The batch that reaches lr_warmup must run at the full base LRs (the logit
-    # scalars' group at its scalar-lr-factor), and the cosine -- whose recursive form scales its whole curve by
+    # scalars' group at its lr-factor), and the cosine -- whose recursive form scales its whole curve by
     # the LR it starts from -- must then follow its closed form from those bases
     B, n_steps, lr_init, factor = 1_024, 20, 1.0e-4, 10.0
     opt = torch.optim.AdamW([{"params": [torch.nn.Parameter(torch.zeros(1))], "lr": lr_init},
@@ -730,7 +723,7 @@ def _opt_groups(model, text_vocab=True, pooling_query=True):
     ddp.module = model  # the trainer's parameter names carry DDP's "module." prefix
     opt = {"wd": 0.2, "wd-excl": {"text-vocab": text_vocab, "siglip": {"pooling-query": pooling_query}},
            "beta1": 0.9, "beta2": 0.98, "eps": 1.0e-6}
-    cfg = SimpleNamespace(loss={"logits": {"scalar-lr-factor": 10.0}}, lr={"init": 1.0e-4, "decay-factor": None},
+    cfg = SimpleNamespace(loss={"logits": {"scalars": {"lr-factor": 10.0}}}, lr={"init": 1.0e-4, "decay-factor": None},
                           opt=opt, sample_volume=10_000, general={"batch-size": 1_000})
     pipe = SimpleNamespace(cfg=cfg, modelw=SimpleNamespace(model=ddp), lr_warmup=0)
 

@@ -26,10 +26,10 @@ def _cfg(crit):
         "xnce": {"block-res": None},
         "bce": {"targ-mass-neut": False},
         "wting": {
-            "cls-imb": {"type": None, "inv-freq": {"gamma": 0.5}, "class-bal": {"beta": 0.9999}, "norm": False},
+            "cls-imb": {"inv-freq-gamma": 0.0, "class-bal-beta": 0.0, "norm": False},
             "bce": {"dsmr": False},
         },
-        "logits": {"shared": True, "scale": {"clamp": False}, "bce": {"center": None, "bias": {}}},
+        "logits": {"scalars": {"shared": True, "scale": {"clamp": False}, "bce": {"bias": {}}}, "bce": {"center": None}},
     }
 
 

@@ -14,8 +14,8 @@ def _loss_cfg(lambda_=0.0, **overrides):
     cfg = {
         "crit": "bce", "sim": "cos", "blend": {"lambda": lambda_, "type": "targ"}, "unitless": False,
         "xnce": {"block-res": None},
-        "wting": {"cls-imb": {"type": None}, "focal": {"gamma": 0.0}},
-        "logits": {"shared": True, "scalar-lr-factor": 1.0, "scale": {"init": None}, "bce": {"center": None, "bias": {"init": None}}},
+        "wting": {"cls-imb": {"inv-freq-gamma": 0.0, "class-bal-beta": 0.0}, "focal-gamma": 0.0},
+        "logits": {"scalars": {"shared": True, "lr-factor": 1.0, "scale": {"init": None}, "bce": {"bias": {"init": None}}}, "bce": {"center": None}},
     }
     cfg.update(overrides)
     return cfg
@@ -861,10 +861,10 @@ def test_train_config_accepts_pos_prevalence_bias_init(monkeypatch: pytest.Monke
     for crit in ("bce", "bif-bce"):
         cfg_dict = make_train_config_dummy()
         cfg_dict["loss"]["crit"] = crit
-        cfg_dict["loss"]["logits"]["bce"]["bias"]["init"] = "pos-prevalence"
+        cfg_dict["loss"]["logits"]["scalars"]["bce"]["bias"]["init"] = "pos-prevalence"
 
         cfg = TrainConfig(**field_kwargs(cfg_dict))
-        assert cfg.loss["logits"]["bce"]["bias"]["init"] == "pos-prevalence"
+        assert cfg.loss["logits"]["scalars"]["bce"]["bias"]["init"] == "pos-prevalence"
 
 
 def test_train_config_rejects_pos_prevalence_bias_init_with_infonce(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -873,8 +873,8 @@ def test_train_config_rejects_pos_prevalence_bias_init_with_infonce(monkeypatch:
 
     cfg_dict = make_train_config_dummy()
     cfg_dict["loss"]["crit"] = "xnce"
-    cfg_dict["loss"]["logits"]["bce"]["bias"]["init"] = "pos-prevalence"
-    with pytest.raises(ValueError, match="loss.logits.bce.bias.init: pos-prevalence requires a BCE-family crit"):
+    cfg_dict["loss"]["logits"]["scalars"]["bce"]["bias"]["init"] = "pos-prevalence"
+    with pytest.raises(ValueError, match="loss.logits.scalars.bce.bias.init: pos-prevalence requires a BCE-family crit"):
         TrainConfig(**field_kwargs(cfg_dict))
 
 
@@ -882,8 +882,8 @@ def test_train_config_rejects_unknown_bias_init(monkeypatch: pytest.MonkeyPatch)
     patch_hw(monkeypatch)
 
     cfg_dict = make_train_config_dummy()
-    cfg_dict["loss"]["logits"]["bce"]["bias"]["init"] = "pos_prevalance"
-    with pytest.raises(ValueError, match="Unknown loss.logits.bce.bias.init"):
+    cfg_dict["loss"]["logits"]["scalars"]["bce"]["bias"]["init"] = "pos_prevalance"
+    with pytest.raises(ValueError, match="Unknown loss.logits.scalars.bce.bias.init"):
         TrainConfig(**field_kwargs(cfg_dict))
 
 
@@ -953,13 +953,14 @@ def test_train_config_block_res_requires_an_unweighted_infonce_loss(monkeypatch:
         loss = _block_resid_cfg()
         loss["crit"] = "bce"
         TrainConfig(**field_kwargs(make_train_config_dummy(loss=loss, **targs)))
+    for key in ("inv-freq-gamma", "class-bal-beta"):
+        with pytest.raises(ValueError, match="not implemented alongside class-imbalance weighting"):
+            loss = _block_resid_cfg()
+            loss["wting"]["cls-imb"][key] = 0.5
+            TrainConfig(**field_kwargs(make_train_config_dummy(loss=loss, **targs)))
     with pytest.raises(ValueError, match="not implemented alongside class-imbalance weighting"):
         loss = _block_resid_cfg()
-        loss["wting"]["cls-imb"]["type"] = "inv-freq"
-        TrainConfig(**field_kwargs(make_train_config_dummy(loss=loss, **targs)))
-    with pytest.raises(ValueError, match="not implemented alongside class-imbalance weighting"):
-        loss = _block_resid_cfg()
-        loss["wting"]["focal"]["gamma"] = 2.0
+        loss["wting"]["focal-gamma"] = 2.0
         TrainConfig(**field_kwargs(make_train_config_dummy(loss=loss, **targs)))
     # full-ires is not a value: under ires the similarities carry no residual gradient, so it would be alpha-ires
     for block in (True, "true", "alpha", "res", "alpha_sres", "full-ires"):
@@ -1000,8 +1001,8 @@ def test_train_config_rejects_invalid_blend_type_and_unitless(monkeypatch: pytes
     with pytest.raises(ValueError, match="loss.unitless must be a bool"):
         TrainConfig(**field_kwargs(make_train_config_dummy(loss=_loss_cfg(unitless="yes"))))
     loss = _loss_cfg()
-    loss["logits"]["shared"] = "no"
-    with pytest.raises(ValueError, match="loss.logits.shared must be a bool"):
+    loss["logits"]["scalars"]["shared"] = "no"
+    with pytest.raises(ValueError, match="loss.logits.scalars.shared must be a bool"):
         TrainConfig(**field_kwargs(make_train_config_dummy(loss=loss)))
     loss = _loss_cfg(unitless=True)
     loss["blend"]["type"] = "loss"
@@ -1027,7 +1028,7 @@ def test_train_config_rejects_sim_center_with_geo_under_chunking(monkeypatch: py
     patch_hw(monkeypatch)
 
     cfg_dict = make_train_config_dummy(loss=_loss_cfg(  # batch_size 8
-        sim="geo", logits={"shared": True, "scalar-lr-factor": 1.0, "scale": {"init": None}, "bce": {"center": "sim", "bias": {"init": None}}}))
+        sim="geo", logits={"scalars": {"shared": True, "lr-factor": 1.0, "scale": {"init": None}, "bce": {"bias": {"init": None}}}, "bce": {"center": "sim"}}))
     cfg_dict["hw"]["loss-chunk-size"]["bce"] = 8
 
     with pytest.raises(ValueError, match="center: sim requires loss.sim: cos"):
@@ -1039,7 +1040,7 @@ def test_train_config_rejects_sim_center_with_geo_under_chunking_bif(monkeypatch
     patch_hw(monkeypatch)
 
     cfg_dict = make_train_config_dummy(loss=_loss_cfg(  # batch_size 8
-        crit="bif-bce", sim="geo", logits={"shared": True, "scalar-lr-factor": 1.0, "scale": {"init": None}, "bce": {"center": "sim", "bias": {"init": None}}}))
+        crit="bif-bce", sim="geo", logits={"scalars": {"shared": True, "lr-factor": 1.0, "scale": {"init": None}, "bce": {"bias": {"init": None}}}, "bce": {"center": "sim"}}))
     cfg_dict["hw"]["loss-chunk-size"]["bce"] = 8
 
     with pytest.raises(ValueError, match="center: sim requires loss.sim: cos"):
@@ -1051,26 +1052,27 @@ def test_train_config_accepts_sim_center_with_geo_under_infonce_chunking(monkeyp
     patch_hw(monkeypatch)
 
     cfg_dict = make_train_config_dummy(loss=_loss_cfg(  # batch_size 8
-        crit="xnce", sim="geo", logits={"shared": True, "scalar-lr-factor": 1.0, "scale": {"init": None}, "bce": {"center": "sim", "bias": {"init": None}}}))
+        crit="xnce", sim="geo", logits={"scalars": {"shared": True, "lr-factor": 1.0, "scale": {"init": None}, "bce": {"bias": {"init": None}}}, "bce": {"center": "sim"}}))
     cfg_dict["loss"]["loss1"]["targ"] = "mp"
     cfg_dict["hw"]["loss-chunk-size"]["xnce"] = 8
 
     assert TrainConfig(**field_kwargs(cfg_dict)).loss_chunk_size == 8
 
 
-def _full_loss_cfg(crit="bce", cls_imb_type=None, lambda_=0.0, unitless=False):
+def _full_loss_cfg(crit="bce", inv_freq_gamma=0.0, class_bal_beta=0.0, lambda_=0.0, unitless=False):
     # loss.yaml's schema in full: the dummy's minimal block lacks the sections the inert rules read
     return {
         "crit": crit, "sim": "cos", "blend": {"lambda": lambda_, "type": "targ"}, "unitless": unitless,
         "xnce": {"block-res": None},
         "bce": {"targ-mass-neut": False},
         "wting": {
-            "cls-imb": {"type": cls_imb_type, "inv-freq": {"gamma": 0.5}, "class-bal": {"beta": 0.9999}, "norm": False},
-            "focal": {"gamma": 0.0},
+            "cls-imb": {"inv-freq-gamma": inv_freq_gamma, "class-bal-beta": class_bal_beta, "norm": False},
+            "focal-gamma": 0.0,
             "bce": {"dsmr": False},
         },
-        "logits": {"shared": True, "scalar-lr-factor": 1.0, "scale": {"init": None, "freeze": False, "clamp": False},
-                   "bce": {"center": None, "bias": {"init": None, "freeze": False}}},
+        "logits": {"scalars": {"shared": True, "lr-factor": 1.0, "scale": {"init": None, "freeze": False, "clamp": False},
+                               "bce": {"bias": {"init": None, "freeze": False}}},
+                   "bce": {"center": None}},
     }
 
 
@@ -1133,16 +1135,17 @@ def test_inert_params_clip_lone_bce_loss(monkeypatch: pytest.MonkeyPatch) -> Non
     inert = inert_params(cfg)
     assert {
         "model.arch.siglip", "model.dropout.siglip", "htarg", "loss.loss2",
-        "loss.loss1.xnce", "loss.bce", "loss.wting.cls-imb.inv-freq", "loss.wting.cls-imb.class-bal",
-        "loss.wting.cls-imb.norm", "loss.logits.bce.bias.freeze",  # CLIP's fixed 0.0 bias buffer
+        "loss.loss1.xnce", "loss.bce",
+        "loss.wting.cls-imb.norm", "loss.logits.scalars.bce.bias.freeze",  # CLIP's fixed 0.0 bias buffer
     } <= inert.keys()
     assert inert["loss.bce"] == "loss.crit is bce"
     assert "loss.loss1" not in inert
     # live: the family's own block, the toggles themselves, the BCE-path logit params under a BCE crit
     _check_overrides_live(cfg, {
         "model.arch.clip.non-causal": True, "model.dropout.patch-dropout": 0.1, "loss.blend.lambda": 0.0, "loss.loss1.targ": "sp",
-        "loss.wting.cls-imb.type": None, "loss.wting.focal.gamma": 0.0, "loss.wting.bce.dsmr": False,
-        "loss.logits.bce.center": None, "loss.logits.bce.bias.init": None, "general.aug-type": "light",
+        "loss.wting.cls-imb.inv-freq-gamma": 0.0, "loss.wting.cls-imb.class-bal-beta": 0.0, "loss.wting.focal-gamma": 0.0,
+        "loss.wting.bce.dsmr": False,
+        "loss.logits.bce.center": None, "loss.logits.scalars.bce.bias.init": None, "general.aug-type": "light",
     })
 
 
@@ -1151,7 +1154,7 @@ def test_inert_params_siglip_infonce_blend(monkeypatch: pytest.MonkeyPatch) -> N
     cfg = TrainConfig(**field_kwargs(make_train_config_dummy(
         arch={"model-type": "siglip-vitb16", "clip": {"non-causal": False}, "siglip": {"vis-proj-head": None}},
         htarg={"kernel": "bm", "exp": {"beta": 1.0}, "shuffle": False},
-        loss=_full_loss_cfg(crit="xnce", cls_imb_type="inv-freq", lambda_=0.3),
+        loss=_full_loss_cfg(crit="xnce", inv_freq_gamma=0.5, lambda_=0.3),
         loss1=_full_targ_cfg("phylo", tsm_type="softmax"),
         loss2=_full_targ_cfg("mp", tsm_type="linear"),
     )))
@@ -1159,14 +1162,14 @@ def test_inert_params_siglip_infonce_blend(monkeypatch: pytest.MonkeyPatch) -> N
     inert = inert_params(cfg)
     assert {
         "model.arch.clip", "model.dropout.siglip.proj-head", "htarg.exp",
-        "loss.bce", "loss.wting.bce", "loss.logits.bce", "loss.wting.cls-imb.class-bal", "loss.loss2.xnce.tsm.sm-scale",
+        "loss.bce", "loss.wting.bce", "loss.logits.bce", "loss.logits.scalars.bce", "loss.loss2.xnce.tsm.sm-scale",
     } <= inert.keys()
     assert inert["loss.loss2.xnce.tsm.sm-scale"] == "loss.loss2.xnce.tsm.type is linear"
     assert not {"loss1", "loss2", "loss.loss1.xnce", "loss.loss2.xnce", "loss.wting.cls-imb.norm", "htarg"} & inert.keys()
     _check_overrides_live(cfg, {
         "model.dropout.siglip.stoch-depth": 0.1, "htarg.kernel": "bm", "htarg.shuffle": False, "loss.blend.lambda": 0.5,
-        "loss.loss1.xnce.tsm.sm-scale": "pinned1", "loss.wting.cls-imb.inv-freq.gamma": 1.0, "loss.wting.cls-imb.norm": True,
-        "loss.loss2.targ": "mp", "loss.loss2.xnce.tsm.type": "softmax", "loss.wting.cls-imb.type": None,
+        "loss.loss1.xnce.tsm.sm-scale": "pinned1", "loss.wting.cls-imb.inv-freq-gamma": 1.0, "loss.wting.cls-imb.norm": True,
+        "loss.loss2.targ": "mp", "loss.loss2.xnce.tsm.type": "softmax", "loss.wting.cls-imb.class-bal-beta": 0.0,
     })
 
 
@@ -1239,7 +1242,7 @@ def test_inert_params_blend_type_needs_two_targets_and_a_target_dependent_factor
     assert inert_params(plain)["loss.blend.type"].startswith("no target-dependent loss factor is live")
 
     unit, focal, dsmr = _full_loss_cfg(lambda_=0.3, unitless=True), _full_loss_cfg(lambda_=0.3), _full_loss_cfg(lambda_=0.3)
-    focal["wting"]["focal"]["gamma"] = 2.0
+    focal["wting"]["focal-gamma"] = 2.0
     dsmr["wting"]["bce"]["dsmr"] = True
     for loss in (unit, focal, dsmr):
         assert "loss.blend.type" not in inert_params(TrainConfig(**field_kwargs(make_train_config_dummy(loss=loss, **targs))))
@@ -1253,21 +1256,21 @@ def test_inert_params_blend_type_needs_two_targets_and_a_target_dependent_factor
 
 
 def test_inert_params_separate_logit_scalars_need_a_live_loss_blend(monkeypatch: pytest.MonkeyPatch) -> None:
-    # loss.logits.shared separates the scalars of a loss blend's two terms: a target blend or a lone target is one
+    # loss.logits.scalars.shared separates the scalars of a loss blend's two terms: a target blend or a lone target is one
     # loss on one set of logits. Separate scalars in turn set the blend types apart with no target-dependent factor on
     patch_hw(monkeypatch)
     targs = {"loss1": _full_targ_cfg("mp"), "loss2": _full_targ_cfg("phylo")}
 
     def inert(lambda_, blend_type, shared):
         loss = _full_loss_cfg(lambda_=lambda_)
-        loss["blend"]["type"], loss["logits"]["shared"] = blend_type, shared
+        loss["blend"]["type"], loss["logits"]["scalars"]["shared"] = blend_type, shared
         return inert_params(TrainConfig(**field_kwargs(make_train_config_dummy(loss=loss, **targs))))
 
-    assert inert(0.0, "loss", False)["loss.logits.shared"] == "loss.blend.lambda is 0.0 (a lone target)"
-    assert inert(0.3, "targ", False)["loss.logits.shared"] == "loss.blend.type is targ (one loss on one set of logits)"
+    assert inert(0.0, "loss", False)["loss.logits.scalars.shared"] == "loss.blend.lambda is 0.0 (a lone target)"
+    assert inert(0.3, "targ", False)["loss.logits.scalars.shared"] == "loss.blend.type is targ (one loss on one set of logits)"
     live = inert(0.3, "loss", False)
-    assert "loss.logits.shared" not in live and "loss.blend.type" not in live
-    assert "loss.logits.shared" not in inert(0.3, "loss", True)  # live, though the blend type it needs is not:
+    assert "loss.logits.scalars.shared" not in live and "loss.blend.type" not in live
+    assert "loss.logits.scalars.shared" not in inert(0.3, "loss", True)  # live, though the blend type it needs is not:
     assert "loss.blend.type" in inert(0.3, "loss", True)         # shared scalars, no target-dependent factor
 
 
@@ -1275,9 +1278,31 @@ def test_inert_params_unitless_cancels_cls_imb_norm(monkeypatch: pytest.MonkeyPa
     # L / L.detach() cancels any per-batch scalar on a loss term, cls-imb.norm's weight-mean division included
     patch_hw(monkeypatch)
     cfg = TrainConfig(**field_kwargs(make_train_config_dummy(
-        loss=_full_loss_cfg(cls_imb_type="inv-freq", unitless=True), loss1=_full_targ_cfg("mp"), loss2=_full_targ_cfg())))
+        loss=_full_loss_cfg(inv_freq_gamma=0.5, unitless=True), loss1=_full_targ_cfg("mp"), loss2=_full_targ_cfg())))
 
     assert inert_params(cfg)["loss.wting.cls-imb.norm"].startswith("loss.unitless is true")
+
+
+@pytest.mark.parametrize("on", [{"inv_freq_gamma": 0.5}, {"class_bal_beta": 0.9}])
+def test_inert_params_cls_imb_norm_needs_a_method_on(monkeypatch: pytest.MonkeyPatch, on) -> None:
+    # a method is on at a non-zero param: with both at 0.0 there are no class-imbalance weights to normalize
+    patch_hw(monkeypatch)
+    targs = {"loss1": _full_targ_cfg("mp"), "loss2": _full_targ_cfg()}
+
+    off = TrainConfig(**field_kwargs(make_train_config_dummy(loss=_full_loss_cfg(), **targs)))
+    assert inert_params(off)["loss.wting.cls-imb.norm"].endswith("are both 0.0")
+    assert "loss.wting.cls-imb.norm" not in inert_params(TrainConfig(**field_kwargs(make_train_config_dummy(loss=_full_loss_cfg(**on), **targs))))
+
+
+def test_train_config_rejects_both_cls_imb_methods(monkeypatch: pytest.MonkeyPatch) -> None:
+    # inverse-frequency and class-balanced weighting are alternatives: one on (or neither) is a config, both is not
+    patch_hw(monkeypatch)
+    targs = {"loss1": _full_targ_cfg("mp"), "loss2": _full_targ_cfg()}
+
+    for on in ({}, {"inv_freq_gamma": 0.5}, {"class_bal_beta": 0.9}):
+        TrainConfig(**field_kwargs(make_train_config_dummy(loss=_full_loss_cfg(**on), **targs)))
+    with pytest.raises(ValueError, match="inv-freq-gamma .* and loss.wting.cls-imb.class-bal-beta .* are both non-zero"):
+        TrainConfig(**field_kwargs(make_train_config_dummy(loss=_full_loss_cfg(inv_freq_gamma=0.5, class_bal_beta=0.9), **targs)))
 
 
 def test_inert_params_loss1_inert_at_lambda_one(monkeypatch: pytest.MonkeyPatch) -> None:

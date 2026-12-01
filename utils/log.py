@@ -217,7 +217,7 @@ class PrintLog:
     def batch_logit_scalars(model):
         """The scale_bias.log line's values, {s / b -> float} for the logit scalars the model carries
         (frozen ones included; the scale as the raw exp(logit_scale), which sits above 100 while
-        logits.scale.clamp holds). Read by the train loop BEFORE the batch's optimizer step, so the line
+        logits.scalars.scale.clamp holds). Read by the train loop BEFORE the batch's optimizer step, so the line
         carries the values the batch's grad_norm / sim_targ lines were computed under, then handed to
         .batch, which writes after the step (its grad_norm line carries the update norm)."""
         values = {}
@@ -537,30 +537,28 @@ class PrintLog:
             ("Sim", cfg_loss["sim"]),
             ("Targs", " + ".join(f"{w:g} {targ}" for w, targ in targs) if len(targs) > 1 else targs[0][1]),
             *((("Blend Type", cfg_loss["blend"]["type"]),) if len(targs) > 1 else ()),
-            *((("Shared Logit Scalars", cfg_loss["logits"]["shared"]),) if len(targs) > 1 and cfg_loss["blend"]["type"] == "loss" else ()),
+            *((("Shared Logit Scalars", cfg_loss["logits"]["scalars"]["shared"]),) if len(targs) > 1 and cfg_loss["blend"]["type"] == "loss" else ()),
             ("Unitless", cfg_loss["unitless"]),
         ]
         lines.append(PrintLog._dash_aligned_lines(info))
 
-        wting = cfg_loss.get("wting", {}).get("cls-imb", {}).get("type") is not None
-        if wting:
-            cw_type = cfg_loss["wting"]["cls-imb"]["type"]
+        gamma, beta = cfg_loss["wting"]["cls-imb"]["inv-freq-gamma"], cfg_loss["wting"]["cls-imb"]["class-bal-beta"]
+        if gamma != 0.0 or beta != 0.0:
             lines_cw = [
                 "Class Weighting",
                 PrintLog._dash_aligned_lines((
-                    ("- Type", cw_type),
-                    *((("- gamma", cfg_loss["wting"]["cls-imb"]["inv-freq"]["gamma"]),) if cw_type == "inv-freq" else ()),
-                    *((("- beta", cfg_loss["wting"]["cls-imb"]["class-bal"]["beta"]),) if cw_type == "class-bal" else ()),
+                    ("- Type", "inv-freq" if gamma != 0.0 else "class-bal"),
+                    *((("- gamma", gamma),) if gamma != 0.0 else ()),
+                    *((("- beta", beta),) if beta != 0.0 else ()),
                 )),
             ]
             lines.extend(lines_cw)
 
-        focal = cfg_loss.get("wting", {}).get("focal", {}).get("gamma", 0.0) != 0.0
-        if focal:
+        if "focal-gamma" in cfg_loss["wting"]:
             lines_focal = [
                 "Focal",
                 PrintLog._dash_aligned_lines((
-                    ("- gamma", cfg_loss["wting"]["focal"]["gamma"]),
+                    ("- gamma", cfg_loss["wting"]["focal-gamma"]),
                 )),
             ]
             lines.extend(lines_focal)
@@ -569,16 +567,17 @@ class PrintLog:
             lines.append("DSMR Enabled")
 
         cfg_logits = cfg_loss["logits"]
+        cfg_scalars = cfg_logits["scalars"]
         lines_logits = [
             "Logits",
             PrintLog._dash_aligned_lines((
-                ("- Scalar LR Factor", cfg_logits["scalar-lr-factor"]),
-                ("- Scale Init",   cfg_logits["scale"]["init"]),
-                ("- Scale Freeze", cfg_logits["scale"]["freeze"]),
-                ("- Scale Clamp",  cfg_logits["scale"]["clamp"]),
+                ("- Scalar LR Factor", cfg_scalars["lr-factor"]),
+                ("- Scale Init",   cfg_scalars["scale"]["init"]),
+                ("- Scale Freeze", cfg_scalars["scale"]["freeze"]),
+                ("- Scale Clamp",  cfg_scalars["scale"]["clamp"]),
                 ("- Center",       cfg_logits["bce"]["center"]),
-                ("- Bias Init",    cfg_logits["bce"]["bias"]["init"]),
-                ("- Bias Freeze",  cfg_logits["bce"]["bias"]["freeze"]),
+                ("- Bias Init",    cfg_scalars["bce"]["bias"]["init"]),
+                ("- Bias Freeze",  cfg_scalars["bce"]["bias"]["freeze"]),
             )),
         ]
         lines.extend(lines_logits)

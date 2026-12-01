@@ -326,7 +326,7 @@ class TrainConfig:
         for key, val in (
             ("lr.init", self.lr["init"]),
             ("opt.wd", self.opt["wd"]),
-            ("loss.logits.scalar-lr-factor", self.loss["logits"]["scalar-lr-factor"]),
+            ("loss.logits.scalars.lr-factor", self.loss["logits"]["scalars"]["lr-factor"]),
         ):
             if isinstance(val, bool) or not isinstance(val, (int, float)):
                 raise ValueError(
@@ -418,18 +418,27 @@ class TrainConfig:
             raise ValueError(f"Unknown loss.blend.type: '{self.loss['blend']['type']}', must be one of {{targ, loss}}")
         if not isinstance(self.loss["unitless"], bool):
             raise ValueError(f"loss.unitless must be a bool, got {self.loss['unitless']!r}")
-        if not isinstance(self.loss["logits"]["shared"], bool):
-            raise ValueError(f"loss.logits.shared must be a bool, got {self.loss['logits']['shared']!r}")
+        if not isinstance(self.loss["logits"]["scalars"]["shared"], bool):
+            raise ValueError(f"loss.logits.scalars.shared must be a bool, got {self.loss['logits']['scalars']['shared']!r}")
 
         if self.loss["logits"]["bce"]["center"] not in (None, "sim", "grad-proj", "grad-proj2"):
             raise ValueError(f"Unknown loss.logits.bce.center: '{self.loss['logits']['bce']['center']}', must be one of {{null, sim, grad-proj, grad-proj2}}")
 
-        bias_init = self.loss["logits"]["bce"]["bias"]["init"]
+        bias_init = self.loss["logits"]["scalars"]["bce"]["bias"]["init"]
         if bias_init == "pos-prevalence":
             if self.loss["crit"] not in ("bce", "bif-bce"):
-                raise ValueError(f"loss.logits.bce.bias.init: pos-prevalence requires a BCE-family crit (bce, bif-bce), got '{self.loss['crit']}'")
+                raise ValueError(f"loss.logits.scalars.bce.bias.init: pos-prevalence requires a BCE-family crit (bce, bif-bce), got '{self.loss['crit']}'")
         elif bias_init is not None and (isinstance(bias_init, bool) or not isinstance(bias_init, (int, float))):
-            raise ValueError(f"Unknown loss.logits.bce.bias.init: {bias_init!r}, must be one of {{null, pos-prevalence, [float]}}")
+            raise ValueError(f"Unknown loss.logits.scalars.bce.bias.init: {bias_init!r}, must be one of {{null, pos-prevalence, [float]}}")
+
+        # class-imbalance weighting: each method is on at a non-zero param, and at most one may be
+        cls_imb = self.loss["wting"]["cls-imb"]
+        if cls_imb["inv-freq-gamma"] != 0.0 and cls_imb["class-bal-beta"] != 0.0:
+            raise ValueError(
+                f"loss.wting.cls-imb.inv-freq-gamma ({cls_imb['inv-freq-gamma']}) and loss.wting.cls-imb.class-bal-beta "
+                f"({cls_imb['class-bal-beta']}) are both non-zero: the class-imbalance methods are mutually exclusive, "
+                "set the other's param to 0.0"
+            )
 
         block_resid = self.loss["xnce"]["block-res"]
         if block_resid not in (None, "alpha-res", "alpha-ires", "alpha-ures", "full-res", "full-ures"):
@@ -445,11 +454,12 @@ class TrainConfig:
             # pinned1) is accepted: every row then reports feasible and nothing is applied, a control
             if self.loss["crit"] != "xnce":
                 raise ValueError(f"loss.xnce.block-res requires loss.crit: xnce, got '{self.loss['crit']}'")
-            if self.loss["wting"]["cls-imb"]["type"] is not None or self.loss["wting"]["focal"]["gamma"] != 0.0:
+            if cls_imb_on(self.loss) or self.loss["wting"]["focal-gamma"] != 0.0:
                 raise ValueError(
                     "loss.xnce.block-res is not implemented alongside class-imbalance weighting "
-                    f"(loss.wting.cls-imb.type: {self.loss['wting']['cls-imb']['type']!r}) or focal loss "
-                    f"(loss.wting.focal.gamma: {self.loss['wting']['focal']['gamma']}): the residual it removes is the "
+                    f"(loss.wting.cls-imb.inv-freq-gamma: {cls_imb['inv-freq-gamma']}, loss.wting.cls-imb.class-bal-beta: "
+                    f"{cls_imb['class-bal-beta']}) or focal loss "
+                    f"(loss.wting.focal-gamma: {self.loss['wting']['focal-gamma']}): the residual it removes is the "
                     "unweighted cross-entropy's"
                 )
 
@@ -469,9 +479,9 @@ class TrainConfig:
         if self.aug_cfg["gblur"]["prob"] == 0.0:
             del self.aug_cfg["gblur"]
 
-        # focal toggle: gamma 0.0 disables -> block dropped from the working config; downstream keys off presence
-        if self.loss["wting"]["focal"]["gamma"] == 0.0:
-            del self.loss["wting"]["focal"]
+        # focal toggle: gamma 0.0 disables -> key dropped from the working config; downstream keys off presence
+        if self.loss["wting"]["focal-gamma"] == 0.0:
+            del self.loss["wting"]["focal-gamma"]
 
         self.hw = HardwareConfig(**field_kwargs(self.hw))
         self.use_img_cache = self.hw.use_img_cache
@@ -516,11 +526,17 @@ class TrainConfig:
         return name_field in cls.__dataclass_fields__
 
 
+def cls_imb_on(loss: dict) -> bool:
+    """Whether a `loss` config block weights for class imbalance: either method's param is non-zero
+    (loss.wting.cls-imb.inv-freq-gamma / class-bal-beta; 0.0 disables a method)."""
+    cls_imb = loss["wting"]["cls-imb"]
+    return cls_imb["inv-freq-gamma"] != 0.0 or cls_imb["class-bal-beta"] != 0.0
+
 def targ_dependent_loss(loss: dict) -> bool:
     """
     Whether anything sets a loss blend apart from the target blend (utils.loss.Criterion), given a `loss`
     config block: a loss factor that reads the term's own target -- without one the loss is affine in the
-    target, so the two blends coincide in value and gradients (focal gamma 0.0 drops its block from the
+    target, so the two blends coincide in value and gradients (focal-gamma 0.0 is dropped from the
     working config) -- or separate logit scalars, each term then scored on its own logits. So: whether
     loss.blend.type is read at all, under two live targets.
 
@@ -532,7 +548,7 @@ def targ_dependent_loss(loss: dict) -> bool:
     """
     crit = loss["crit"]
     return (
-        loss["unitless"] or "focal" in loss["wting"] or not loss["logits"]["shared"]
+        loss["unitless"] or "focal-gamma" in loss["wting"] or not loss["logits"]["scalars"]["shared"]
         or (crit != "xnce" and loss["wting"]["bce"]["dsmr"])
         or (crit == "bif-bce" and loss["bce"]["targ-mass-neut"])
         # the residual blocked per term is its own target's (utils.loss.infonce_block_resid), and p* is not
@@ -547,7 +563,6 @@ def inert_params(cfg: TrainConfig) -> dict[str, str]:
     is_siglip = "siglip" in cfg.model["arch"]["model-type"].lower()
     lambda_ = cfg.loss["blend"]["lambda"]
     crit = cfg.loss["crit"]
-    cls_imb_type = cfg.loss["wting"]["cls-imb"]["type"]
     # the live target specs: loss1 carries weight 1 - lambda, loss2 weight lambda (utils.loss.targ_specs)
     live_targs = [cfg_targ["targ"] for w, cfg_targ in ((1.0 - lambda_, cfg.loss["loss1"]), (lambda_, cfg.loss["loss2"])) if w != 0.0]
     targ_dep = targ_dependent_loss(cfg.loss)
@@ -566,20 +581,20 @@ def inert_params(cfg: TrainConfig) -> dict[str, str]:
         ("loss.blend.type", not targ_dep,
          "no target-dependent loss factor is live (loss.unitless, focal, DSMR, targ-mass-neut, block-res) on "
          "shared logit scalars: the blend types coincide"),
-        ("loss.logits.shared", lambda_ in (0.0, 1.0), f"loss.blend.lambda is {lambda_} (a lone target)"),
-        ("loss.logits.shared", cfg.loss["blend"]["type"] == "targ", "loss.blend.type is targ (one loss on one set of logits)"),
+        ("loss.logits.scalars.shared", lambda_ in (0.0, 1.0), f"loss.blend.lambda is {lambda_} (a lone target)"),
+        ("loss.logits.scalars.shared", cfg.loss["blend"]["type"] == "targ", "loss.blend.type is targ (one loss on one set of logits)"),
         ("loss.xnce", crit != "xnce", f"loss.crit is {crit}"),
         ("loss.bce", crit != "bif-bce", f"loss.crit is {crit}"),
         ("loss.bce", all(targ == "sp" for targ in live_targs), "every live target is sp (row mass already 1)"),
         ("loss.wting.bce", crit == "xnce", "loss.crit is xnce"),
-        ("loss.wting.cls-imb.inv-freq", cls_imb_type != "inv-freq", f"loss.wting.cls-imb.type is {cls_imb_type}"),
-        ("loss.wting.cls-imb.class-bal", cls_imb_type != "class-bal", f"loss.wting.cls-imb.type is {cls_imb_type}"),
-        ("loss.wting.cls-imb.norm", cls_imb_type is None, f"loss.wting.cls-imb.type is {cls_imb_type}"),
+        ("loss.wting.cls-imb.norm", not cls_imb_on(cfg.loss),
+         "loss.wting.cls-imb.inv-freq-gamma and loss.wting.cls-imb.class-bal-beta are both 0.0"),
         ("loss.wting.cls-imb.norm", cfg.loss["unitless"], "loss.unitless is true (its rescale cancels the per-batch normalizer)"),
         ("loss.logits.bce", crit == "xnce", "loss.crit is xnce (sigmoid/BCE-path logit params)"),
+        ("loss.logits.scalars.bce", crit == "xnce", "loss.crit is xnce (sigmoid/BCE-path logit params)"),
         # CLIP + bias.init null: logit_bias is a fixed 0.0 buffer (models.py), never learnable
-        ("loss.logits.bce.bias.freeze", not is_siglip and cfg.loss["logits"]["bce"]["bias"]["init"] is None,
-         "the CLIP logit bias is a fixed 0.0 buffer under loss.logits.bce.bias.init: null"),
+        ("loss.logits.scalars.bce.bias.freeze", not is_siglip and cfg.loss["logits"]["scalars"]["bce"]["bias"]["init"] is None,
+         "the CLIP logit bias is a fixed 0.0 buffer under loss.logits.scalars.bce.bias.init: null"),
     ]
     for key in ("loss1", "loss2"):
         cfg_targ = cfg.loss[key]

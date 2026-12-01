@@ -81,12 +81,12 @@ def targ_specs(lambda_, cfg_loss1, cfg_loss2):
 def sep_logit_scalars(cfg_loss):
     """
     Whether each loss term runs on its own logit scalars (scale + bias; the model's logit_scale / logit_bias
-    for loss1's term, logit_scale2 / logit_bias2 for loss2's): loss.logits.shared false under a loss blend
+    for loss1's term, logit_scale2 / logit_bias2 for loss2's): loss.logits.scalars.shared false under a loss blend
     (loss.blend.type loss) of two live targets -- a target blend or a lone target is one loss on one set of
     logits, which leaves nothing to separate. Both pairs follow the one loss.logits block (init, freeze,
-    clamp, center, scalar-lr-factor).
+    clamp, center, lr-factor).
     """
-    return not cfg_loss["logits"]["shared"] and cfg_loss["blend"]["type"] == "loss" and 0.0 < cfg_loss["blend"]["lambda"] < 1.0
+    return not cfg_loss["logits"]["scalars"]["shared"] and cfg_loss["blend"]["type"] == "loss" and 0.0 < cfg_loss["blend"]["lambda"] < 1.0
 
 class Criterion(abc.ABC):
     """
@@ -204,9 +204,9 @@ class Criterion(abc.ABC):
         return compute_cls_imb_wts(self.cfg["wting"]["cls-imb"], self.counts, class_encs_b, self.wting_dim, self.wt_mean, self.batch_size)
 
     def _focal_2d(self, Z, Y):
-        if "focal" not in self.cfg["wting"]:
+        if "focal-gamma" not in self.cfg["wting"]:
             return torch.ones_like(Y)
-        gamma = self.cfg["wting"]["focal"]["gamma"]
+        gamma = self.cfg["wting"]["focal-gamma"]
         return torch.abs(Y - self._preds(Z)).clamp_min(1e-12).pow(gamma)
 
     @abc.abstractmethod
@@ -260,7 +260,7 @@ def infonce_hard_resid(Q, alpha):
 
     Such a target sits outside the reachable set at every finite alpha -- a finite-logit softmax puts
     strictly positive mass on every entry -- so p* is the two-level distribution the ideal geometry
-    s* = 2q - 1 realizes, and with r = exp(-2 alpha) (SupCon_Residual_Gradient_Bounded_Cosine.ipynb)
+    s* = 2q - 1 realizes, and with r = exp(-2 alpha) (UniCL_Residual_Gradient_Bounded_Cosine.ipynb)
 
         p*_+ = 1 / (K + M r),   p*_- = r / (K + M r)
         p*_+ - y_+ = -(M / K) lam,   p*_- - y_- = lam,   lam = r / (K + M r).
@@ -478,7 +478,7 @@ def infonce_block_resid(Y, sim, logit_scale, clamp, full, coeff, spec=None, type
                      alpha the term never touches the embeddings' dL/dsim; under full the similarities'
                      part reads it live, that being the path the residual leaves the towers by
     - logit_scale -- the term's raw log logit-scale parameter (model.logit_scale)
-    - clamp -------- logits.scale.clamp, so the term takes compute_logits' clamp-then-exp path and is
+    - clamp -------- logits.scalars.scale.clamp, so the term takes compute_logits' clamp-then-exp path and is
                      held at zero with the parameter once the cap holds
     - full --------- block the residual from the similarities' gradient too (full-*), not the scale's
                      alone (alpha-*); nothing to block there under type_res ires
@@ -505,7 +505,7 @@ def infonce_block_resid(Y, sim, logit_scale, clamp, full, coeff, spec=None, type
                     backpropagates through (by autograd off a detached copy, as infonce_batch_stats takes
                     it, so exactly at the cap it follows the running torch's clamp backward) -- zero once
                     the clamp holds -- and zero outright where the parameter takes no gradient
-                    (logits.scale.freeze). Reported as the dlogscale_correction strip, the one exact reading
+                    (logits.scalars.scale.freeze). Reported as the dlogscale_correction strip, the one exact reading
                     of the intervention: under a loss blend the dscale family's struct entry is the BLENDED
                     target's structural part, and p* is not linear in the target (see infonce_batch_stats)
     - coverage ---- [3] float64, the batch's anchor-row fractions [applied, feasible, skipped]
@@ -650,7 +650,7 @@ class InfoNCECriterion(Criterion):
             scale_Q = cfg_tsm["sm-scale"]
             if scale_Q in ("pinned", "pinned1", "pinned4"):
                 logit_scale = logit_scale.detach()
-                if self.cfg["logits"]["scale"]["clamp"]:
+                if self.cfg["logits"]["scalars"]["scale"]["clamp"]:
                     logit_scale = logit_scale.clamp(max=math.log(100))
                 if scale_Q == "pinned":
                     Y = F.softmax(2 * Q * torch.exp(logit_scale), dim=1)  # pt[B, B]; for HCon (note: symmetrical for MP, non-symmetrical for HCon)
@@ -744,7 +744,7 @@ class InfoNCECriterion(Criterion):
             # blend's under blend.type targ, spec k's under blend.type loss. The one sim matrix serves
             # every term -- it is the terms' logit scalars that differ, not it. Each term carries its own
             # coefficient (a unitless one included), applied inside the term in float64
-            clamp = self.cfg["logits"]["scale"]["clamp"]
+            clamp = self.cfg["logits"]["scalars"]["scale"]["clamp"]
             type_block, type_res = block.split("-")  # {alpha, full}-{res, ires, ures} (infonce_block_resid)
             log_scales = self._per_term(lambda t: t, logit_scale, len(terms))
             # each term's spec: its own under blend.type loss or a lone target; none for the one term of a
@@ -931,7 +931,7 @@ def pos_prevalence(cfg_loss, cfg_loss1, cfg_loss2, dataset, split, train_pt, bat
     Expected weighted positive prevalence p = sum(W * Y) / sum(W) of a BCE-family loss's B x B blended
     target matrix (diagonal included) under uniform batch sampling from the train partition -- the constant
     sigmoid probability minimizing the expected weighted BCE (for binary and soft targets alike), so
-    logit(p) is the matched logit-bias init (logits.bce.bias.init: pos-prevalence). Computed once at the
+    logit(p) is the matched logit-bias init (logits.scalars.bce.bias.init: pos-prevalence). Computed once at the
     class level from the pair-probability matrix (_pair_prob_freqs, sums to B), each same-class cell
     split into the anchor's own slot (target 1 under every targ type) and its other same-class slots
     (target 0 under sp, 1 otherwise); the blend Y = sum_k w_k Y_k is taken over the live target specs
@@ -1012,7 +1012,7 @@ def pos_prevalence(cfg_loss, cfg_loss1, cfg_loss2, dataset, split, train_pt, bat
 # (chunked_infonce_loss_backward). The target tiles are the loss terms' (loss_term_spec_fns): the criterion's blended
 # targets under blend.type targ (blend_targ_block_fn: sum_k w_k Q_k over the live target specs, Y = Q for
 # the BCE family), each spec's own Q_k under blend.type loss -- all on the block's one logits tile, or
-# under separate logit scalars (loss.logits.shared false) each term on its own scalar pair's logits tile
+# under separate logit scalars (loss.logits.scalars.shared false) each term on its own scalar pair's logits tile
 # off the block's one sim tile, grad-proj* then projecting per pair (_crit_center_grad_mean). The
 # reductions that couple across the whole BxB matrix -- the cls-imb.norm weight-mean normalizers (a 2D
 # band sweep for bce; bif-bce's 1D per-anchor vector is O(B) and built outright), bce's global DSMR mass
@@ -1598,8 +1598,8 @@ def infonce_batch_stats(sim, targs, y, logits, logit_scale, clamp):
       to report, hence NaN there too. alpha is the
       scale the logits carry, post-clamp, so the dscale family is the loss's pressure on that
       effective scale whether or not the parameter can follow it. The dlogscale family is the
-      gradient of the log-scale parameter the model actually learns (logits.scale: the param is
-      log(alpha_raw), and z = exp(min(log alpha_raw, ln 100)) * s under logits.scale.clamp, exp(log
+      gradient of the log-scale parameter the model actually learns (logits.scalars.scale: the param is
+      log(alpha_raw), and z = exp(min(log alpha_raw, ln 100)) * s under logits.scalars.scale.clamp, exp(log
       alpha_raw) * s without): d/d(log alpha_raw) = alpha * d/dscale per pair while the clamp is off
       or slack, so its sums are alpha times the dscale ones and its ratio / ratio_row, alpha cancelling in the
       ratio, equal the dscale ones; once the clamp holds (the raw parameter above ln 100, where clamp's
@@ -1684,7 +1684,7 @@ def infonce_batch_stats(sim, targs, y, logits, logit_scale, clamp):
     - sim, targs, y, logits -- the batch's BxB S, Q (the blended target matrix), Y (the blended target
       distribution) and logits (first branch), as passed to sim_targ_batch_stats
     - logit_scale ---------- the log logit-scale parameter, raw (pre-clamp) and detached
-    - clamp ---------------- logits.scale.clamp: whether compute_logits caps the parameter at ln(100)
+    - clamp ---------------- logits.scalars.scale.clamp: whether compute_logits caps the parameter at ln(100)
 
     Returns {{dscale,dlogscale}_{sum,sum_abs,ratio,row_abs,ratio_row}_{full,struct,res,ures,ires}: [all, pos, neg]} plus
     {kl, kl_u, kl_ir, kl_ur: scalar}, {{scale_req,log_scale_req}_{min,mean,max}: scalar} and
@@ -1966,7 +1966,7 @@ def _crit_block_logits_f(crit, rows, cols, compute_logits, center, center_global
     the per-tile mean.
     """
     sim_block = compute_sim(rows, cols, crit.cfg["sim"])
-    clamp = crit.cfg["logits"]["scale"]["clamp"]
+    clamp = crit.cfg["logits"]["scalars"]["scale"]["clamp"]
     logits_blocks = [
         compute_logits(sim_block, clamp, center, center_global=center_global, half_live=half_live, secondary=bool(g)).float()
         for g, center_global in enumerate(center_globals)
@@ -2080,7 +2080,7 @@ def _crit_center_grad_mean(crit, img, txt, term_fns, coeffs, class_encs_b, B, co
     at the scalar loss), and the two frames' grad means differ under per-anchor row weighting, so a
     shared constant would be silently wrong.
     """
-    clamp = crit.cfg["logits"]["scale"]["clamp"]
+    clamp = crit.cfg["logits"]["scalars"]["scale"]["clamp"]
     branches = _bif_branches(img, txt) if crit.bifurcated else ((img, txt),)
     n_pairs = n_scalar_pairs(crit)
     g_sums = torch.zeros(n_pairs, len(branches), dtype=torch.float64, device=device)
@@ -2342,8 +2342,8 @@ def _infonce_num_raw(crit, log_p, Y, w):
     """
     ce = -Y * log_p
     W = w
-    if "focal" in crit.cfg["wting"]:
-        W = W * torch.abs(Y - log_p.exp()).clamp_min(1e-12).pow(crit.cfg["wting"]["focal"]["gamma"])
+    if "focal-gamma" in crit.cfg["wting"]:
+        W = W * torch.abs(Y - log_p.exp()).clamp_min(1e-12).pow(crit.cfg["wting"]["focal-gamma"])
     return (W * ce).sum(), ce.sum().detach().double()
 
 def _store_hook(buf):
@@ -2620,7 +2620,7 @@ def chunked_infonce_loss_backward(img, txt, class_encs_b, targ_data_b, crit, com
         return torch.autocast(device_type=device.type, dtype=torch.bfloat16) if mixed_prec else nullcontext()
 
     cfg = crit.cfg
-    clamp = cfg["logits"]["scale"]["clamp"]
+    clamp = cfg["logits"]["scalars"]["scale"]["clamp"]
     block = cfg["xnce"]["block-res"]
     type_block, type_res = block.split("-") if block is not None else (None, None)  # {alpha, full}-{res, ires, ures}
     block_sims = type_block == "full" and type_res != "ires"  # the irreducible part has no similarity gradient (infonce_block_resid)

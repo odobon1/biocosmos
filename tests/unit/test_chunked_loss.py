@@ -6,7 +6,7 @@ chunked_bce_loss_backward must reproduce the loss and gradients (wrt image/text 
 logit scale/bias) of the full-batch path (BCECriterion.__call__ / BifurcatedBCECriterion.__call__ via
 _global_batch_loss), up to floating-point summation order -- across the full BCE-family config space:
 mp/sp/tax/phylo targets and their blends (loss.blend.lambda) under either loss.blend.type, loss.unitless,
-separate logit scalars (loss.logits.shared false: one logits tile per loss term), cls-imb.norm, and
+separate logit scalars (loss.logits.scalars.shared false: one logits tile per loss term), cls-imb.norm, and
 bif-bce's two-branch tiles
 (half-live logit scalars, row-wise DSMR, targ-mass-neut, per-branch centering).
 """
@@ -58,12 +58,11 @@ def _cfg(crit="bce", lambda_=0.0, dsmr=True, focal_gamma=2.0, sim="cos", cls_imb
         "crit": crit, "sim": sim, "blend": {"lambda": lambda_, "type": blend_type}, "unitless": unitless,
         "bce": {"targ-mass-neut": neut},  # read by bif-bce only
         "wting": {
-            "cls-imb": {"type": "inv-freq", "inv-freq": {"gamma": 0.5}, "class-bal": {"beta": 0.9999},
-                        "norm": cls_imb_norm},
-            **({"focal": {"gamma": focal_gamma}} if focal_gamma > 0.0 else {}),  # config load prunes the block when gamma = 0.0
+            "cls-imb": {"inv-freq-gamma": 0.5, "class-bal-beta": 0.0, "norm": cls_imb_norm},
+            **({"focal-gamma": focal_gamma} if focal_gamma > 0.0 else {}),  # config load prunes the key when gamma = 0.0
             "bce": {"dsmr": dsmr},
         },
-        "logits": {"shared": shared, "scale": {"clamp": False}, "bce": {"center": center, "bias": {}}},
+        "logits": {"scalars": {"shared": shared, "scale": {"clamp": False}, "bce": {"bias": {}}}, "bce": {"center": center}},
     }
 
 
@@ -157,7 +156,7 @@ def _full_reference(crit, img, txt, class_encs_b, targ_data_b, p):
     path's tile-accumulated (branch-summed) grad_sum_sim. Mirrors _loss_full_batch's branch
     construction, incl. its per-term logits under separate logit scalars."""
     clogits = _compute_logits_fn(p)
-    clamp = crit.cfg["logits"]["scale"]["clamp"]
+    clamp = crit.cfg["logits"]["scalars"]["scale"]["clamp"]
     center = crit.cfg["logits"]["bce"]["center"]
     secondaries = (False, True) if crit.sep_scalars else (False,)
     if crit.bifurcated:

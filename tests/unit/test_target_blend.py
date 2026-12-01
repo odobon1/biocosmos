@@ -27,11 +27,11 @@ def _cfg(crit, lambda_, focal_gamma=0.0, blend_type="targ", unitless=False, dsmr
         "xnce": {"block-res": None if block_res is None else f"{block_res}-res"},
         "bce": {"targ-mass-neut": neut},
         "wting": {
-            "cls-imb": {"type": "inv-freq", "inv-freq": {"gamma": 0.5}, "class-bal": {"beta": 0.9999}, "norm": False},
-            **({"focal": {"gamma": focal_gamma}} if focal_gamma > 0.0 else {}),
+            "cls-imb": {"inv-freq-gamma": 0.5, "class-bal-beta": 0.0, "norm": False},
+            **({"focal-gamma": focal_gamma} if focal_gamma > 0.0 else {}),
             "bce": {"dsmr": dsmr},
         },
-        "logits": {"shared": shared, "scale": {"clamp": False}, "bce": {"center": None, "bias": {}}},
+        "logits": {"scalars": {"shared": shared, "scale": {"clamp": False}, "bce": {"bias": {}}}, "bce": {"center": None}},
     }
 
 
@@ -230,7 +230,7 @@ def test_unitless_loss_blend_is_a_target_blend_under_lambda_eff(crit):
 @pytest.mark.parametrize("unitless", [False, True])
 @pytest.mark.parametrize("crit,wting", TARG_DEP)
 def test_separate_logit_scalars_score_each_term_on_its_own_logits(crit, wting, unitless):
-    # loss.logits.shared false: term k of a loss blend is its single-target criterion on the model's k-th scalar
+    # loss.logits.scalars.shared false: term k of a loss blend is its single-target criterion on the model's k-th scalar
     # pair -- the towers get the blend of the two criteria's gradients, each pair only its own term's
     lambda_, K, B = 0.3, 6, 24
     spec1, spec2 = _targ("mp", "linear"), _targ("tax", "softmax")

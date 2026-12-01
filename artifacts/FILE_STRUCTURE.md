@@ -534,7 +534,7 @@ Rendering and maintenance:
                                                                   <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                     <li>
                                                                       <details open>
-                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>agg/</code> <strong>(hpo-coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>agg/</code> <strong>(hpo-coords sweeps both lr.init and loss.logits.scalars.scale.init)</strong></summary>
                                                                         <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                           <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence.png</code></li>
                                                                         </ul>
@@ -542,7 +542,7 @@ Rendering and maintenance:
                                                                     </li>
                                                                     <li>
                                                                       <details open>
-                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>trials/</code> <strong>(hpo-coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>trials/</code> <strong>(hpo-coords sweeps both lr.init and loss.logits.scalars.scale.init)</strong></summary>
                                                                         <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                           <li>
                                                                             <details open>
@@ -585,7 +585,7 @@ Rendering and maintenance:
                                                                   <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                     <li>
                                                                       <details open>
-                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>agg/</code> <strong>(hpo-coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>agg/</code> <strong>(hpo-coords sweeps both lr.init and loss.logits.scalars.scale.init)</strong></summary>
                                                                         <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                           <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence.png</code></li>
                                                                         </ul>
@@ -593,7 +593,7 @@ Rendering and maintenance:
                                                                     </li>
                                                                     <li>
                                                                       <details open>
-                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>trials/</code> <strong>(hpo-coords sweeps both lr.init and loss.logits.scale.init)</strong></summary>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>trials/</code> <strong>(hpo-coords sweeps both lr.init and loss.logits.scalars.scale.init)</strong></summary>
                                                                         <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                           <li>
                                                                             <details open>
@@ -610,7 +610,7 @@ Rendering and maintenance:
                                                                   </ul>
                                                                 </details>
                                                               </li>
-                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">{logscale1, logscale2, scale1, scale2}/table.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(coords on separate logit scalars: loss.logits.shared: false under a loss blend, loss.blend.type: loss with 0 &lt; loss.blend.lambda &lt; 1)</strong></li>
+                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">{logscale1, logscale2, scale1, scale2}/table.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(coords on separate logit scalars: loss.logits.scalars.shared: false under a loss blend, loss.blend.type: loss with 0 &lt; loss.blend.lambda &lt; 1)</strong></li>
                                                             </ul>
                                                           </details>
                                                         </li>
@@ -659,7 +659,7 @@ Rendering and maintenance:
                                                       </ul>
                                                     </details>
                                                   </li>
-                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">{logscale1, logscale2, scale1, scale2}/table.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(arms on separate logit scalars: loss.logits.shared: false under a loss blend, loss.blend.type: loss with 0 &lt; loss.blend.lambda &lt; 1)</strong></li>
+                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">{logscale1, logscale2, scale1, scale2}/table.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(arms on separate logit scalars: loss.logits.scalars.shared: false under a loss blend, loss.blend.type: loss with 0 &lt; loss.blend.lambda &lt; 1)</strong></li>
                                                 </ul>
                                               </details>
                                             </li>

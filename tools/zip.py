@@ -4,7 +4,7 @@ python -m tools.zip [CAMP | CAMP/STUDY ...]
 Bundle a snapshot of the source tree -- every git-tracked file (per the index, so staged adds count and a `git rm`
 drops out; a tracked file deleted from disk without staging is skipped too), plus the untracked files
 config/render/zip.yaml lists -- and, optionally, whole campaigns (CAMP: artifacts/CAMP/, every study of it) or
-single studies (CAMP/STUDY: artifacts/CAMP/_study/STUDY/, with the campaign's cfg_baseline.json) -- every phase incl. test/, per-dataset results
+single studies (CAMP/STUDY: artifacts/CAMP/_study/STUDY/, with the campaign's camp_baseline_config.json) -- every phase incl. test/, per-dataset results
 only for the datasets in DATASETS -- into one zip
 under temp/:
 temp/biocosmos_<YYYYMMDD-HHMMSS>[_CAMP | _CAMP_STUDY ...].zip, laid out as a checkout (everything under a top-level
@@ -63,7 +63,7 @@ def source_files(cfg_zip):
 def campaign_files(target, cfg_zip):
     """Root-relative paths of the contents of a campaign (`target` CAMP: every study of it, with its
     camp_metadata.json, manifest and frozen config) or of one study (CAMP/STUDY: its own dir, and its campaign's
-    cfg_baseline.json -- the frozen config its trials ran under), minus the bulky categories zip.yaml switches off
+    camp_baseline_config.json -- the frozen config the study's own was cut from), minus the bulky categories zip.yaml switches off
     and the _dataset/ results of datasets not in DATASETS."""
     camp_name, *study_name = target.split("/")
     dpath = paths["artifacts"].joinpath(camp_name, *(["_study", *study_name] if study_name else []))
@@ -79,7 +79,7 @@ def campaign_files(target, cfg_zip):
             if toggle is None or cfg_zip[toggle]:
                 files.append(f.relative_to(paths["root"]))
     if study_name:
-        files.append((paths["artifacts"] / camp_name / "cfg_baseline.json").relative_to(paths["root"]))
+        files.append((paths["artifacts"] / camp_name / "camp_baseline_config.json").relative_to(paths["root"]))
     return files
 
 def zip_snapshot(targets):

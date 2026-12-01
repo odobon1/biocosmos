@@ -92,4 +92,5 @@ When developing in an environment without GPUs:
 **Test what the code does — not which constants it holds, and not what it used to be called.**
 
 - Don't assert the literal values of hardcoded presets or defaults. Substitute a stand-in and test the mechanism (what gets selected, dropped, transformed), so tuning a value never breaks a test.
+- Don't assume any value in the config files (`config/`) is fixed — they are retuned freely. A test that needs a particular config value wires it itself (builds its own config, or sets the value on the one it loads) rather than relying on what the yaml happens to hold.
 - After a rename or removal, don't add tests that reference the retired name (e.g. asserting the old spelling is rejected). Test the current schema only — see §4.

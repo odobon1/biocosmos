@@ -91,7 +91,7 @@ def samps_stop(cfg):
     over sample_volume), so a stopped run sees the same LR at every checkpoint as a full one. chkpt_stop 0 (the
     base eval won selection) never reaches here -- run_training delivers the base weights and returns before the
     pipeline is built."""
-    if cfg.chkpt_stop is None or cfg.chkpt_stop == cfg.n_chkpts:
+    if cfg.chkpt_stop is None or cfg.chkpt_stop == cfg.general["n-chkpts"]:
         return cfg.sample_volume
     return cfg.chkpt_stop * cfg.chkpt_interval
 
@@ -103,7 +103,7 @@ def kill_chkpt(cfg):
     if kill_thresh is None:
         return None
     # rounded first so float noise (0.7 * 10 = 7.000000000000001) can't push the ceiling one eval late
-    return math.ceil(round(kill_thresh * cfg.n_chkpts, 6))
+    return math.ceil(round(kill_thresh * cfg.general["n-chkpts"], 6))
 
 
 @contextmanager
@@ -144,7 +144,7 @@ class TrainPipeline:
         self._local_rank = local_rank
 
         index_data, _, enc2cid = spawn_partition_data(config=self.cfg, partition=self.cfg.split["train-pt"])
-        text_template_train = get_text_template(self.cfg.text_template["train"], dataset=self.cfg.dataset)
+        text_template_train = get_text_template(self.cfg.general["text-template"]["train"], dataset=self.cfg.dataset)
         self.dataloader = spawn_dataloader(
             index_data=index_data,
             enc2cid=enc2cid,
@@ -168,7 +168,7 @@ class TrainPipeline:
         # embeddings regardless -- the post-trial UMAP fits read them too.
         self._pooled_manifold_viz = self._manifold_viz and self.cfg.manifold_viz["pooled"]["enabled"]
         if self.eval_enabled:
-            text_template_eval = get_text_template(self.cfg.text_template["eval"], dataset=self.cfg.dataset)
+            text_template_eval = get_text_template(self.cfg.general["text-template"]["eval"], dataset=self.cfg.dataset)
             self.eval_pipe = EvaluationPipeline(self.cfg, text_template_eval, self.modelw.img_pp_inf)
         else:
             self.eval_pipe = None
@@ -257,7 +257,7 @@ class TrainPipeline:
         lr_init = self.opt.param_groups[0]["lr"]
         decay_factor = self.cfg.lr["decay-factor"]
         eta_min = 0.0 if decay_factor is None else lr_init * float(decay_factor)
-        total_steps = max(1, math.ceil(self.cfg.sample_volume / self.cfg.batch_size) - math.ceil(self.lr_warmup / self.cfg.batch_size))
+        total_steps = max(1, math.ceil(self.cfg.sample_volume / self.cfg.general["batch-size"]) - math.ceil(self.lr_warmup / self.cfg.general["batch-size"]))
         self.lr_sched = CosineAnnealingLR(self.opt, T_max=total_steps, eta_min=eta_min)
 
     def _update_lr_warmup(self) -> float:
@@ -526,7 +526,7 @@ class TrainPipeline:
         ArtifactManager.commit_checkpoint(self._chkpt_gen, dist.get_world_size(), self.n_samps_seen)
         # the trial's and the study's metadata follow the commit: the progress trial_metadata.json records is
         # then always a committed checkpoint's, which ArtifactManager.set_paths holds a checkpoint-less trial dir to
-        ArtifactManager.save_metadata_trial(self.data, self.idx_epoch, self.time_tracker, self.n_samps_seen // self.cfg.samps_per_epoch, self.cfg.n_epochs, self.cfg.n_chkpts, self.n_samps_seen, mem, self._killed)
+        ArtifactManager.save_metadata_trial(self.data, self.idx_epoch, self.time_tracker, self.n_samps_seen // self.cfg.samps_per_epoch, self.cfg.general["n-epochs"], self.cfg.general["n-chkpts"], self.n_samps_seen, mem, self._killed)
         ArtifactManager.update_campaign_time()
         ArtifactManager.update_campaign_memory(mem)
 
@@ -613,7 +613,7 @@ class TrainPipeline:
 
             if self._resume_state is None:
                 mem = snapshot_memory(self.cfg.device)  # COLLECTIVE -- every rank must enter
-                ArtifactManager.save_metadata_trial(self.data, self.idx_epoch, self.time_tracker, self.n_samps_seen // self.cfg.samps_per_epoch, self.cfg.n_epochs, self.cfg.n_chkpts, self.n_samps_seen, mem, self._killed, init_flag=True)
+                ArtifactManager.save_metadata_trial(self.data, self.idx_epoch, self.time_tracker, self.n_samps_seen // self.cfg.samps_per_epoch, self.cfg.general["n-epochs"], self.cfg.general["n-chkpts"], self.n_samps_seen, mem, self._killed, init_flag=True)
                 if self.eval_enabled:
                     PrintLog.texts_eval(self.eval_pipe)
 
@@ -656,7 +656,7 @@ class TrainPipeline:
                 if time_eval is not None:
                     self.time_tracker.add("eval", time_eval)
                 self._record_eval(eval_metrics, time_eval)
-                header = f"0/{self.cfg.n_chkpts}" + (" - Cached" if hit else "")
+                header = f"0/{self.cfg.general['n-chkpts']}" + (" - Cached" if hit else "")
                 self._checkpoint(header=header, idx_batch=-1)
             elif self._resume_state is not None:
                 # Resuming from base-eval checkpoint (no training done yet): restore RNG before epoch loop
@@ -675,7 +675,7 @@ class TrainPipeline:
                 self.idx_epoch += 1
 
                 epoch_first, epoch_last = pass_epoch_span(self.cfg, self.idx_epoch)
-                PrintLog.batch_logs_epoch_header(epoch_first, epoch_last, self.cfg.n_epochs)
+                PrintLog.batch_logs_epoch_header(epoch_first, epoch_last, self.cfg.general["n-epochs"])
                 epoch_label = f"{epoch_last}" if epoch_first == epoch_last else f"{epoch_first}-{epoch_last}"
 
                 # Let samplers know current epoch (crucial for shuffling)
@@ -692,7 +692,7 @@ class TrainPipeline:
                 for idx_batch, data_sb in enumerate(pbar := tqdm(
                     _timed_next(self.dataloader, data_wait),
                     total=len(self.dataloader),
-                    desc=f"Train ({epoch_label}/{self.cfg.n_epochs})",
+                    desc=f"Train ({epoch_label}/{self.cfg.general['n-epochs']})",
                     leave=False,
                     disable=(dist.get_rank() != 0),
                     file=sys.stdout,
@@ -768,7 +768,7 @@ class TrainPipeline:
 
                         # skip the last train-time eval+checkpoint (idx >= n_chkpts) -- the final
                         # eval+checkpoint right below cover eval<n_chkpts> at sample_volume
-                        if threshold_hit // self.cfg.chkpt_interval < self.cfg.n_chkpts:
+                        if threshold_hit // self.cfg.chkpt_interval < self.cfg.general["n-chkpts"]:
                             # TRAIN-TIME EVAL
                             if self.eval_enabled:
                                 with _rng_untouched():
@@ -786,7 +786,7 @@ class TrainPipeline:
                                 if threshold_hit // self.cfg.chkpt_interval == self._kill_chkpt and self._kill_verdict(eval_metrics):
                                     self._killed = True
                             self._checkpoint(
-                                header=f"{threshold_hit // self.cfg.chkpt_interval}/{self.cfg.n_chkpts}" + (" - Killed" if self._killed else ""),
+                                header=f"{threshold_hit // self.cfg.chkpt_interval}/{self.cfg.general['n-chkpts']}" + (" - Killed" if self._killed else ""),
                                 idx_batch=idx_batch,
                                 final=self._killed,
                             )
@@ -831,7 +831,7 @@ class TrainPipeline:
                     self.n_samps_seen,
                     epoch_first,
                     epoch_last,
-                    self.cfg.n_epochs,
+                    self.cfg.general["n-epochs"],
                 )
 
                 if self._killed or self.n_samps_seen >= self.samps_stop:
@@ -849,10 +849,10 @@ class TrainPipeline:
                 self._record_eval(eval_metrics, time_eval)
                 self._save_eval_data(ArtifactManager.dpath_eval_final)
                 if self._manifold_viz:
-                    self._viz_eval(eval_bundles, self.cfg.n_chkpts)  # COLLECTIVE compute+cache; rendered post-trial off-process
+                    self._viz_eval(eval_bundles, self.cfg.general["n-chkpts"])  # COLLECTIVE compute+cache; rendered post-trial off-process
             if not self._killed:
                 self._checkpoint(
-                    header=f"{self.cfg.n_chkpts}/{self.cfg.n_chkpts}",
+                    header=f"{self.cfg.general['n-chkpts']}/{self.cfg.general['n-chkpts']}",
                     idx_batch=-1,
                     final=True,
                 )
@@ -879,7 +879,7 @@ def _deliver_base_model(cfg, modelw, mem):
     data = TrialData(ArtifactManager.dpath_trial)
     ArtifactManager.save_model(modelw)
     data.save()
-    ArtifactManager.save_metadata_trial(data, 0, TimeTracker(), 0, cfg.n_epochs, cfg.n_chkpts, 0, mem, False, init_flag=True,
+    ArtifactManager.save_metadata_trial(data, 0, TimeTracker(), 0, cfg.general["n-epochs"], cfg.general["n-chkpts"], 0, mem, False, init_flag=True,
                                         base_selected=True)
     plot_metrics(data, ArtifactManager.dpath_trial, [], cfg.samps_per_epoch,
                  cfg.reporting["learning-curves"]["hpsm"], eval_groups(cfg.reporting), load_learning_curves_config_dict()["dpi"])
@@ -890,7 +890,7 @@ def run_training(cfg):
     cfg.device = device  # set local device
     seed_libs(cfg.seed)
     apply_backend_flags(cfg.hw)
-    configure_phylo_targs(cfg.split["split"], cfg.split["train-pt"], cfg.batch_size,
+    configure_phylo_targs(cfg.split["split"], cfg.split["train-pt"], cfg.general["batch-size"],
                           cfg.htarg["kernel"], cfg.htarg["exp"]["beta"], cfg.htarg["shuffle"], cfg.seed)
 
     ArtifactManager.set_paths(cfg)
@@ -910,7 +910,7 @@ def run_training(cfg):
         cleanup_ddp()
         return
 
-    modelw.crit = Criterion.build(cfg.loss, cfg.loss["loss1"], cfg.loss["loss2"], cfg.dataset, cfg.split["split"], cfg.split["train-pt"], device, cfg.batch_size)
+    modelw.crit = Criterion.build(cfg.loss, cfg.loss["loss1"], cfg.loss["loss2"], cfg.dataset, cfg.split["split"], cfg.split["train-pt"], device, cfg.general["batch-size"])
 
     resume_state = None
     trial_state = None

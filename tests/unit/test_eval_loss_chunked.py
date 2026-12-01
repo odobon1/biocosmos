@@ -20,7 +20,7 @@ KAPPAS = [0.0, 3.0]  # ... and hpsm.kappas
 
 
 def _cfg(crit):
-    """The loss-level config (train.yaml's `loss` block, as the criterion reads it)."""
+    """The loss-level config (loss.yaml, as the criterion reads it)."""
     return {
         "crit": crit, "sim": "cos", "blend": {"lambda": 0.0, "type": "targ"}, "unitless": False,
         "xnce": {"block-res": None},
@@ -34,7 +34,7 @@ def _cfg(crit):
 
 
 def _targ(targ):
-    """A target spec (train.yaml's loss1 / loss2 block); the tsm is read by InfoNCE only."""
+    """A target spec (loss.yaml's loss1 / loss2 block); the tsm is read by InfoNCE only."""
     return {"targ": targ, "xnce": {"tsm": {"type": "linear", "sm-scale": 1.0}}}
 
 

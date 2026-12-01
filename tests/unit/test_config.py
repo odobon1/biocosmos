@@ -10,7 +10,7 @@ from utils.config import apply_dataset_specific_defaults
 
 
 def _loss_cfg(lambda_=0.0, **overrides):
-    """The dummy's minimal `loss` block (train.yaml's loss schema, the sections __post_init__ reads)."""
+    """The dummy's minimal `loss` block (loss.yaml's schema, the sections __post_init__ reads)."""
     cfg = {
         "crit": "bce", "sim": "cos", "blend": {"lambda": lambda_, "type": "targ"}, "unitless": False,
         "xnce": {"block-res": None},
@@ -31,11 +31,8 @@ def make_train_config_dummy(**overrides):
         "seed": 7,
         "dataset": "cub",
         "split": {"split": "main7", "train-pt": "train"},
-        "n-epochs": 1,
-        "n-chkpts": 10,
-        "batch-size": 8,
-        "chain-floor": None,
-        "img-norm": "base",
+        "general": {"n-epochs": 1, "n-chkpts": 10, "batch-size": 8, "chain-floor": None, "aug-type": "openclip", "img-norm": "base",
+                    "text-template": {"train": "train", "eval": "sci"}},
         "htarg": {"kernel": "laplace", "exp": {"beta": 1.0}, "shuffle": False},
         "reporting": {
             "logging": False,
@@ -57,7 +54,6 @@ def make_train_config_dummy(**overrides):
             "beta2": 0.95,
             "eps": 1.0e-6,
         },
-        "text-template": {"train": "train", "eval": "sci"},
         "hw": {
             "mixed-prec": True,
             "act-chkpt": False,
@@ -74,11 +70,13 @@ def make_train_config_dummy(**overrides):
             "max-retries": 2,
         },
     }
-    # loss1 / loss2 are blocks of `loss` now, and arch / dropout / freeze blocks of `model`, but stay kwargs here
-    # so callers read unchanged
+    # loss1 / loss2 are blocks of `loss` now, arch / dropout / freeze blocks of `model`, and general.yaml's fields
+    # a block of their own (`general`), but all stay kwargs here so callers read unchanged
     targs = {k: overrides.pop(k) for k in ("loss1", "loss2") if k in overrides}
     model = {k: overrides.pop(k) for k in ("arch", "dropout", "freeze") if k in overrides}
+    general = {k: overrides.pop(k) for k in ("n_epochs", "n_chkpts", "batch_size", "chain_floor", "aug_type", "img_norm", "text_template") if k in overrides}
     config.update(yaml_keys(overrides))
+    config["general"] = {**config["general"], **yaml_keys(general)}
     config["loss"] = {**config["loss"], "loss1": {"targ": "sp"}, "loss2": {"targ": "sp"}, **targs}
     config["model"] = {**config["model"], **model}
     return config
@@ -333,7 +331,7 @@ def test_train_config_rejects_nonpositive_htarg_beta(monkeypatch: pytest.MonkeyP
 def test_train_config_rejects_unknown_img_norm(monkeypatch: pytest.MonkeyPatch) -> None:
     patch_hw(monkeypatch)
 
-    with pytest.raises(ValueError, match="Unknown img-norm: 'default'"):
+    with pytest.raises(ValueError, match="Unknown general.img-norm: 'default'"):
         TrainConfig(**field_kwargs(make_train_config_dummy(img_norm="default")))
 
 
@@ -511,16 +509,16 @@ def test_apply_overrides_reaches_a_sibling_file_under_its_stem_or_alias() -> Non
     assert (out["hw"]["mixed-prec"], out["htarg"]["kernel"], out["opt"]["wd"], out["lr"]["init"]) == (False, "bm", 0.3, 2.0e-6)
     out = apply_overrides(base, {"hw.mixed-prec": False, "htarg.kernel": "bm", "opt.wd": 0.3, "lr.init": 2.0e-6})
     assert (out["hw"]["mixed-prec"], out["htarg"]["kernel"], out["opt"]["wd"], out["lr"]["init"]) == (False, "bm", 0.3, 2.0e-6)
-    # a file without an alias is reached under its stem only; train.yaml's fields alone carry no prefix
-    out = apply_overrides(base, {"model.arch.model-type": "siglip-vitb16", "split.train-pt": "trainval", "operational.kill-thresh": 0.5, "batch-size": 16})
+    # a file without an alias is reached under its stem only -- general.yaml's fields like any other file's
+    out = apply_overrides(base, {"model.arch.model-type": "siglip-vitb16", "split.train-pt": "trainval", "operational.kill-thresh": 0.5, "general.batch-size": 16})
     assert out["model"]["arch"]["model-type"] == "siglip-vitb16" and out["split"]["train-pt"] == "trainval"
-    assert out["operational"]["kill-thresh"] == 0.5 and out["batch-size"] == 16
+    assert out["operational"]["kill-thresh"] == 0.5 and out["general"]["batch-size"] == 16
 
 
 def test_apply_overrides_rejects_a_sibling_file_field_unprefixed() -> None:
     # model.yaml's blocks are not top-level config: arch.model-type addresses nothing, model.arch.model-type does
     base = make_train_config_dummy()
-    for key in ("arch.model-type", "dropout.patch-dropout", "freeze.image", "train-pt", "kill-thresh", "train.batch-size"):
+    for key in ("arch.model-type", "dropout.patch-dropout", "freeze.image", "train-pt", "kill-thresh", "batch-size"):
         with pytest.raises(ValueError, match=f"Unknown override key '{key}'"):
             apply_overrides(base, {key: 0})
 
@@ -647,26 +645,26 @@ def test_model_specific_defaults_fill_any_dot_path(monkeypatch: pytest.MonkeyPat
 def test_dataset_specific_defaults_resolve_null_n_epochs_and_n_chkpts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "utils.config.load_dataset_specific_config_dict",
-        lambda: {"cub": {"n-epochs": 100, "n-chkpts": 50}, "leps": {"n-epochs": 20, "n-chkpts": 10}},
+        lambda: {"cub": {"general.n-epochs": 100, "general.n-chkpts": 50}, "leps": {"general.n-epochs": 20, "general.n-chkpts": 10}},
     )
 
     out = apply_dataset_specific_defaults(make_train_config_dummy(n_epochs=None, n_chkpts=None, dataset="cub"))
-    assert (out["n-epochs"], out["n-chkpts"]) == (100, 50)
+    assert (out["general"]["n-epochs"], out["general"]["n-chkpts"]) == (100, 50)
     out = apply_dataset_specific_defaults(make_train_config_dummy(n_epochs=None, n_chkpts=None, dataset="leps"))
-    assert (out["n-epochs"], out["n-chkpts"]) == (20, 10)
+    assert (out["general"]["n-epochs"], out["general"]["n-chkpts"]) == (20, 10)
 
 
 def test_dataset_specific_defaults_resolve_each_key_independently(monkeypatch: pytest.MonkeyPatch) -> None:
     # only the null key is filled; a set key keeps its value even though the yaml is read for the other
     monkeypatch.setattr(
         "utils.config.load_dataset_specific_config_dict",
-        lambda: {"cub": {"n-epochs": 100, "n-chkpts": 50}},
+        lambda: {"cub": {"general.n-epochs": 100, "general.n-chkpts": 50}},
     )
 
     out = apply_dataset_specific_defaults(make_train_config_dummy(n_epochs=7, n_chkpts=None, dataset="cub"))
-    assert (out["n-epochs"], out["n-chkpts"]) == (7, 50)
+    assert (out["general"]["n-epochs"], out["general"]["n-chkpts"]) == (7, 50)
     out = apply_dataset_specific_defaults(make_train_config_dummy(n_epochs=None, n_chkpts=3, dataset="cub"))
-    assert (out["n-epochs"], out["n-chkpts"]) == (100, 3)
+    assert (out["general"]["n-epochs"], out["general"]["n-chkpts"]) == (100, 3)
 
 
 def test_dataset_specific_defaults_leave_set_keys_untouched(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -676,7 +674,7 @@ def test_dataset_specific_defaults_leave_set_keys_untouched(monkeypatch: pytest.
     monkeypatch.setattr("utils.config.load_dataset_specific_config_dict", _boom)
 
     out = apply_dataset_specific_defaults(make_train_config_dummy(n_epochs=7, n_chkpts=3))
-    assert (out["n-epochs"], out["n-chkpts"]) == (7, 3)
+    assert (out["general"]["n-epochs"], out["general"]["n-chkpts"]) == (7, 3)
 
 
 def test_dataset_specific_defaults_use_passed_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -685,10 +683,10 @@ def test_dataset_specific_defaults_use_passed_snapshot(monkeypatch: pytest.Monke
         raise AssertionError("dataset_specific.yaml must not be read when a snapshot is passed")
     monkeypatch.setattr("utils.config.load_dataset_specific_config_dict", _boom)
 
-    snapshot = {"cub": {"n-epochs": 100, "n-chkpts": 50}}
+    snapshot = {"cub": {"general.n-epochs": 100, "general.n-chkpts": 50}}
     out = apply_dataset_specific_defaults(make_train_config_dummy(n_epochs=None, n_chkpts=None, dataset="cub"), snapshot)
 
-    assert (out["n-epochs"], out["n-chkpts"]) == (100, 50)
+    assert (out["general"]["n-epochs"], out["general"]["n-chkpts"]) == (100, 50)
 
 
 # cub main7 train split has 5_549 samples (the dummy's dataset/split)
@@ -1061,7 +1059,7 @@ def test_train_config_accepts_sim_center_with_geo_under_infonce_chunking(monkeyp
 
 
 def _full_loss_cfg(crit="bce", cls_imb_type=None, lambda_=0.0, unitless=False):
-    # the train.yaml loss schema in full: the dummy's minimal block lacks the sections the inert rules read
+    # loss.yaml's schema in full: the dummy's minimal block lacks the sections the inert rules read
     return {
         "crit": crit, "sim": "cos", "blend": {"lambda": lambda_, "type": "targ"}, "unitless": unitless,
         "xnce": {"block-res": None},
@@ -1144,7 +1142,7 @@ def test_inert_params_clip_lone_bce_loss(monkeypatch: pytest.MonkeyPatch) -> Non
     _check_overrides_live(cfg, {
         "model.arch.clip.non-causal": True, "model.dropout.patch-dropout": 0.1, "loss.blend.lambda": 0.0, "loss.loss1.targ": "sp",
         "loss.wting.cls-imb.type": None, "loss.wting.focal.gamma": 0.0, "loss.wting.bce.dsmr": False,
-        "loss.logits.bce.center": None, "loss.logits.bce.bias.init": None, "aug-type": "light",
+        "loss.logits.bce.center": None, "loss.logits.bce.bias.init": None, "general.aug-type": "light",
     })
 
 
@@ -1365,17 +1363,17 @@ def test_study_config_baseline_overrides_take_one_value_per_entry() -> None:
     # group, a list value a combo list), no entry ties two keys together, no mapping in the list's place, and no
     # key is listed twice (under either spelling); an empty list is none. Read back as the {key: value} mapping
     # the list amounts to, in the yaml's order
-    for bad in ({"loss": {"crit": "bce"}}, {"batch-size": [512, 1_024]}):
+    for bad in ({"loss": {"crit": "bce"}}, {"general.batch-size": [512, 1_024]}):
         with pytest.raises(ValueError, match="baseline-overrides takes scalar values"):
             StudyConfig(**field_kwargs(_make_study_config_dummy(baseline_overrides=[bad])))
-    for bad in ([{"batch-size": 1_024, "aug-type": "light"}], [[{"batch-size": 1_024}]], [{}], {"batch-size": 1_024}):
+    for bad in ([{"general.batch-size": 1_024, "general.aug-type": "light"}], [[{"general.batch-size": 1_024}]], [{}], {"general.batch-size": 1_024}):
         with pytest.raises(ValueError, match="each baseline-overrides entry must be ONE override key"):
             StudyConfig(**field_kwargs(_make_study_config_dummy(baseline_overrides=bad)))
     with pytest.raises(ValueError, match=r"baseline-overrides lists \['hw.mixed-prec'\] more than once"):
         StudyConfig(**field_kwargs(_make_study_config_dummy(baseline_overrides=[{"hw.mixed-prec": True}, {"hardware.mixed-prec": False}])))
     assert StudyConfig(**field_kwargs(_make_study_config_dummy(baseline_overrides=[]))).baseline_overrides == {}
-    cfg = StudyConfig(**field_kwargs(_make_study_config_dummy(baseline_overrides=[{"batch-size": 1_024}, {"aug-type": "light"}, {"opt.wd": None}])))
-    assert list(cfg.baseline_overrides.items()) == [("batch-size", 1_024), ("aug-type", "light"), ("opt.wd", None)]
+    cfg = StudyConfig(**field_kwargs(_make_study_config_dummy(baseline_overrides=[{"general.batch-size": 1_024}, {"general.aug-type": "light"}, {"opt.wd": None}])))
+    assert list(cfg.baseline_overrides.items()) == [("general.batch-size", 1_024), ("general.aug-type", "light"), ("opt.wd", None)]
 
 
 def test_study_config_hpo_coords_take_one_variable_per_entry() -> None:
@@ -1399,15 +1397,150 @@ def test_study_config_hpo_coords_take_one_variable_per_entry() -> None:
 def test_study_config_canonicalizes_override_keys() -> None:
     # a key written under a config file's stem is rewritten to its config.file alias (hardware.x -> hw.x) in
     # every override set, so the names, overrides.json and the alias / inert tables never see two spellings;
-    # keys under the alias, unaliased stems and train.yaml's fields pass through, as does an item's name
+    # keys under the alias and unaliased stems (general.yaml's among them) pass through, as does an item's name
     cfg = StudyConfig(**field_kwargs(_make_study_config_dummy(
-        baseline_overrides=[{"hardware.mixed-prec": True}, {"htarg.shuffle": False}, {"batch-size": 512}],
+        baseline_overrides=[{"hardware.mixed-prec": True}, {"htarg.shuffle": False}, {"general.batch-size": 512}],
         ablation_arms=[[{"optimizer.wd": 0.1, "model.arch.model-type": "siglip-vitb16", "name": "sig"}, {"opt.wd": 0.2}]],
         hpo_coords=[{"lr_schedule.init": [1.0e-5, 2.0e-5]}],
     )))
-    assert cfg.baseline_overrides == {"hw.mixed-prec": True, "htarg.shuffle": False, "batch-size": 512}
+    assert cfg.baseline_overrides == {"hw.mixed-prec": True, "htarg.shuffle": False, "general.batch-size": 512}
     assert cfg.ablation_arms == [[{"opt.wd": 0.1, "model.arch.model-type": "siglip-vitb16", "name": "sig"}, {"opt.wd": 0.2}]]
     assert cfg.hpo_coords == [{"lr.init": [1.0e-5, 2.0e-5]}]
+
+
+def test_load_camp_baseline_overrides_reads_the_campaigns_list_as_a_studys(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # config/campaigns/CAMP/_baseline_overrides.yaml holds a `baseline-overrides` list written as a study yaml's:
+    # read back as the same {key: value} mapping, keys in their cfg-key spelling, and held to the same rules
+    monkeypatch.setattr(config, "paths", {"config": tmp_path})
+    fpath = tmp_path / "campaigns" / "camp" / "_baseline_overrides.yaml"
+    fpath.parent.mkdir(parents=True)
+
+    fpath.write_text("baseline-overrides:\n  - hardware.mixed-prec: false\n  - general.batch-size: 512\n")
+    assert config.load_camp_baseline_overrides("camp") == {"hw.mixed-prec": False, "general.batch-size": 512}
+    fpath.write_text("baseline-overrides: []\n")
+    assert config.load_camp_baseline_overrides("camp") == {}
+    fpath.write_text("baseline-overrides:\n  - general.batch-size: [512, 1024]\n")
+    with pytest.raises(ValueError, match="baseline-overrides takes scalar values"):
+        config.load_camp_baseline_overrides("camp")
+
+
+def _snapshot(dev: bool = False) -> dict:
+    """A stand-in frozen config snapshot: `train`, and one section per other config file -- model_specific's and
+    dev's keys dot-paths of their own, as in the files -- with no baseline overrides on record."""
+    return {
+        "train": {"general": {"n-epochs": 1, "batch-size": 2}, "opt": {"wd": 0.1, "beta2": 0.9}, "lr": {"warmup": 0.1}, "split": {"split": "s"},
+                  "operational": {"dev": dev}},
+        "hardware": {"mixed-prec": True, "act-chkpt": True},
+        "htargs": {"kernel": "k0", "shuffle": False},
+        "reporting": {"logging": True, "eval": {"joint": False}},
+        "manifold_viz": {"n-seeds": 1},
+        "model_specific": {"clip": {"opt.wd": 0.2, "opt.beta2": 0.98}},
+        "dataset_specific": {"cub": {"general.n-epochs": 100}},
+        "dev": {"general.batch-size": 3, "lr.warmup": 0.0},
+        "baseline_overrides": {},
+    }
+
+
+def test_apply_baseline_overrides_sets_each_key_in_the_section_it_addresses() -> None:
+    # a baseline override reaches every config file the snapshot holds: general.yaml's fields and its sibling files'
+    # land in `train`, any other file's in its own section -- addressed under the file's stem or its alias, a field
+    # whose own name is a dot-path (model_specific's, dev's) included -- and nothing else moves. The set goes on
+    # record; the snapshot handed in is left as it was
+    snapshot = _snapshot()
+    overrides = {"general.n-epochs": 9, "opt.wd": 0.5, "hw.mixed-prec": False, "htarg.kernel": "k9", "reporting.eval.joint": True,
+                 "manifold_viz.n-seeds": 4, "model_specific.clip.opt.wd": 0.3, "dataset_specific.cub.general.n-epochs": 7, "dev.lr.warmup": 0.5}
+
+    out = config.apply_baseline_overrides(snapshot, overrides)
+
+    assert out == {
+        "train": {"general": {"n-epochs": 9, "batch-size": 2}, "opt": {"wd": 0.5, "beta2": 0.9}, "lr": {"warmup": 0.1}, "split": {"split": "s"},
+                  "operational": {"dev": False}},
+        "hardware": {"mixed-prec": False, "act-chkpt": True},
+        "htargs": {"kernel": "k9", "shuffle": False},
+        "reporting": {"logging": True, "eval": {"joint": True}},
+        "manifold_viz": {"n-seeds": 4},
+        "model_specific": {"clip": {"opt.wd": 0.3, "opt.beta2": 0.98}},
+        "dataset_specific": {"cub": {"general.n-epochs": 7}},
+        "dev": {"general.batch-size": 3, "lr.warmup": 0.5},
+        "baseline_overrides": overrides,
+    }
+    assert snapshot == _snapshot()
+    assert config.apply_baseline_overrides(snapshot, {"hardware.mixed-prec": False})["hardware"]["mixed-prec"] is False  # the stem, as the alias
+    assert config.apply_baseline_overrides(snapshot, {}) == snapshot
+
+
+def test_apply_baseline_overrides_reaches_only_declared_fields() -> None:
+    # an override replaces a declared field, whichever config file holds it: one that addresses none raises -- an
+    # undeclared field of any section, a sibling file's field left unprefixed, and the record of the overrides
+    # itself, which is no config file
+    for key in ("opt.l2-reg", "hw.mixed-precision", "htarg.kernels", "reporting.loging", "model_specific.clip.opt.momentum",
+                "dataset_specific.leps.general.n-epochs", "mixed-prec", "n-epochs", "baseline_overrides.general.n-epochs"):
+        with pytest.raises(ValueError, match=f"Unknown override key '{key}'"):
+            config.apply_baseline_overrides(_snapshot(), {key: 0})
+
+
+def test_apply_baseline_overrides_lays_a_studys_set_over_its_campaigns() -> None:
+    # a study's baseline overrides are laid over the snapshot its campaign's went into: where both set a param the
+    # study's value holds, and the record is the campaign's set with the study's laid over it -- every baseline
+    # override in play for the study's trials
+    camp = config.apply_baseline_overrides(_snapshot(), {"general.n-epochs": 9, "hw.mixed-prec": False})
+    study = config.apply_baseline_overrides(camp, {"general.n-epochs": 5, "reporting.logging": False})
+
+    assert (study["train"]["general"]["n-epochs"], study["hardware"]["mixed-prec"], study["reporting"]["logging"]) == (5, False, False)
+    assert study["baseline_overrides"] == {"general.n-epochs": 5, "hw.mixed-prec": False, "reporting.logging": False}
+    assert camp["baseline_overrides"] == {"general.n-epochs": 9, "hw.mixed-prec": False} and camp["train"]["general"]["n-epochs"] == 9
+
+
+def test_apply_baseline_overrides_leaves_the_dev_overrides_on_top() -> None:
+    # with operational.dev on, dev.yaml's overrides are laid over every trial's config (get_config_train): the
+    # snapshot shows a baseline override of a param they set the way the trial will see it -- dev's value, and the
+    # dev split -- while one they don't set holds. A baseline override that switches dev on brings them in too, and
+    # one of dev.yaml's own values goes into the fold; switching dev off over a snapshot they are folded into is
+    # refused, since they can't be folded out again
+    out = config.apply_baseline_overrides(_snapshot(dev=True), {"general.batch-size": 8, "general.n-epochs": 9})
+    assert (out["train"]["general"]["batch-size"], out["train"]["general"]["n-epochs"], out["train"]["split"]["split"]) == (3, 9, "dev")
+
+    out = config.apply_baseline_overrides(_snapshot(dev=False), {"operational.dev": True})
+    assert (out["train"]["general"]["batch-size"], out["train"]["lr"]["warmup"], out["train"]["split"]["split"]) == (3, 0.0, "dev")
+    out = config.apply_baseline_overrides(_snapshot(dev=False), {"general.batch-size": 8})
+    assert (out["train"]["general"]["batch-size"], out["train"]["split"]["split"]) == (8, "s")
+    out = config.apply_baseline_overrides(_snapshot(dev=True), {"dev.general.batch-size": 5})
+    assert out["train"]["general"]["batch-size"] == 5
+
+    with pytest.raises(ValueError, match="operational.dev can't be switched off by a baseline override"):
+        config.apply_baseline_overrides(_snapshot(dev=True), {"operational.dev": False})
+
+
+def test_apply_overrides_reaches_a_field_whose_own_name_is_a_dot_path() -> None:
+    # model_specific.yaml's and dev.yaml's keys are dot-paths themselves: a path names such a field by its whole
+    # name, under the section that holds it, while a nested field of the same spelling elsewhere is still walked to
+    base = {"clip": {"opt.wd": 0.2, "loss.crit": "xnce"}, "opt": {"wd": 0.1}}
+
+    out = apply_overrides(base, {"clip.opt.wd": 0.3, "opt.wd": 0.5})
+
+    assert out == {"clip": {"opt.wd": 0.3, "loss.crit": "xnce"}, "opt": {"wd": 0.5}}
+    with pytest.raises(ValueError, match=r"Unknown override key 'clip\.opt\.beta2': 'clip\.opt' is not a config field"):
+        apply_overrides(base, {"clip.opt.beta2": 0.9})
+
+
+def test_get_config_train_checks_baseline_overrides_for_inert_ones_with_the_arms_and_coords(monkeypatch: pytest.MonkeyPatch) -> None:
+    # the campaign's and the study's baseline overrides are part of the config a trial is built from already, so
+    # only their keys ride along (`baseline-overrides`) -- held to the rule the arm's and coord's are, against the
+    # config all four levels add up to: an htarg.kernel baseline override is never read under an arm that leaves no
+    # live phylo target, and is read under one that sets one. An override of a config file no inert rule covers
+    # (hardware, reporting) is never refused
+    patch_hw(monkeypatch)
+
+    def cfg_dict(targ: str) -> dict:
+        cfg_dict = make_train_config_dummy(loss=_full_loss_cfg(), loss1=_full_targ_cfg("mp"), loss2=_full_targ_cfg("phylo"))
+        cfg_dict["baseline-overrides"] = {"htarg.kernel": cfg_dict["htarg"]["kernel"], "hw.mixed-prec": True, "reporting.logging": False}
+        cfg_dict["_overrides"] = {"loss.loss1.targ": targ}
+        return cfg_dict
+
+    with pytest.raises(ValueError, match=r"inert override\(s\).*htarg\.kernel \(no live target is phylo\)") as excinfo:
+        get_config_train(cfg_dict("mp"))
+    assert not any(key in str(excinfo.value) for key in ("hw.mixed-prec", "reporting.logging", "loss.loss1.targ"))
+    assert get_config_train(cfg_dict("phylo")).loss["loss1"]["targ"] == "phylo"
 
 
 def test_train_config_rejects_chkpt_stop_out_of_range(monkeypatch: pytest.MonkeyPatch) -> None:

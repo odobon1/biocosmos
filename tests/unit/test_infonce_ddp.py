@@ -54,7 +54,7 @@ from tests.unit.test_chunked_loss_ddp import _free_port
 
 
 def cfg_infonce(lambda_=0.0, blend_type="targ", block=None, type_res="res", unitless=False, shared=True, clamp=False):
-    """The loss-level config (train.yaml's `loss` block, as InfoNCECriterion reads it); block-res
+    """The loss-level config (loss.yaml, as InfoNCECriterion reads it); block-res
     forbids class-imbalance and focal weighting (utils.config), so those sit at their off values."""
     return {
         "crit": "xnce", "sim": "cos",

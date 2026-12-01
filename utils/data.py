@@ -240,7 +240,7 @@ class EpochEncodingDistributedSampler(DistributedSampler):
         return (idx + epoch_offset for idx in super().__iter__())
 
 class ChainShuffleDistributedSampler(DistributedSampler):
-    """DistributedSampler for train sets smaller than cfg.chain_floor: batches are cut from ONE
+    """DistributedSampler for train sets smaller than cfg.general["chain-floor"]: batches are cut from ONE
     continuous stream of independently shuffled permutations of the dataset, decoupling epoch
     length (and max batch size) from dataset size. Epoch e yields the stream window
     [e * samps_per_pass, (e + 1) * samps_per_pass), so the permutation tail that doesn't fit one
@@ -594,7 +594,7 @@ def spawn_dataloader(
             shuffle=shuffle,
             drop_last=drop_last,
         )
-    SB = config.batch_size // dist.get_world_size()
+    SB = config.general["batch-size"] // dist.get_world_size()
     dataloader = DataLoader(
         dataset,
         batch_size=SB,

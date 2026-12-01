@@ -37,10 +37,10 @@ _GROUPS_OFF = ("native-macro", "joint")
 
 def _set_study(monkeypatch, active=True, **spec) -> None:
     """Point the runner's study-yaml read (_load_study_config) at `spec` -- what config/campaigns/CAMP/STUDY.yaml would
-    hold (StudyConfig's fields). The runner re-reads the yaml before every trial, so calling this
-    again -- between launches, or from inside a fake trial subprocess -- edits the study the way saving the
-    file would."""
-    cfg = StudyConfig(active=active, baseline_overrides=[], **spec)
+    hold (StudyConfig's fields; no baseline-overrides unless `spec` gives some). The runner re-reads the yaml
+    before every trial, so calling this again -- between launches, or from inside a fake trial subprocess -- edits
+    the study the way saving the file would."""
+    cfg = StudyConfig(**{"active": active, "baseline_overrides": [], **spec})
     monkeypatch.setattr(cr, "_load_study_config", lambda camp_name, study_name: cfg)
 
 
@@ -94,7 +94,7 @@ def _setup_completing_study(tmp_path, monkeypatch) -> list:
         "loss": {"crit": "bce", "sim": "cos", "loss1": {"targ": "sp"}},
         "operational": {"dev": False, "del-base-eval-cache": None},
     }
-    monkeypatch.setattr(cr, "_load_or_create_campaign_config", lambda camp_name: {
+    monkeypatch.setattr(cr, "_load_or_build_campaign_config", lambda camp_name: {
         "train": baseline,
         "hardware": {"max-retries": 2, "use-img-cache": False},
         "manifold_viz": {"gif": {"frame-dur": {"short": 1500, "long": 3000}}},
@@ -104,6 +104,7 @@ def _setup_completing_study(tmp_path, monkeypatch) -> list:
         "htargs": {"kernel": "bm", "exp": {"beta": 1.0}, "shuffle": False},
         "aliases": load_aliases_config_dict(),
         "dataset_specific": {},
+        "baseline_overrides": {},
     })
     monkeypatch.setattr(cr, "_spawn_render", lambda *a, **k: None)
 
@@ -120,96 +121,152 @@ def _setup_completing_study(tmp_path, monkeypatch) -> list:
     return scheduled
 
 
-def test_load_or_create_campaign_config_reuses_existing_file(tmp_path, monkeypatch) -> None:
+def test_load_or_build_campaign_config_reads_the_frozen_file_once_there_is_one(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache"})
 
     train_a = {"campaign": "dev", "study": "dev", "split": {"split": "main7"}, "operational": {"dev": False}}
     hw_a = {"mixed-prec": True, "prefetch-factor": 4}
     mviz_a = {"tsne": {"perplexity": 30, "n-iter": 1000}}
     ms_a = {"siglip": {"wd": 0.0, "beta2": 0.95}, "clip": {"wd": 0.2, "beta2": 0.98}}
-    ds_a = {"cub": {"n-epochs": 100}, "leps": {"n-epochs": 20}}
+    ds_a = {"cub": {"general.n-epochs": 100}, "leps": {"general.n-epochs": 20}}
     rep_a = {"logging": True}
-    dev_a = {"n-epochs": 1}
+    dev_a = {"general.n-epochs": 1}
     ht_a = {"kernel": "bm"}
     # param-value / universal-value keys are override VALUES (floats/ints/bools/null) -- the reload must
     # hand them back with their types intact (utils.config.freeze_aliases / thaw_aliases), not json-stringified
     al_a = {"config": {"param": {"a": "A"},
-                       "param-value": {"lr.init": {6.0e-5: "6e-5"}, "batch-size": {2_048: "2k"}},
+                       "param-value": {"lr.init": {6.0e-5: "6e-5"}, "general.batch-size": {2_048: "2k"}},
                        "universal-value": {True: "T", False: "F", None: "N"}}}
 
     train_b = {"campaign": "changed", "study": "changed", "split": {"split": "dev"}, "operational": {"dev": False}}
     hw_b = {"mixed-prec": False, "prefetch-factor": 2}
     mviz_b = {"tsne": {"perplexity": 5, "n-iter": 250}}
     ms_b = {"siglip": {"wd": 0.1, "beta2": 0.5}, "clip": {"wd": 0.3, "beta2": 0.7}}
-    ds_b = {"cub": {"n-epochs": 5}, "leps": {"n-epochs": 2}}
+    ds_b = {"cub": {"general.n-epochs": 5}, "leps": {"general.n-epochs": 2}}
     rep_b = {"logging": False}
-    dev_b = {"n-epochs": 2}
+    dev_b = {"general.n-epochs": 2}
     ht_b = {"kernel": "ou"}
     al_b = {"config": {"param": {"b": "B"}, "param-value": {}, "universal-value": {}}}
 
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name: {})
     monkeypatch.setattr(cr, "load_train_config_dict", lambda: train_a)
     monkeypatch.setattr(cr, "load_hardware_config_dict", lambda: hw_a)
-    monkeypatch.setattr(cr, "load_manifold_viz_trial_config_dict", lambda: mviz_a)
+    monkeypatch.setattr(cr, "load_manifold_viz_config_dict", lambda: mviz_a)
     monkeypatch.setattr(cr, "load_model_specific_config_dict", lambda: ms_a)
     monkeypatch.setattr(cr, "load_dataset_specific_config_dict", lambda: ds_a)
     monkeypatch.setattr(cr, "load_reporting_config_dict", lambda: rep_a)
     monkeypatch.setattr(cr, "load_dev_config_dict", lambda: dev_a)
     monkeypatch.setattr(cr, "load_htargs_config_dict", lambda: ht_a)
     monkeypatch.setattr(cr, "load_aliases_config_dict", lambda: al_a)
-    out_first = cr._load_or_create_campaign_config(_CAMP)
+    out_first = cr._load_or_build_campaign_config(_CAMP)
+    assert not (tmp_path / _CAMP).exists()  # built, not written: freezing is a step of its own (a launch's, once validated)
+    cr._freeze_snapshot(out_first, cr._fpath_camp_config(_CAMP))
 
     monkeypatch.setattr(cr, "load_train_config_dict", lambda: train_b)
     monkeypatch.setattr(cr, "load_hardware_config_dict", lambda: hw_b)
-    monkeypatch.setattr(cr, "load_manifold_viz_trial_config_dict", lambda: mviz_b)
+    monkeypatch.setattr(cr, "load_manifold_viz_config_dict", lambda: mviz_b)
     monkeypatch.setattr(cr, "load_model_specific_config_dict", lambda: ms_b)
     monkeypatch.setattr(cr, "load_dataset_specific_config_dict", lambda: ds_b)
     monkeypatch.setattr(cr, "load_reporting_config_dict", lambda: rep_b)
     monkeypatch.setattr(cr, "load_dev_config_dict", lambda: dev_b)
     monkeypatch.setattr(cr, "load_htargs_config_dict", lambda: ht_b)
     monkeypatch.setattr(cr, "load_aliases_config_dict", lambda: al_b)
-    out_second = cr._load_or_create_campaign_config(_CAMP)
+    out_second = cr._load_or_build_campaign_config(_CAMP)
 
-    # the eight sources are bundled into one snapshot and frozen on first launch
+    # the eight sources are bundled into one snapshot: read back from disk once it is frozen, whatever the files hold by then
     expected = {"train": train_a, "hardware": hw_a, "manifold_viz": mviz_a, "model_specific": ms_a, "dataset_specific": ds_a,
                 "reporting": rep_a, "dev": dev_a,
-                "htargs": ht_a, "aliases": al_a}
+                "htargs": ht_a, "aliases": al_a, "baseline_overrides": {}}
     assert out_first == expected
     assert out_second == expected
-    assert (tmp_path / _CAMP / "cfg_baseline.json").exists()  # one snapshot, at the campaign root: its studies share it
+    assert (tmp_path / _CAMP / "camp_baseline_config.json").exists()  # the campaign's snapshot, at its root: its studies' are cut from it
     assert not (tmp_path / _CAMP / "_study").exists()
 
 
-def test_load_or_create_campaign_config_keeps_unresolved_nulls(tmp_path, monkeypatch) -> None:
+def _stub_config_files(monkeypatch, train: dict, hardware: dict, htargs: dict, manifold_viz: dict | None = None) -> None:
+    """Stand in for the config files a campaign's snapshot is bundled from (_load_or_build_campaign_config): train,
+    hardware, htargs and manifold_viz as given, reporting the stub eval toggles, the rest empty."""
+    for loader, contents in (("load_train_config_dict", train), ("load_hardware_config_dict", hardware),
+                             ("load_htargs_config_dict", htargs), ("load_dev_config_dict", {}),
+                             ("load_manifold_viz_config_dict", manifold_viz or {}), ("load_model_specific_config_dict", {}),
+                             ("load_dataset_specific_config_dict", {}), ("load_reporting_config_dict", {"eval": _EVAL_TOGGLES}),
+                             ("load_aliases_config_dict", load_aliases_config_dict())):
+        monkeypatch.setattr(cr, loader, lambda contents=contents: contents)
+
+
+def test_load_or_build_campaign_config_lays_the_campaigns_baseline_overrides_over_the_config_files(tmp_path, monkeypatch) -> None:
+    # config/campaigns/CAMP/_baseline_overrides.yaml moves the campaign off the config files' values: each override
+    # lands in the snapshot section its key addresses -- general.yaml's fields and its sibling files' in `train`, any
+    # other config file's in its own (hw.* in `hardware`, htarg.* in `htargs`, reporting.*, manifold_viz.*) --
+    # everything else is the files', and the set is put on record. The result is what is frozen: an edit of the
+    # overrides after that reaches the campaign no more than an edit of the files does
+    monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache"})
+    _stub_config_files(monkeypatch,
+                       train={"general": {"n-epochs": 1, "batch-size": 2}, "loss": {"crit": "a", "sim": "b"}, "operational": {"dev": False}},
+                       hardware={"mixed-prec": True, "act-chkpt": True}, htargs={"kernel": "k0", "shuffle": False},
+                       manifold_viz={"n-seeds": 1, "tsne": {"perplexity": 30}})
+    overrides = {"general.n-epochs": 9, "loss.crit": "z", "hw.mixed-prec": False, "htarg.kernel": "k9",
+                 "reporting.eval.joint": not _EVAL_TOGGLES["joint"], "manifold_viz.tsne.perplexity": 5}
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name: overrides)
+
+    snapshot = cr._load_or_build_campaign_config(_CAMP)
+
+    assert snapshot["train"] == {"general": {"n-epochs": 9, "batch-size": 2}, "loss": {"crit": "z", "sim": "b"}, "operational": {"dev": False}}
+    assert snapshot["hardware"] == {"mixed-prec": False, "act-chkpt": True}
+    assert snapshot["htargs"] == {"kernel": "k9", "shuffle": False}
+    assert snapshot["reporting"] == {"eval": {**_EVAL_TOGGLES, "joint": not _EVAL_TOGGLES["joint"]}}
+    assert snapshot["manifold_viz"] == {"n-seeds": 1, "tsne": {"perplexity": 5}}
+    assert snapshot["baseline_overrides"] == overrides
+
+    cr._freeze_snapshot(snapshot, cr._fpath_camp_config(_CAMP))
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name: {"general.n-epochs": 5})  # the yaml moves on
+    assert cr._load_or_build_campaign_config(_CAMP) == snapshot
+    assert cr._load_or_build_campaign_config("grp_other")["train"]["general"]["n-epochs"] == 5  # another campaign reads its own
+
+
+def test_load_or_build_campaign_config_refuses_a_baseline_override_of_no_config_field(tmp_path, monkeypatch) -> None:
+    # an override replaces a declared field, as an arm's or a coord's does: a key that addresses none raises, and
+    # nothing is frozen -- the campaign can be launched again once the yaml is fixed
+    monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache"})
+    _stub_config_files(monkeypatch, train={"general": {"n-epochs": 1}, "operational": {"dev": False}}, hardware={"mixed-prec": True}, htargs={"kernel": "k0"})
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name: {"hw.mixed-precision": False})
+
+    with pytest.raises(ValueError, match="Unknown override key 'hw.mixed-precision'"):
+        cr._load_or_build_campaign_config(_CAMP)
+    assert not (tmp_path / _CAMP).exists()
+
+
+def test_load_or_build_campaign_config_keeps_unresolved_nulls(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache"})
 
     train_cfg = {
         "campaign": "dev",
         "study": "dev",
         "operational": {"dev": False},
-        "n-epochs": None,
-        "n-chkpts": None,
+        "general": {"n-epochs": None, "n-chkpts": None},
         "model": {"arch": {"model-type": "siglip-vitb16"}},
         "opt": {"wd": None, "beta2": None},
     }
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name: {})
     monkeypatch.setattr(cr, "load_train_config_dict", lambda: train_cfg)
     monkeypatch.setattr(cr, "load_hardware_config_dict", lambda: {"max-retries": 2, "use-img-cache": False})
-    monkeypatch.setattr(cr, "load_manifold_viz_trial_config_dict", lambda: {})
+    monkeypatch.setattr(cr, "load_manifold_viz_config_dict", lambda: {})
     monkeypatch.setattr(cr, "load_model_specific_config_dict", lambda: {"siglip": {"wd": 0.0, "beta2": 0.95}})
-    monkeypatch.setattr(cr, "load_dataset_specific_config_dict", lambda: {"cub": {"n-epochs": 100, "n-chkpts": 50}})
+    monkeypatch.setattr(cr, "load_dataset_specific_config_dict", lambda: {"cub": {"general.n-epochs": 100, "general.n-chkpts": 50}})
     monkeypatch.setattr(cr, "load_reporting_config_dict", lambda: {})
     monkeypatch.setattr(cr, "load_dev_config_dict", lambda: {})
     monkeypatch.setattr(cr, "load_htargs_config_dict", lambda: {})
     monkeypatch.setattr(cr, "load_aliases_config_dict", lambda: {"config": {"param-value": {}, "universal-value": {}}})
 
-    snapshot = cr._load_or_create_campaign_config(_CAMP)
+    snapshot = cr._load_or_build_campaign_config(_CAMP)
 
     # model-family and dataset-specific defaults are NOT resolved into the train snapshot -- they stay
     # null so a per-arm/coord model.arch.model-type override / the trial's dataset can pick up the matching
     # value per trial (resolution happens in the trial, from the model_specific/dataset_specific snapshots).
     assert snapshot["train"]["opt"]["wd"] is None
     assert snapshot["train"]["opt"]["beta2"] is None
-    assert snapshot["train"]["n-epochs"] is None
-    assert snapshot["train"]["n-chkpts"] is None
+    assert snapshot["train"]["general"]["n-epochs"] is None
+    assert snapshot["train"]["general"]["n-chkpts"] is None
 
 
 def _stub_campaign_config(monkeypatch, hardware=None, manifold_viz=None, train_extra=None) -> dict:
@@ -226,7 +283,7 @@ def _stub_campaign_config(monkeypatch, hardware=None, manifold_viz=None, train_e
         "operational": {"dev": False, "del-base-eval-cache": None},
         **(train_extra or {}),
     }
-    monkeypatch.setattr(cr, "_load_or_create_campaign_config", lambda camp_name: {
+    monkeypatch.setattr(cr, "_load_or_build_campaign_config", lambda camp_name: {
         "train": baseline,
         "hardware": hardware or {"max-retries": 2, "use-img-cache": False},
         "manifold_viz": manifold_viz or {"gif": {"frame-dur": {"short": 1500, "long": 3000}}},
@@ -236,6 +293,7 @@ def _stub_campaign_config(monkeypatch, hardware=None, manifold_viz=None, train_e
         "htargs": {"kernel": "bm", "exp": {"beta": 1.0}, "shuffle": False},
         "aliases": load_aliases_config_dict(),
         "dataset_specific": {},
+        "baseline_overrides": {},
     })
     monkeypatch.setattr(cr, "_spawn_render", lambda *a, **k: None)
     return baseline
@@ -336,7 +394,7 @@ def test_run_study_writes_split_overrides(tmp_path, monkeypatch) -> None:
     fpath = tmp_path / _CAMP / "_study" / "cmp_c" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "LR--2e-5" / "overrides.json"
     assert fpath.exists()
     with open(fpath) as f:
-        assert json.load(f) == {"arm": {"loss.loss1.targ": "sp"}, "coord": {"lr.init": 2.0e-5}, "baseline": {}}
+        assert json.load(f) == {"arm": {"loss.loss1.targ": "sp"}, "coord": {"lr.init": 2.0e-5}}
     # the trial itself gets the merged set
     assert scheduled == [{"loss.loss1.targ": "sp", "lr.init": 2.0e-5}]
 
@@ -344,7 +402,7 @@ def test_run_study_writes_split_overrides(tmp_path, monkeypatch) -> None:
 def test_write_overrides_keeps_declaration_order(tmp_path) -> None:
     # each side's keys land in the order the study yaml declares them (the payload order _expand_combo_groups /
     # _expand_hpo_coords build), not sorted
-    cr._write_overrides(tmp_path, {"loss.loss1.targ": "sp"}, {"lr.init": 2.0e-5, "loss.logits.scale.init": 4}, {})
+    cr._write_overrides(tmp_path, {"loss.loss1.targ": "sp"}, {"lr.init": 2.0e-5, "loss.logits.scale.init": 4})
 
     assert list(json.loads((tmp_path / "overrides.json").read_text())["coord"]) == ["lr.init", "loss.logits.scale.init"]
 
@@ -787,17 +845,18 @@ def test_run_study_del_base_eval_cache_campaign_survives_the_campaigns_other_stu
 
 def test_run_study_freezes_the_config_once_per_campaign(tmp_path, monkeypatch) -> None:
     # the config is frozen at the CAMPAIGN's launch -- the first launch of any of its studies -- into
-    # CAMP/cfg_baseline.json, which every study of the campaign reads from then on: one launched (or added) after
-    # the live config/trial yamls have moved on still trains under the campaign's snapshot. Another campaign
-    # freezes its own
-    real_loader = cr._load_or_create_campaign_config
+    # CAMP/camp_baseline_config.json, which every study of the campaign cuts its own snapshot from from then on: one
+    # launched (or added) after the live config yamls have moved on still trains under the campaign's
+    # snapshot. Another campaign freezes its own
+    real_loader = cr._load_or_build_campaign_config
     _setup_completing_study(tmp_path, monkeypatch)
-    live = cr._load_or_create_campaign_config(_CAMP)  # the stand-in snapshot: here, what the live yamls hold
-    monkeypatch.setattr(cr, "_load_or_create_campaign_config", real_loader)
+    live = cr._load_or_build_campaign_config(_CAMP)  # the stand-in snapshot: here, what the live yamls hold
+    monkeypatch.setattr(cr, "_load_or_build_campaign_config", real_loader)
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name: {})
 
     def _live_config(n_epochs: int) -> None:
-        monkeypatch.setattr(cr, "load_train_config_dict", lambda: {**live["train"], "n-epochs": n_epochs})
-        for key, loader in (("hardware", "load_hardware_config_dict"), ("manifold_viz", "load_manifold_viz_trial_config_dict"),
+        monkeypatch.setattr(cr, "load_train_config_dict", lambda: {**live["train"], "general": {"n-epochs": n_epochs}})
+        for key, loader in (("hardware", "load_hardware_config_dict"), ("manifold_viz", "load_manifold_viz_config_dict"),
                             ("model_specific", "load_model_specific_config_dict"), ("dataset_specific", "load_dataset_specific_config_dict"),
                             ("reporting", "load_reporting_config_dict"),
                             ("dev", "load_dev_config_dict"), ("htargs", "load_htargs_config_dict"), ("aliases", "load_aliases_config_dict")):
@@ -806,7 +865,7 @@ def test_run_study_freezes_the_config_once_per_campaign(tmp_path, monkeypatch) -
     fake_ok, trained_under = cr._run_trial_subprocess, []
 
     def _record(cfg_dict: dict, spare_render_pid=None):
-        trained_under.append((cfg_dict["campaign"], cfg_dict["study"], cfg_dict["n-epochs"]))
+        trained_under.append((cfg_dict["campaign"], cfg_dict["study"], cfg_dict["general"]["n-epochs"]))
         fake_ok(cfg_dict, spare_render_pid)
 
     monkeypatch.setattr(cr, "_run_trial_subprocess", _record)
@@ -819,9 +878,77 @@ def test_run_study_freezes_the_config_once_per_campaign(tmp_path, monkeypatch) -
     cr.run_study("grp_other", "cmp_frozen_one", None)
 
     assert trained_under == [(_CAMP, "cmp_frozen_one", 5), (_CAMP, "cmp_frozen_two", 5), ("grp_other", "cmp_frozen_one", 9)]
-    assert json.loads((tmp_path / _CAMP / "cfg_baseline.json").read_text())["train"]["n-epochs"] == 5
-    assert json.loads((tmp_path / "grp_other" / "cfg_baseline.json").read_text())["train"]["n-epochs"] == 9
-    assert not list(tmp_path.glob("*/_study/*/cfg_baseline.json"))  # the campaign's alone: no study holds one
+    assert json.loads((tmp_path / _CAMP / "camp_baseline_config.json").read_text())["train"]["general"]["n-epochs"] == 5
+    assert json.loads((tmp_path / "grp_other" / "camp_baseline_config.json").read_text())["train"]["general"]["n-epochs"] == 9
+    # each study's own snapshot is its campaign's, whatever the live yamls read when it was launched
+    study_snapshots = {fpath.relative_to(tmp_path).parts[::2]: json.loads(fpath.read_text())["train"]["general"]["n-epochs"]
+                       for fpath in tmp_path.glob("*/_study/*/study_baseline_config.json")}
+    assert study_snapshots == {(_CAMP, "cmp_frozen_one"): 5, (_CAMP, "cmp_frozen_two"): 5, ("grp_other", "cmp_frozen_one"): 9}
+
+
+def test_run_study_study_level_overrides_take_priority_over_the_campaigns(tmp_path, monkeypatch) -> None:
+    # one param per override level, each also set by the campaign's baseline overrides (config/campaigns/CAMP/
+    # _baseline_overrides.yaml): where a study sets the param too -- in its baseline-overrides, an arm or a coord --
+    # the study's value is the trial's; the campaign's holds only where no study-level override reaches. The
+    # campaign's overrides are frozen into CAMP/camp_baseline_config.json, the study's baseline-overrides on top of
+    # them into STUDY/study_baseline_config.json; the arm's and coord's stay per trial (overrides.json)
+    real_loader = cr._load_or_build_campaign_config
+    _setup_completing_study(tmp_path, monkeypatch)
+    monkeypatch.setattr(cr, "_load_or_build_campaign_config", real_loader)
+    levels = {level: f"general.p-{level}" for level in ("camp", "base", "arm", "coord")}  # level -> the param it sets
+    get = lambda cfg, param: cfg["general"][param.removeprefix("general.")]
+    _stub_config_files(monkeypatch, train={"general": {param.removeprefix("general."): "file" for param in levels.values()},
+                                           "operational": {"dev": False, "del-base-eval-cache": None}},
+                       hardware={"max-retries": 2, "use-img-cache": False}, htargs={})
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name: {param: "camp" for param in levels.values()})
+    fake_ok, trained_under = cr._run_trial_subprocess, []
+
+    def _record(cfg_dict: dict, spare_render_pid=None):
+        trained_under.append({level: get(cfg_dict, param) for level, param in levels.items()})
+        fake_ok(cfg_dict, spare_render_pid)
+
+    monkeypatch.setattr(cr, "_run_trial_subprocess", _record)
+    _set_study(monkeypatch, n_trials_screen=1, n_trials_refine=None, trainval=False, datasets=("cub",),
+               baseline_overrides=[{levels["base"]: "base"}], ablation_arms=[[{levels["arm"]: "arm", "name": "a"}]],
+               hpo_coords=[{levels["coord"]: ["coord"]}])
+    cr.run_study(_CAMP, "cmp_priority", None)
+
+    assert trained_under == [{"camp": "camp", "base": "base", "arm": "arm", "coord": "coord"}]
+    frozen = lambda fpath: {level: get(json.loads(fpath.read_text())["train"], param) for level, param in levels.items()}
+    assert frozen(tmp_path / _CAMP / "camp_baseline_config.json") == {level: "camp" for level in levels}
+    dpath_study = tmp_path / _CAMP / "_study" / "cmp_priority"
+    assert frozen(dpath_study / "study_baseline_config.json") == {"camp": "camp", "base": "base", "arm": "camp", "coord": "camp"}
+    record = lambda fpath: json.loads(fpath.read_text())["baseline_overrides"]  # the campaign's, the study's laid over them
+    assert record(tmp_path / _CAMP / "camp_baseline_config.json") == {param: "camp" for param in levels.values()}
+    assert record(dpath_study / "study_baseline_config.json") == {**{param: "camp" for param in levels.values()}, levels["base"]: "base"}
+    (fpath_overrides,) = dpath_study.glob("_phase/screen/_dataset/cub/_arm/a/_coord/*/overrides.json")
+    assert json.loads(fpath_overrides.read_text()) == {"arm": {levels["arm"]: "arm"}, "coord": {levels["coord"]: "coord"}}
+
+
+def test_run_study_freezes_the_studys_baseline_overrides_at_its_first_launch(tmp_path, monkeypatch) -> None:
+    # a study's baseline-overrides go into STUDY/study_baseline_config.json at its first launch, and every trial of
+    # the study is built from that file: baseline-overrides edited in the yaml afterwards -- while it runs or before
+    # a relaunch -- reach neither the trials added since nor the file. Another study of the campaign freezes its own
+    _setup_completing_study(tmp_path, monkeypatch)
+    fake_ok, trained_under = cr._run_trial_subprocess, []
+
+    def _record(cfg_dict: dict, spare_render_pid=None):
+        trained_under.append((cfg_dict["study"], cfg_dict["seed"], cfg_dict["loss"]["sim"]))
+        fake_ok(cfg_dict, spare_render_pid)
+
+    monkeypatch.setattr(cr, "_run_trial_subprocess", _record)
+    study = dict(n_trials_refine=None, trainval=False, datasets=("cub",), ablation_arms=_ARM_SP, hpo_coords=_BASE_COORD)
+
+    _set_study(monkeypatch, n_trials_screen=1, baseline_overrides=[{"loss.sim": "first"}], **study)
+    cr.run_study(_CAMP, "cmp_base_one", None)
+    _set_study(monkeypatch, n_trials_screen=2, baseline_overrides=[{"loss.sim": "edited"}], **study)  # a seed added, the baseline edited
+    cr.run_study(_CAMP, "cmp_base_one", None)
+    cr.run_study(_CAMP, "cmp_base_two", None)
+
+    assert trained_under == [("cmp_base_one", 42, "first"), ("cmp_base_one", 43, "first"),
+                             ("cmp_base_two", 42, "edited"), ("cmp_base_two", 43, "edited")]
+    frozen = lambda study_name: json.loads((tmp_path / _CAMP / "_study" / study_name / "study_baseline_config.json").read_text())["train"]["loss"]["sim"]
+    assert (frozen("cmp_base_one"), frozen("cmp_base_two")) == ("first", "edited")
 
 
 def test_run_study_del_base_eval_cache_trial_deletes_before_each_trial(tmp_path, monkeypatch) -> None:
@@ -937,7 +1064,7 @@ def test_run_study_invalid_config_fails_at_kickoff(tmp_path, monkeypatch) -> Non
 
     def _fake_get_config_train(cfg_dict):
         if cfg_dict["arm"] == "bad":
-            raise ValueError("batch-size (1024) must be an exact multiple of world_size (2) x hardware.loss-chunk-size (1024)")
+            raise ValueError("general.batch-size (1024) must be an exact multiple of world_size (2) x hardware.loss-chunk-size (1024)")
 
     monkeypatch.setattr(cr, "get_config_train", _fake_get_config_train)
 
@@ -1410,11 +1537,11 @@ def test_expand_hpo_coords_crosses_the_variables_into_a_full_grid() -> None:
     # Cartesian product, the first-listed variable varying slowest, each named by its (aliased) 'key--value' pairs in
     # the yaml's order -- floats reading like the YAML that declared them (7e-06 -> '7.0e-6') -- and carrying its
     # overrides in that order too. A one-value variable is pinned: in every coord's name and overrides
-    coords = cr._expand_hpo_coords([{"lr.init": [7.0e-6, 2.0e-4]}, {"loss.logits.scale.init": [10.0, 100.0]}, {"batch-size": [2048]}])
+    coords = cr._expand_hpo_coords([{"lr.init": [7.0e-6, 2.0e-4]}, {"loss.logits.scale.init": [10.0, 100.0]}, {"general.batch-size": [2048]}])
     assert [name for name, _ in coords] == [
         "LR--7.0e-6_Alpha--10.0_BS--2k", "LR--7.0e-6_Alpha--100.0_BS--2k", "LR--2e-4_Alpha--10.0_BS--2k", "LR--2e-4_Alpha--100.0_BS--2k",
     ]
-    assert list(dict(coords)["LR--2e-4_Alpha--100.0_BS--2k"].items()) == [("lr.init", 2.0e-4), ("loss.logits.scale.init", 100.0), ("batch-size", 2048)]
+    assert list(dict(coords)["LR--2e-4_Alpha--100.0_BS--2k"].items()) == [("lr.init", 2.0e-4), ("loss.logits.scale.init", 100.0), ("general.batch-size", 2048)]
     assert cr._expand_hpo_coords([{"loss.sim": ["cos", "geo"]}]) == [("loss.sim--cos", {"loss.sim": "cos"}), ("loss.sim--geo", {"loss.sim": "geo"})]
 
 
@@ -1476,7 +1603,7 @@ def test_expand_combo_groups_universal_value_aliases() -> None:
     members = cr._expand_combo_groups(
         [
             [
-                {"htarg.shuffle": True, "chain-floor": None},
+                {"htarg.shuffle": True, "general.chain-floor": None},
                 {"htarg.shuffle": False},
                 {"loss.blend.lambda": 0.0},
                 {"loss.blend.lambda": 1.0},
@@ -1485,7 +1612,7 @@ def test_expand_combo_groups_universal_value_aliases() -> None:
         "ablation-arms",
     )
     assert [name for name, _ in members] == [
-        "htarg.shuffle--T_chain-floor--N",
+        "htarg.shuffle--T_general.chain-floor--N",
         "htarg.shuffle--F",
         "Lambda--0.0",
         "Lambda--1.0",
@@ -1498,17 +1625,17 @@ def test_expand_combo_groups_combo_list_expands_item_and_appends_to_name() -> No
     members = cr._expand_combo_groups(
         [
             [
-                {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch-size": [1024, 2048], "name": "hp"},
-                {"loss.loss1.targ": "mp", "batch-size": [1024, 2048], "name": "mp"},
+                {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "general.batch-size": [1024, 2048], "name": "hp"},
+                {"loss.loss1.targ": "mp", "general.batch-size": [1024, 2048], "name": "mp"},
             ]
         ],
         "ablation-arms",
     )
     assert members == [
-        ("hp_BS--1k", {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch-size": 1024}),
-        ("hp_BS--2k", {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch-size": 2048}),
-        ("mp_BS--1k", {"loss.loss1.targ": "mp", "batch-size": 1024}),
-        ("mp_BS--2k", {"loss.loss1.targ": "mp", "batch-size": 2048}),
+        ("hp_BS--1k", {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "general.batch-size": 1024}),
+        ("hp_BS--2k", {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "general.batch-size": 2048}),
+        ("mp_BS--1k", {"loss.loss1.targ": "mp", "general.batch-size": 1024}),
+        ("mp_BS--2k", {"loss.loss1.targ": "mp", "general.batch-size": 2048}),
     ]
 
 
@@ -1538,7 +1665,7 @@ def test_expand_combo_groups_multiple_combo_lists_cross_within_item() -> None:
     members = cr._expand_combo_groups(
         [
             [
-                {"loss.blend.lambda": 0.3, "batch-size": [1024, 2048], "lr.init": [7.0e-6, 2.0e-4], "name": "hp"},
+                {"loss.blend.lambda": 0.3, "general.batch-size": [1024, 2048], "lr.init": [7.0e-6, 2.0e-4], "name": "hp"},
             ]
         ],
         "ablation-arms",
@@ -1549,15 +1676,15 @@ def test_expand_combo_groups_multiple_combo_lists_cross_within_item() -> None:
         "hp_BS--2k_LR--7.0e-6",
         "hp_BS--2k_LR--2e-4",
     ]
-    assert dict(members)["hp_BS--2k_LR--2e-4"] == {"loss.blend.lambda": 0.3, "batch-size": 2048, "lr.init": 2.0e-4}
+    assert dict(members)["hp_BS--2k_LR--2e-4"] == {"loss.blend.lambda": 0.3, "general.batch-size": 2048, "lr.init": 2.0e-4}
 
 
 def test_expand_combo_groups_combo_list_in_unnamed_item_folds_into_derived_name() -> None:
     # in an unnamed item the expanded value is named like any other override, in declared position
-    members = cr._expand_combo_groups([[{"loss.loss1.targ": "mp", "batch-size": [1024, 2048]}]], "ablation-arms")
+    members = cr._expand_combo_groups([[{"loss.loss1.targ": "mp", "general.batch-size": [1024, 2048]}]], "ablation-arms")
     assert members == [
-        ("Targ--MP_BS--1k", {"loss.loss1.targ": "mp", "batch-size": 1024}),
-        ("Targ--MP_BS--2k", {"loss.loss1.targ": "mp", "batch-size": 2048}),
+        ("Targ--MP_BS--1k", {"loss.loss1.targ": "mp", "general.batch-size": 1024}),
+        ("Targ--MP_BS--2k", {"loss.loss1.targ": "mp", "general.batch-size": 2048}),
     ]
 
 
@@ -1570,8 +1697,8 @@ def test_expand_combo_groups_derived_and_explicit_names_join_across_combo_groups
                 {"loss.loss1.targ": "mp"},
             ],
             [
-                {"batch-size": 2048, "name": "2k"},
-                {"batch-size": 1024},
+                {"general.batch-size": 2048, "name": "2k"},
+                {"general.batch-size": 1024},
             ],
         ],
         "ablation-arms",
@@ -1579,10 +1706,10 @@ def test_expand_combo_groups_derived_and_explicit_names_join_across_combo_groups
 
     assert len(members) == 4
     assert dict(members) == {
-        "hp_2k": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch-size": 2048},
-        "hp_BS--1k": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch-size": 1024},
-        "Targ--MP_2k": {"loss.loss1.targ": "mp", "batch-size": 2048},
-        "Targ--MP_BS--1k": {"loss.loss1.targ": "mp", "batch-size": 1024},
+        "hp_2k": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "general.batch-size": 2048},
+        "hp_BS--1k": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "general.batch-size": 1024},
+        "Targ--MP_2k": {"loss.loss1.targ": "mp", "general.batch-size": 2048},
+        "Targ--MP_BS--1k": {"loss.loss1.targ": "mp", "general.batch-size": 1024},
     }
 
 
@@ -1595,8 +1722,8 @@ def test_expand_combo_groups_cartesian_product_merges_and_joins_names() -> None:
                 {"loss.loss1.targ": "mp", "name": "mp"},
             ],
             [
-                {"batch-size": 2048, "name": "2k"},
-                {"batch-size": 1024, "name": "1k"},
+                {"general.batch-size": 2048, "name": "2k"},
+                {"general.batch-size": 1024, "name": "1k"},
             ],
         ],
         "ablation-arms",
@@ -1604,10 +1731,10 @@ def test_expand_combo_groups_cartesian_product_merges_and_joins_names() -> None:
 
     assert len(members) == 4
     assert dict(members) == {
-        "hp_2k": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch-size": 2048},
-        "hp_1k": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "batch-size": 1024},
-        "mp_2k": {"loss.loss1.targ": "mp", "batch-size": 2048},
-        "mp_1k": {"loss.loss1.targ": "mp", "batch-size": 1024},
+        "hp_2k": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "general.batch-size": 2048},
+        "hp_1k": {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo", "general.batch-size": 1024},
+        "mp_2k": {"loss.loss1.targ": "mp", "general.batch-size": 2048},
+        "mp_1k": {"loss.loss1.targ": "mp", "general.batch-size": 1024},
     }
 
 
@@ -1650,17 +1777,17 @@ def test_expand_combo_groups_raises_on_cross_combo_group_key_collision() -> None
 def test_expand_matrix_raises_on_arm_coord_key_collision() -> None:
     # arms and coords are one override space: a key in an arm combo group that is also a coord variable collides
     # exactly like one shared between two combo groups of the arms' list
-    with pytest.raises(ValueError, match=r"batch-size.*appear in both ablation-arms and hpo-coords"):
+    with pytest.raises(ValueError, match=r"general\.batch-size.*appear in both ablation-arms and hpo-coords"):
         cr._expand_matrix(
-            [[{"loss.loss1.targ": "mp", "batch-size": 2048, "name": "mp"}]],
-            [{"batch-size": [1024, 2048]}],
+            [[{"loss.loss1.targ": "mp", "general.batch-size": 2048, "name": "mp"}]],
+            [{"general.batch-size": [1024, 2048]}],
         )
     arms, coords = cr._expand_matrix(
         [[{"loss.loss1.targ": "mp", "name": "mp"}, {"loss.loss1.targ": "sp", "name": "sp"}]],
-        [{"batch-size": [1024, 2048]}],
+        [{"general.batch-size": [1024, 2048]}],
     )
     assert arms == [("mp", {"loss.loss1.targ": "mp"}), ("sp", {"loss.loss1.targ": "sp"})]
-    assert coords == [("BS--1k", {"batch-size": 1024}), ("BS--2k", {"batch-size": 2048})]
+    assert coords == [("BS--1k", {"general.batch-size": 1024}), ("BS--2k", {"general.batch-size": 2048})]
 
 
 def test_expand_combo_groups_null_name_skips_component() -> None:
@@ -1712,8 +1839,8 @@ def test_expand_combo_groups_raises_when_every_combo_group_has_null_name() -> No
                     {"loss.loss1.targ": "sp", "name": None},
                 ],
                 [
-                    {"batch-size": 2048, "name": "2k"},
-                    {"batch-size": 1024, "name": None},
+                    {"general.batch-size": 2048, "name": "2k"},
+                    {"general.batch-size": 1024, "name": None},
                 ],
             ],
             "ablation-arms",
@@ -1753,7 +1880,7 @@ def test_run_study_crosses_arms_with_coords(tmp_path, monkeypatch) -> None:
 
     with open(tmp_path / _CAMP / "_study" / "cmp_groups" / "_phase" / "screen" / "_dataset" / "cub" / "_arm" / "hp" / "_coord" / "loss.sim--l2" / "overrides.json") as f:
         data = json.load(f)
-    assert data == {"arm": {"loss.loss1.targ": "phylo"}, "coord": {"loss.sim": "l2"}, "baseline": {}}
+    assert data == {"arm": {"loss.loss1.targ": "phylo"}, "coord": {"loss.sim": "l2"}}
 
 
 def test_run_study_allows_opt_override_values(tmp_path, monkeypatch) -> None:
@@ -2598,7 +2725,7 @@ def test_run_study_drops_a_best_coord_mirror_when_a_coord_is_added(tmp_path, mon
 def _stub_img_cache_study(tmp_path, monkeypatch, use_img_cache: bool) -> None:
     monkeypatch.setattr(cr, "SEED0", 42)
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {"leps": None, "cub": None}, "img_cache": tmp_path / "img_cache"})
-    monkeypatch.setattr(cr, "_load_or_create_campaign_config", lambda camp_name: {
+    monkeypatch.setattr(cr, "_load_or_build_campaign_config", lambda camp_name: {
         "train": {"campaign": "c", "study": "s", "arm": "a", "coord": "c", "seed": 0, "dataset": "cub", "split": {"split": "main7", "train-pt": "train"}, "loss": {"crit": "bce", "sim": "cos", "loss1": {"targ": "sp"}}, "operational": {"dev": False, "del-base-eval-cache": None}},
         "hardware": {"max-retries": 2, "use-img-cache": use_img_cache},
         "manifold_viz": {},
@@ -2608,6 +2735,7 @@ def _stub_img_cache_study(tmp_path, monkeypatch, use_img_cache: bool) -> None:
         "htargs": {"kernel": "bm", "exp": {"beta": 1.0}, "shuffle": False},
         "aliases": load_aliases_config_dict(),
         "dataset_specific": {},
+        "baseline_overrides": {},
     })
     monkeypatch.setattr(cr, "_spawn_render", lambda *a, **k: None)
 
@@ -2718,6 +2846,19 @@ def _stub_runs(monkeypatch, on_run=None, plan_changed=lambda camp_name, study_na
     monkeypatch.setattr(cr, "_study_steps", _fake_study_steps)
     monkeypatch.setattr(cr, "_plan_changed", plan_changed)
     return ran
+
+
+def test_queue_entries_leave_out_the_campaigns_baseline_overrides(tmp_path, monkeypatch) -> None:
+    # config/campaigns/CAMP/_baseline_overrides.yaml sits among the study yamls but is the campaign's own: it is no
+    # queue entry, and is not offered as a study
+    dpath_config = _wire_queue(tmp_path, monkeypatch)
+    _add_study_config(dpath_config, "a/one", "a/two")
+    _add_study_config(dpath_config, "a/_baseline_overrides", text="baseline-overrides: []\n")
+    _write_queue(dpath_config, ["a"])
+
+    assert cr._queue_entries() == [("a", "one"), ("a", "two")]
+    with pytest.raises(SystemExit, match="Available studies of 'a': one, two$"):
+        cr._load_study_config("a", "gone")
 
 
 def test_main_runs_queue_in_order_and_picks_up_added_entries(tmp_path, monkeypatch) -> None:
@@ -3044,6 +3185,65 @@ def _wire_real_queue(tmp_path, monkeypatch) -> tuple[Path, list]:
     monkeypatch.setattr(cr, "paths", {**cr.paths, "config": dpath_config})
     monkeypatch.setattr(cr, "_clock_phase", None)  # a session's own: no trial launched yet
     return dpath_config, scheduled
+
+
+def _refuse_configs(monkeypatch, refused) -> None:
+    """Have the config construction a study is validated by (get_config_train) refuse every trial config that
+    `refused(cfg_dict)` picks out."""
+    def _get_config_train(cfg_dict):
+        if refused(cfg_dict):
+            raise ValueError("refused")
+    monkeypatch.setattr(cr, "get_config_train", _get_config_train)
+
+
+def test_a_campaigns_first_launch_validates_every_study_switched_on_before_anything_is_written(tmp_path, monkeypatch) -> None:
+    # a campaign's first launch builds every arm x coord's config of EVERY study of it that is switched on -- not only
+    # the one being launched -- before anything of the campaign is written: with one of them invalid nothing is
+    # launched and nothing frozen, the study at fault is named, and one switched off (a draft) is not looked at.
+    # The yaml fixed, the campaign launches, and freezes its config and the launched study's
+    dpath_config, scheduled = _wire_real_queue(tmp_path, monkeypatch)
+    _add_study_config(dpath_config, "a/one", text=_study_yaml("ok"))
+    _add_study_config(dpath_config, "a/two", text=_study_yaml("bad"))
+    _add_study_config(dpath_config, "a/off", text=_study_yaml("bad", active=False))
+    _add_study_config(dpath_config, "a/draft", text=_DRAFT_STUDY_YAML)
+    _refuse_configs(monkeypatch, lambda cfg_dict: cfg_dict["arm"] == "bad")
+
+    with pytest.raises(ValueError, match=r"campaign 'a' is not launched -- 1 of its studies.*\n  two: invalid config for arm 'bad'"):
+        cr.run_study("a", "one", None)
+    assert scheduled == [] and not (tmp_path / "a").exists()
+
+    _add_study_config(dpath_config, "a/two", text=_study_yaml("fixed"))
+    assert cr.run_study("a", "one", None)[0] and scheduled == [("ok", "base", "cub", 42)]
+    assert (tmp_path / "a" / "camp_baseline_config.json").exists() and (tmp_path / "a" / "_study" / "one" / "study_baseline_config.json").exists()
+    assert not (tmp_path / "a" / "_study" / "two").exists()  # validated with the campaign, launched in its own turn
+
+
+def test_a_study_that_does_not_validate_at_its_first_launch_is_not_frozen(tmp_path, monkeypatch) -> None:
+    # a study launched into a campaign already frozen (switched on, or added, since) is validated before its own
+    # config is: one whose baseline-overrides build no config leaves nothing of itself behind -- so the yaml is
+    # fixed and the study launched again, under the baseline-overrides it reads then
+    _setup_completing_study(tmp_path, monkeypatch)
+    fake_ok, trained_under = cr._run_trial_subprocess, []
+
+    def _record(cfg_dict: dict, spare_render_pid=None):
+        trained_under.append((cfg_dict["study"], cfg_dict["loss"]["sim"]))
+        fake_ok(cfg_dict, spare_render_pid)
+
+    monkeypatch.setattr(cr, "_run_trial_subprocess", _record)
+    study = dict(n_trials_screen=1, n_trials_refine=None, trainval=False, datasets=("cub",), ablation_arms=_ARM_SP, hpo_coords=_BASE_COORD)
+    _set_study(monkeypatch, **study)
+    cr.run_study(_CAMP, "cmp_first", None)  # the campaign's first launch: its config is frozen
+    _refuse_configs(monkeypatch, lambda cfg_dict: cfg_dict["loss"]["sim"] == "no-such-sim")
+
+    _set_study(monkeypatch, baseline_overrides=[{"loss.sim": "no-such-sim"}], **study)
+    with pytest.raises(ValueError, match="invalid config for arm 'sp'"):
+        cr.run_study(_CAMP, "cmp_late", None)
+    assert not (tmp_path / _CAMP / "_study" / "cmp_late").exists()
+
+    _set_study(monkeypatch, baseline_overrides=[{"loss.sim": "geo"}], **study)
+    cr.run_study(_CAMP, "cmp_late", None)
+    assert trained_under == [("cmp_first", "cos"), ("cmp_late", "geo")]
+    assert json.loads((tmp_path / _CAMP / "_study" / "cmp_late" / "study_baseline_config.json").read_text())["train"]["loss"]["sim"] == "geo"
 
 
 def test_main_runs_the_trials_added_to_a_finished_study_ahead_of_the_running_ones_next_trial(tmp_path, monkeypatch) -> None:
@@ -3810,8 +4010,7 @@ def test_run_study_refine_copies_picks_and_tops_up_seeds(tmp_path, monkeypatch) 
     assert not (dpath_pick / "_trial" / "1" / "chkpts").exists()
     for trial in ("2", "3"):
         assert json.loads((dpath_pick / "_trial" / trial / "trial_metadata.json").read_text())["complete"] is True
-    assert json.loads((dpath_pick / "overrides.json").read_text()) == {"arm": {"loss.loss1.targ": "sp"}, "coord": {"loss.sim": "geo"},
-                                                                       "baseline": {}}
+    assert json.loads((dpath_pick / "overrides.json").read_text()) == {"arm": {"loss.loss1.targ": "sp"}, "coord": {"loss.sim": "geo"}}
     assert not (dpath_refine / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "loss.sim--cos").exists()
     assert (dpath_refine / "_dataset" / "cub" / "_arm" / "hp" / "_coord" / "loss.sim--cos" / "_trial" / "3").exists()
     assert not (dpath_refine / "_dataset" / "cub" / "_arm" / "hp" / "_coord" / "loss.sim--geo").exists()
@@ -4310,7 +4509,7 @@ def test_run_phase_hands_a_switched_off_study_back_untouched(tmp_path, monkeypat
     scheduled = _setup_completing_study(tmp_path, monkeypatch)
     _set_study(monkeypatch, active=False, n_trials_screen=1, n_trials_refine=None, trainval=False, datasets=("cub",),
                  ablation_arms=_ARM_SP, hpo_coords=_BASE_COORD)
-    cfg_snapshot = cr._load_or_create_campaign_config(_CAMP)
+    cfg_snapshot = cr._load_or_build_campaign_config(_CAMP)
 
     outcome, render_proc = cr._run_phase(_CAMP, "cmp_inactive", "screen", cfg_snapshot,
                                          cr._Study(_CAMP, "cmp_inactive", cfg_snapshot), set(), None)

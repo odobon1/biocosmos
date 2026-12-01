@@ -5,7 +5,7 @@ Test-partition evaluation of a campaign's trainval models -- its studies' final 
 with a trainval phase on disk (artifacts/CAMP/_study/STUDY/_phase/trainval/) is tested, in name order, the others
 skipped; errors when none has one. Each study is planned and validated before any GPU work, so a problem in a later
 one fails the run at kickoff. Per study, every model
-saved there (the phase's matrix x seeds, each trial's model.pt) is rebuilt from its campaign's frozen
+saved there (the phase's matrix x seeds, each trial's model.pt) is rebuilt from its study's frozen
 config snapshot + its coord's recorded overrides, its weights loaded, and evaluated once on the split's
 TEST partitions (test_id/test_ood, EvaluationPipeline with eval_pt="test"; n-shot buckets from the
 split's "trainval/test" view -- test_id classes by their trainval shot counts). Per-trial scores land as
@@ -33,7 +33,7 @@ import torch.distributed as dist
 
 from campaign_runner import _build_trial_cfg_dict
 from tools.regen_manifold_viz import render_test_trial
-from utils.config import eval_groups, get_config_stats, get_config_train, group_path, load_manifold_viz_render_config_dict
+from utils.config import eval_groups, get_config_stats, get_config_train, group_path
 from utils.data import stage_img_cache
 from utils.ddp import setup_ddp, cleanup_ddp, rank0
 from utils.eval import EvaluationPipeline
@@ -55,7 +55,7 @@ def _dpath_coord(dpath_phase, dataset, arm, coord):
     return dpath_phase / "_dataset" / dataset / "_arm" / arm / "_coord" / coord
 
 def _plan(camp_name, study_name):
-    """(cfg_snapshot, metadata, combos): the campaign's frozen config snapshot, the study's trainval phase's
+    """(cfg_snapshot, metadata, combos): the study's frozen config snapshot, its trainval phase's
     phase_metadata.json, and its planned (dataset, arm, coord) combos in study order. Raises
     when the study has no trainval phase on disk -- there are then no models to test."""
     dpath_trainval = _dpath_study(camp_name, study_name) / "_phase" / "trainval"
@@ -64,7 +64,7 @@ def _plan(camp_name, study_name):
             f"{dpath_trainval} does not exist -- test evaluates the trainval phase's saved models; run the "
             f"study through its trainval phase first (study config trainval: true)."
         )
-    cfg_snapshot = load_json(paths["artifacts"] / camp_name / "cfg_baseline.json")
+    cfg_snapshot = load_json(_dpath_study(camp_name, study_name) / "study_baseline_config.json")
     metadata = load_json(dpath_trainval / "phase_metadata.json")
     combos = [(dataset, arm, coord)
               for dataset, arms in metadata["matrix"].items()
@@ -171,7 +171,7 @@ def _prepare(camp_name, study_name):
         chkpt_stop = load_json(dpath_coord_tv / "config.json")["chkpt-stop"]
         cfg_dict = _build_trial_cfg_dict(
             cfg_snapshot, camp_name, study_name, "trainval", arm, coord,
-            {**overrides["baseline"], **overrides["arm"], **overrides["coord"]},
+            {**overrides["arm"], **overrides["coord"]},
             combo_seeds[0], dataset, seeds.index(combo_seeds[0]),
             chkpt_stop=chkpt_stop,
         )
@@ -208,10 +208,10 @@ def _test_study(camp_name, study_name, prepared, device):
         apply_backend_flags(cfg.hw)
         # the wrapper resolves a pos-prevalence bias init at build (overwritten by the checkpoint below),
         # which under a phylo target needs the run's phylo-target params set, as in train.py
-        configure_phylo_targs(cfg.split["split"], cfg.split["train-pt"], cfg.batch_size,
+        configure_phylo_targs(cfg.split["split"], cfg.split["train-pt"], cfg.general["batch-size"],
                               cfg.htarg["kernel"], cfg.htarg["exp"]["beta"], cfg.htarg["shuffle"], cfg.seed)
         modelw = VLMWrapper.build(cfg, verbose=(dist.get_rank() == 0))
-        text_template_eval = get_text_template(cfg.text_template["eval"], dataset=dataset)
+        text_template_eval = get_text_template(cfg.general["text-template"]["eval"], dataset=dataset)
         eval_pipe = EvaluationPipeline(cfg, text_template_eval, modelw.img_pp_inf, eval_pt="test")
         for seed in pending[combo]:
             idx_eval += 1
@@ -237,9 +237,9 @@ def _test_study(camp_name, study_name, prepared, device):
     ArtifactManager.dpath_phase = dpath_test
     cfg_stats = get_config_stats()
     update_test_stats(groups, cfg_stats)
-    # the viz render reads the frozen trial half of manifold_viz.yaml + the live render half, as the study's render
-    # worker does (tools.regen_manifold_viz's snapshot mode)
-    _render_manifold_viz(dpath_test, combos, seeds, {**cfg_snapshot["manifold_viz"], **load_manifold_viz_render_config_dict()})
+    # the viz render reads the study's frozen manifold_viz.yaml, as the study's render worker does
+    # (tools.regen_manifold_viz's snapshot mode)
+    _render_manifold_viz(dpath_test, combos, seeds, cfg_snapshot["manifold_viz"])
     for dataset, arms in metadata["matrix"].items():
         for arm in arms:
             update_test_best_coord(dataset, arm)

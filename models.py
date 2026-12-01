@@ -37,7 +37,7 @@ def resolve_bias_init(config):
     """
     init = config.loss["logits"]["bce"]["bias"]["init"]
     if init == "pos-prevalence":
-        p = pos_prevalence(config.loss, config.loss["loss1"], config.loss["loss2"], config.dataset, config.split["split"], config.split["train-pt"], config.batch_size)
+        p = pos_prevalence(config.loss, config.loss["loss1"], config.loss["loss2"], config.dataset, config.split["split"], config.split["train-pt"], config.general["batch-size"])
         init = math.log(p / (1 - p))
         if dist.get_rank() == 0:
             print(f"logit bias init from positive prevalence: p = {p:.4g} -> bias = {init:.4f}")
@@ -299,7 +299,7 @@ class VLMWrapper(abc.ABC):
         self.model = model.to(self.device).eval()
         self.img_pp_train = img_pp_train
         self.img_pp_inf = img_pp_inf
-        if config.img_norm == "base":  # the base model's own stats, from the released inference pipeline's trailing Normalize
+        if config.general["img-norm"] == "base":  # the base model's own stats, from the released inference pipeline's trailing Normalize
             self.norm_mean = img_pp_inf.transforms[-1].mean
             self.norm_std = img_pp_inf.transforms[-1].std
         else:  # dataset: the trained-on partition's stats, from the split (TrainConfig.norm_stats)

@@ -13,32 +13,31 @@ import pdb
 
 
 def load_aliases_config_dict() -> dict:
-    with open(paths["config"] / "trial" / "aliases.yaml") as f:
+    with open(paths["config"] / "harness" / "aliases.yaml") as f:
         return yaml.safe_load(f)
 
 # Aliases used when building arm / coord names from `ablation-arms` / `hpo-coords` keys/values (an arm's derived
 # name for an unnamed item and its combo-list name components; every coord's name): keys map through CFG_PARAM_ALIASES and
 # values through CFG_PARAM_VALUE_ALIASES (per original key), falling back to
 # CFG_UNIVERSAL_VALUE_ALIASES (key-independent) when no per-key alias exists; anything without
-# an alias passes through verbatim. Read once at import from config/trial/aliases.yaml; a campaign names
+# an alias passes through verbatim. Read once at import from config/harness/aliases.yaml; a campaign names
 # its studies' arm / coord dirs from its own FROZEN copy instead (campaign_runner._alias_tables), so they can
 # never shift mid-campaign.
 _CFG_ALIASES = load_aliases_config_dict()["config"]
 CFG_PARAM_ALIASES = _CFG_ALIASES["param"]
 CFG_PARAM_VALUE_ALIASES = _CFG_ALIASES["param-value"]
 CFG_UNIVERSAL_VALUE_ALIASES = _CFG_ALIASES["universal-value"]
-# config file stem -> the cfg key its contents live under (config/trial/aliases.yaml's config.file), the
-# prefix every dot-path reaches them through; an unlisted file's key is its stem (cfg_key), and train.yaml's
-# fields alone sit at the top level unprefixed
+# config file stem -> the cfg key its contents live under (config/harness/aliases.yaml's config.file), the
+# prefix every dot-path reaches them through; an unlisted file's key is its stem (cfg_key)
 CFG_FILE_ALIASES = _CFG_ALIASES["file"]
-# eval group key -> the name it is reported under (config/trial/aliases.yaml's eval-groups); a group
+# eval group key -> the name it is reported under (config/harness/aliases.yaml's eval-groups); a group
 # without an alias passes through verbatim. Read live like CFG_FILE_ALIASES rather than from a campaign's
 # frozen copy: these are display labels only, so relabelling one re-renders an existing campaign under it.
 CFG_EVAL_GROUP_ALIASES = load_aliases_config_dict()["eval-groups"]
 
 # Every eval group a trial can score, in reporting order (utils.eval maps each to the gallery its scores
 # are computed against x the rollup over that gallery's classes). `native` is always scored;
-# config/trial/reporting.yaml's `eval` block toggles the rest.
+# config/harness/reporting.yaml's `eval` block toggles the rest.
 EVAL_GROUPS = ("native", "native-macro", "joint", "joint-macro")
 
 def eval_groups(cfg_reporting: dict) -> dict:
@@ -67,8 +66,8 @@ def fmt_name_value(v) -> str:
     return str(v)
 
 def freeze_aliases(aliases: dict) -> dict:
-    """The alias tables in json-safe form for cfg_baseline.json: config.param-value's per-key tables and
-    config.universal-value are keyed by override VALUES -- floats/ints (lr.init, batch_size), bools/null
+    """The alias tables in json-safe form for a frozen config snapshot: config.param-value's per-key tables and
+    config.universal-value are keyed by override VALUES -- floats/ints (lr.init, general.batch-size), bools/null
     (universal-value) -- and json object keys are strings, so a plain dump would silently stringify them.
     The reloaded tables would then no longer match the values they alias: every aliased arm / coord name
     shifts on the campaign's first from-disk read, and the plan diff takes the renames for removals +
@@ -94,7 +93,7 @@ def name_value(k: str, v, param_value: dict = CFG_PARAM_VALUE_ALIASES, universal
     """Override `k`'s value `v` as names spell it -- an arm / coord name's component (campaign_runner._alias_pair)
     and the axis labels of the arm's hpo2d tables (utils.report._render_hpo2d_tables), so the two always read alike:
     its `param-value` alias (per key), else the `universal-value` alias of a bool / null, else the value formatted
-    (fmt_name_value), e.g. ('batch-size', 2048) -> '2k', ('lr.init', 2.0e-5) -> '2e-5', ('lr.init', 7.0e-6) ->
+    (fmt_name_value), e.g. ('general.batch-size', 2048) -> '2k', ('lr.init', 2.0e-5) -> '2e-5', ('lr.init', 7.0e-6) ->
     '7.0e-6'. The tables default to the live ones; a campaign names its dirs, and labels its hpo2d tables, from
     its frozen copy."""
     if v in param_value.get(k, {}):
@@ -114,9 +113,9 @@ def group_path(dpath, group_key: str, stem: str, suffix: str):
 
 def field_kwargs(cfg_dict: dict) -> dict:
     """A config dict's top-level keys as dataclass field names. A config dict -- a yaml's contents, a trial's
-    assembled config, config.json -- spells every key with dashes (batch-size), which no Python attribute can
+    assembled config, config.json -- spells every key with dashes (n-trials-screen), which no Python attribute can
     carry: every config dataclass is built through here, and reads its fields with underscores in their place
-    (cfg.batch_size). Nested keys are dict keys either side and stay as the yaml spells them. A key with an
+    (cfg.n_trials_screen). Nested keys are dict keys either side and stay as the yaml spells them. A key with an
     underscore is no config key, and is refused rather than read as its dashed twin."""
     underscored = sorted(key for key in cfg_dict if "_" in key)
     if underscored:
@@ -125,7 +124,7 @@ def field_kwargs(cfg_dict: dict) -> dict:
 
 def yaml_keys(fields: dict) -> dict:
     """field_kwargs' way back: a config dataclass' field names (dataclasses.asdict's keys, a call's keyword
-    arguments) as the keys a config dict spells them with (batch_size -> batch-size)."""
+    arguments) as the keys a config dict spells them with (n_trials_screen -> n-trials-screen)."""
     return {name.replace("_", "-"): value for name, value in fields.items()}
 
 def cfg_key(stem: str) -> str:
@@ -152,10 +151,14 @@ def inject_snapshots(cfg_dict: dict, cfg_snapshot: dict) -> None:
     cfg_dict["dataset-specific"] = cfg_snapshot["dataset_specific"]
     cfg_dict["reporting"] = cfg_snapshot["reporting"]
     cfg_dict["dev-overrides"] = cfg_snapshot["dev"]
+    # the baseline overrides the snapshot was cut with (its campaign's, its study's): part of every section above
+    # already, and carried along so that they are checked for inert ones with the arm's and the coord's
+    # (get_config_train)
+    cfg_dict["baseline-overrides"] = cfg_snapshot["baseline_overrides"]
 
 
 # OpenCLIP's default train preprocessor (open_clip.transform.AugmentationCfg: scale (0.9, 1.0), every
-# photometric aug off); the config `aug-type: openclip` selects it (config/trial/train/train.yaml). OpenAI published no
+# photometric aug off); the config `general.aug-type: openclip` selects it (config/train/general.yaml). OpenAI published no
 # training-aug config of its own -- only the inference transform, the CLIP paper giving a random square
 # crop as the sole augmentation -- so these concrete values are OpenCLIP's
 def _aug_cfg_openclip() -> dict:
@@ -217,20 +220,15 @@ class TrainConfig:
     seed: int | None
     dataset: str
 
-    # train.yaml's fields: the one config file addressed unprefixed
-    n_epochs: int
-    chain_floor: int | None
-    n_chkpts: int
-    batch_size: int
-    img_norm: str  # {base, dataset}; whose image normalization stats the model runs under: the base model's own, or
-    # the dataset's over the partition trained on -> self.norm_stats
-    text_template: dict
-
-    # the sibling config files, each whole under its cfg key (config/trial/aliases.yaml's config.file alias, else its stem)
+    # the config files, each whole under its cfg key (config/harness/aliases.yaml's config.file alias, else its stem)
+    general: dict  # general.yaml: {n-epochs, chain-floor, n-chkpts, batch-size, aug-type, img-norm, text-template} --
+    # img-norm {base, dataset}, whose image normalization stats the model runs under: the base model's own, or the
+    # dataset's over the partition trained on -> self.norm_stats; aug-type {openclip, light}, which augmentation
+    # config the trial trains under -> self.aug_cfg
     split: dict  # split.yaml: {split, train-pt}
     model: dict  # model.yaml: {arch, dropout, freeze}
     operational: dict  # operational.yaml: {dev, kill-thresh, del-base-eval-cache} -- dev {true, false}, (true) lay
-    # config/trial/train/dev.yaml's overrides over the config and force the dev split; kill-thresh {null, (0.0, 1.0)}, the fraction of
+    # config/train/dev.yaml's overrides over the config and force the dev split; kill-thresh {null, (0.0, 1.0)}, the fraction of
     # the run at which a trial that has not beaten its base eval is killed; del-base-eval-cache {null, campaign, trial}, when the
     # campaign runner deletes base_eval_cache/
     opt: dict  # optimizer.yaml
@@ -240,7 +238,6 @@ class TrainConfig:
 
     reporting: dict  # reporting.yaml contents (get_config_train reads it live when not supplied)
 
-    aug_type: str = "openclip"  # {openclip, light}; which augmentation config the trial trains under -> self.aug_cfg
     manifold_viz: dict | None = None  # manifold_viz.yaml contents; resolved from the yaml when not supplied
     idx_seed: int = 0  # index of this trial's seed within the study seed sweep
     idx_trial: int | None = None  # 1-based position of this trial in the study launch order
@@ -254,6 +251,10 @@ class TrainConfig:
 
     def __post_init__(self):
 
+        # general.yaml's fields, under the names the checks below read them by
+        n_epochs, n_chkpts, chain_floor, batch_size, img_norm, aug_type = (
+            self.general[key] for key in ("n-epochs", "n-chkpts", "chain-floor", "batch-size", "img-norm", "aug-type"))
+
         if self.dataset not in ("cub", "leps"):
             raise ValueError(f"Unknown dataset: '{self.dataset}', must be one of {{cub, leps}}")
 
@@ -263,40 +264,40 @@ class TrainConfig:
         split = load_split(self.dataset, self.split["split"])
         size_train = len(split.get_data(self.split["train-pt"]))
 
-        if self.img_norm not in ("base", "dataset"):
-            raise ValueError(f"Unknown img-norm: '{self.img_norm}', must be one of {{base, dataset}}")
+        if img_norm not in ("base", "dataset"):
+            raise ValueError(f"Unknown general.img-norm: '{img_norm}', must be one of {{base, dataset}}")
         # dataset-wise image normalization: the trained-on partition's per-channel RGB {mean, std}, as split
         # generation computed them (models.VLMWrapper normalizes with these in place of the base model's own)
-        if self.img_norm == "dataset":
+        if img_norm == "dataset":
             self.norm_stats = split.norm_stats[self.split["train-pt"]]
 
         # bool guard: True/False are ints; a null n_epochs / n_chkpts reaches here only when it skipped
         # dataset-specific resolution (get_config_train / apply_dataset_specific_defaults)
-        if isinstance(self.n_epochs, bool) or not isinstance(self.n_epochs, int):
-            raise ValueError(f"n-epochs must be an int, got {self.n_epochs!r}")
-        if self.n_epochs <= 0:
-            raise ValueError(f"n-epochs must be greater than 0, got {self.n_epochs}")
-        if isinstance(self.n_chkpts, bool) or not isinstance(self.n_chkpts, int):
-            raise ValueError(f"n-chkpts must be an int, got {self.n_chkpts!r}")
+        if isinstance(n_epochs, bool) or not isinstance(n_epochs, int):
+            raise ValueError(f"general.n-epochs must be an int, got {n_epochs!r}")
+        if n_epochs <= 0:
+            raise ValueError(f"general.n-epochs must be greater than 0, got {n_epochs}")
+        if isinstance(n_chkpts, bool) or not isinstance(n_chkpts, int):
+            raise ValueError(f"general.n-chkpts must be an int, got {n_chkpts!r}")
 
-        if self.chain_floor is not None and self.chain_floor <= 0:
-            raise ValueError(f"chain-floor must be greater than 0 or null, got {self.chain_floor}")
+        if chain_floor is not None and chain_floor <= 0:
+            raise ValueError(f"general.chain-floor must be greater than 0 or null, got {chain_floor}")
         # chain-shuffle: when the train set is smaller than chain_floor, each dataloader pass chains
         # this many full shuffled permutations of it (ChainShuffleDistributedSampler)
-        if self.chain_floor is not None and size_train < self.chain_floor:
-            self.chain_perms = math.ceil(self.chain_floor / size_train)  # E_chain_nom
+        if chain_floor is not None and size_train < chain_floor:
+            self.chain_perms = math.ceil(chain_floor / size_train)  # E_chain_nom
         else:
             self.chain_perms = None
         samps_pass_nom = size_train * (self.chain_perms or 1)  # X_chain_nom
-        if self.batch_size > samps_pass_nom:
+        if batch_size > samps_pass_nom:
             raise ValueError(
-                f"batch-size {self.batch_size} exceeds epoch size {samps_pass_nom} "
+                f"general.batch-size {batch_size} exceeds epoch size {samps_pass_nom} "
                 f"(train set size {size_train} x {self.chain_perms or 1} chained permutations)"
             )
         # samples a pass actually consumes, batch-aligned (X_chain): without chain-shuffle drop_last
         # discards the remainder; with chain-shuffle a pass is a window of one continuous permutation
         # stream, so the remainder isn't dropped -- it leads the next pass (ChainShuffleDistributedSampler)
-        self.samps_per_pass = samps_pass_nom - samps_pass_nom % self.batch_size
+        self.samps_per_pass = samps_pass_nom - samps_pass_nom % batch_size
         # epochs' worth of samples credited per pass: E_chain
         self.epochs_per_pass = math.ceil(self.samps_per_pass / size_train)
         # samples per credited epoch: without chain-shuffle an epoch is one batch-truncated pass
@@ -304,23 +305,23 @@ class TrainConfig:
         # with chain-shuffle epochs stay nominal train-set permutations
         self.samps_per_epoch = self.samps_per_pass if self.chain_perms is None else size_train
         # epochs specify duration; everything downstream still drives on samples
-        self.sample_volume = self.n_epochs * self.samps_per_epoch
+        self.sample_volume = n_epochs * self.samps_per_epoch
         self.n_passes = math.ceil(self.sample_volume / self.samps_per_pass)
 
-        if self.n_chkpts <= 0:
-            raise ValueError(f"n-chkpts must be greater than 0, got {self.n_chkpts}")
+        if n_chkpts <= 0:
+            raise ValueError(f"general.n-chkpts must be greater than 0, got {n_chkpts}")
         # the mean-curve plots tick whole epochs, so the checkpoints must land on them: every epoch checkpointed
         # (n_chkpts a multiple of n_epochs) or every checkpoint on an epoch (n_epochs a multiple of n_chkpts)
-        if self.n_chkpts % self.n_epochs and self.n_epochs % self.n_chkpts:
-            raise ValueError(f"n-chkpts ({self.n_chkpts}) and n-epochs ({self.n_epochs}) must divide one another, got neither")
-        if self.chkpt_stop is not None and not 0 <= self.chkpt_stop <= self.n_chkpts:
-            raise ValueError(f"chkpt-stop must be a checkpoint index in 0..n-chkpts ({self.n_chkpts}), got {self.chkpt_stop}")
+        if n_chkpts % n_epochs and n_epochs % n_chkpts:
+            raise ValueError(f"general.n-chkpts ({n_chkpts}) and general.n-epochs ({n_epochs}) must divide one another, got neither")
+        if self.chkpt_stop is not None and not 0 <= self.chkpt_stop <= n_chkpts:
+            raise ValueError(f"chkpt-stop must be a checkpoint index in 0..general.n-chkpts ({n_chkpts}), got {self.chkpt_stop}")
         # sample interval between checkpoint/eval thresholds; sample_volume is data-derived so it need
         # not divide evenly -- the trainer skips the last mid-train threshold and the final eval covers
         # it at sample_volume
-        self.chkpt_interval = self.sample_volume // self.n_chkpts
+        self.chkpt_interval = self.sample_volume // n_chkpts
         if self.chkpt_interval == 0:
-            raise ValueError(f"n-chkpts ({self.n_chkpts}) exceeds sample_volume ({self.sample_volume})")
+            raise ValueError(f"general.n-chkpts ({n_chkpts}) exceeds sample_volume ({self.sample_volume})")
 
         for key, val in (
             ("lr.init", self.lr["init"]),
@@ -453,12 +454,12 @@ class TrainConfig:
                 )
 
         # the augmentation config the `aug-type` switch selects: OpenCLIP's defaults, or the light preset
-        if self.aug_type == "openclip":
+        if aug_type == "openclip":
             self.aug_cfg = _aug_cfg_openclip()
-        elif self.aug_type == "light":
+        elif aug_type == "light":
             self.aug_cfg = _aug_cfg_light()
         else:
-            raise ValueError(f"Unknown aug-type: '{self.aug_type}', must be one of {{openclip, light}}")
+            raise ValueError(f"Unknown general.aug-type: '{aug_type}', must be one of {{openclip, light}}")
 
         # an aug block whose prob is 0.0 is inert -> dropped from the working config; downstream keys off presence
         if self.aug_cfg["cjit"]["prob"] == 0.0:
@@ -475,7 +476,7 @@ class TrainConfig:
         self.hw = HardwareConfig(**field_kwargs(self.hw))
         self.use_img_cache = self.hw.use_img_cache
         self.n_workers, self.prefetch_factor, slurm_alloc = compute_dataloader_workers_prefetch(
-            batch_size=self.batch_size,
+            batch_size=batch_size,
             model_type=self.model["arch"]["model-type"],
             max_n_workers_gpu=self.hw.max_n_workers_gpu,
             prefetch_factor=self.hw.prefetch_factor,
@@ -501,9 +502,9 @@ class TrainConfig:
                     f"disable chunking"
                 )
             world_size = max(1, self.n_gpus)  # one rank per GPU (torchrun --nproc-per-node=auto)
-            if self.batch_size % (world_size * self.loss_chunk_size) != 0:
+            if batch_size % (world_size * self.loss_chunk_size) != 0:
                 raise ValueError(
-                    f"batch-size ({self.batch_size}) must be an exact multiple of world_size ({world_size}) "
+                    f"general.batch-size ({batch_size}) must be an exact multiple of world_size ({world_size}) "
                     f"x hardware.loss-chunk-size.{crit_family} ({self.loss_chunk_size}): the chunked loss shards the "
                     f"BxB rows into equal per-rank bands of whole C-row blocks"
                 )
@@ -540,7 +541,7 @@ def targ_dependent_loss(loss: dict) -> bool:
     )
 
 def inert_params(cfg: TrainConfig) -> dict[str, str]:
-    """The params the effective config never reads -- the 'Inert iff' annotations of config/trial/train/'s
+    """The params the effective config never reads -- the 'Inert iff' annotations of config/train/'s
     model.yaml, optimizer.yaml, loss.yaml and htargs.yaml -- as {dot-path prefix: the setting that makes it so};
     a prefix covers its whole subtree. A prefix two rules render inert keeps the first-listed reason."""
     is_siglip = "siglip" in cfg.model["arch"]["model-type"].lower()
@@ -595,8 +596,10 @@ def inert_params(cfg: TrainConfig) -> dict[str, str]:
     return inert
 
 def _check_overrides_live(cfg: TrainConfig, overrides: dict) -> None:
-    """Refuse study overrides (dot-path keys) of params the effective config renders inert: the arm / coord
-    would advertise a setting the trial never reads, whatever its value -- one equal to the baseline's included.
+    """Refuse overrides (dot-path keys) of params the effective config renders inert -- an arm's or a coord's, which
+    would advertise a setting the trial never reads, and a baseline override (the campaign's, the study's) alike:
+    whatever its value, one equal to the value it replaces included. Only the params inert_params has a rule for
+    can be inert: an override of any other config file's (hardware, reporting, manifold-viz, ...) always passes.
     Each hit is reported with its outermost cause (the shortest covering inert_params prefix). Keys are matched in
     their cfg-key spelling (canonical_key_path), as apply_overrides applies them."""
     inert = inert_params(cfg)
@@ -613,7 +616,7 @@ def _check_overrides_live(cfg: TrainConfig, overrides: dict) -> None:
         )
 
 def apply_dev_overrides(cfg_dict: dict, dev_config: dict | None = None) -> dict:
-    """With operational.yaml's `dev` on, lays config/trial/train/dev.yaml over the config -- its keys are dot-paths
+    """With operational.yaml's `dev` on, lays config/train/dev.yaml over the config -- its keys are dot-paths
     into this config (e.g. lr.warmup) -- and forces the dev split. Inert with `dev` off."""
     if not cfg_dict["operational"]["dev"]:
         return dict(cfg_dict)
@@ -631,21 +634,27 @@ def _set_by_dot_path(cfg_dict: dict, key_path: str, value) -> None:
     would otherwise land silently in a field nothing reads, and the study runs the baseline value
     under an arm / coord name advertising the override. The path is walked in its cfg-key spelling
     (canonical_key_path), so a sibling file's fields are reachable under its stem or its alias alike.
+    A field's own name may hold dots -- model_specific.yaml's and dev.yaml's keys are dot-paths themselves, so
+    model_specific.clip.opt.wd names the field `opt.wd` under `clip` -- so each step takes the longest run of
+    segments that names a declared field.
     """
     keys = [key for key in canonical_key_path(key_path).split(".") if key]
     if not keys:
         raise ValueError(f"Invalid dot-style override key: '{key_path}'")
 
-    cursor = cfg_dict
-    for depth, key in enumerate(keys):
-        if not isinstance(cursor, dict) or key not in cursor:
+    cursor, depth = cfg_dict, 0
+    while True:
+        ends = [end for end in range(len(keys), depth, -1)
+                if isinstance(cursor, dict) and ".".join(keys[depth:end]) in cursor]
+        if not ends:
             raise ValueError(
                 f"Unknown override key '{key_path}': '{'.'.join(keys[:depth + 1])}' is not a config field."
             )
-        if depth == len(keys) - 1:
+        key, depth = ".".join(keys[depth:ends[0]]), ends[0]
+        if depth == len(keys):
             cursor[key] = deepcopy(value)
-        else:
-            cursor = cursor[key]
+            return
+        cursor = cursor[key]
 
 def apply_overrides(cfg_dict: dict, overrides: dict | None) -> dict:
     if not overrides:
@@ -657,10 +666,39 @@ def apply_overrides(cfg_dict: dict, overrides: dict | None) -> dict:
 
     return merged
 
+def apply_baseline_overrides(cfg_snapshot: dict, overrides: dict) -> dict:
+    """A frozen config snapshot with a `baseline-overrides` set laid over it: a campaign's
+    (config/campaigns/CAMP/_baseline_overrides.yaml) over the config files' values, a study's over its campaign's
+    snapshot. The keys are dot-paths, addressed as an arm's or a coord's are, and reach every config file the
+    snapshot holds, each under its stem or its config.file alias (general.batch-size, model.arch.model-type,
+    hw.mixed-prec, reporting.eval.joint, manifold_viz.n-seeds, dataset_specific.cub.general.n-epochs,
+    model_specific.clip.opt.wd, dev.general.n-epochs) -- each set in the section it addresses (_set_by_dot_path: a key
+    that addresses no declared field raises). The set goes on record under `baseline_overrides`, over what the
+    snapshot records already (a study's over its campaign's), so every trial built from the snapshot is checked
+    for inert ones (inject_snapshots, get_config_train).
+    dev.yaml's overrides are then folded into `train` afresh: every trial's config has them laid over it
+    (get_config_train), so with `operational.dev` on they hold against a baseline override here as there. They
+    can't be folded out again, so a set that switches `operational.dev` off over a snapshot that has it on is
+    refused."""
+    cfg_snapshot = deepcopy(cfg_snapshot)
+    dev_folded = cfg_snapshot["train"]["operational"]["dev"]
+    siblings = {cfg_key(stem): stem for stem in cfg_snapshot if stem not in ("train", "baseline_overrides")}
+    cfg_dict = {**cfg_snapshot["train"], **{key: cfg_snapshot[stem] for key, stem in siblings.items()}}
+    for key_path, value in overrides.items():
+        _set_by_dot_path(cfg_dict, key_path, value)
+    for key, stem in siblings.items():
+        cfg_snapshot[stem] = cfg_dict.pop(key)
+    if dev_folded and not cfg_dict["operational"]["dev"]:
+        raise ValueError("operational.dev can't be switched off by a baseline override: dev.yaml's overrides are "
+                         "already folded into the config it is laid over")
+    cfg_snapshot["train"] = apply_dev_overrides(cfg_dict, cfg_snapshot["dev"])
+    cfg_snapshot["baseline_overrides"] = {**cfg_snapshot["baseline_overrides"], **overrides}
+    return cfg_snapshot
+
 def load_train_config_dict() -> dict:
-    """The base training config, assembled from config/trial/ and config/trial/train/. Its shape is what every
-    dot-path override addresses: train.yaml's fields sit at the top level unprefixed, and every sibling file
-    lands whole under its cfg key (its config/trial/aliases.yaml config.file alias, else its stem) -- split.yaml
+    """The base training config, assembled from config/train/ and config/harness/. Its shape is what every
+    dot-path override addresses: every file lands whole under its cfg key (its config/harness/aliases.yaml
+    config.file alias, else its stem) -- general.yaml under `general`, split.yaml
     under `split`, model.yaml under `model`, operational.yaml under `operational`, optimizer.yaml and
     lr_schedule.yaml under their aliases `opt` and `lr`, loss.yaml under `loss` (its per-target `loss1` /
     `loss2` blocks included, so they are addressed as loss.loss1.* / loss.loss2.*)."""
@@ -668,28 +706,26 @@ def load_train_config_dict() -> dict:
         with open(fpath) as f:
             return yaml.safe_load(f)
 
-    dpath_trial = paths["config"] / "trial"
-    dpath = dpath_trial / "train"
-    cfg = _load(dpath / "train.yaml")
-    for fpath in (dpath_trial / "split.yaml", dpath / "model.yaml", dpath_trial / "operational.yaml",
-                  dpath / "optimizer.yaml", dpath / "lr_schedule.yaml", dpath / "loss.yaml"):
-        cfg[cfg_key(fpath.stem)] = _load(fpath)
-    return cfg
+    dpath, dpath_harness = paths["config"] / "train", paths["config"] / "harness"
+    return {cfg_key(fpath.stem): _load(fpath)
+            for fpath in (dpath / "general.yaml", dpath_harness / "split.yaml", dpath / "model.yaml",
+                          dpath_harness / "operational.yaml", dpath / "optimizer.yaml", dpath / "lr_schedule.yaml",
+                          dpath / "loss.yaml")}
 
 def load_reporting_config_dict() -> dict:
-    with open(paths["config"] / "trial" / "reporting.yaml") as f:
+    with open(paths["config"] / "harness" / "reporting.yaml") as f:
         return yaml.safe_load(f)
 
 def load_dev_config_dict() -> dict:
-    with open(paths["config"] / "trial" / "train" / "dev.yaml") as f:
+    with open(paths["config"] / "train" / "dev.yaml") as f:
         return yaml.safe_load(f)
 
 def load_htargs_config_dict() -> dict:
-    with open(paths["config"] / "trial" / "train" / "htargs.yaml") as f:
+    with open(paths["config"] / "train" / "htargs.yaml") as f:
         return yaml.safe_load(f)
 
 def load_model_specific_config_dict() -> dict:
-    with open(paths["config"] / "trial" / "train" / "model_specific.yaml") as f:
+    with open(paths["config"] / "train" / "model_specific.yaml") as f:
         return yaml.safe_load(f)
 
 def _resolve_model_family(model_type: str) -> str:
@@ -717,7 +753,7 @@ def _get_by_dot_path(cfg_dict: dict, key_path: str):
     return cursor
 
 def apply_model_specific_defaults(cfg_dict: dict, model_specific_config: dict | None = None) -> dict:
-    """Fills the params config/trial/train/model_specific.yaml declares for the trial's model family
+    """Fills the params config/train/model_specific.yaml declares for the trial's model family
     (clip / siglip), each ONLY if null. Its keys are dot-paths into this config (opt.wd, loss.crit, ...),
     so a value set in the config proper wins and a family default only ever fills a hole."""
     cfg_out = deepcopy(cfg_dict)
@@ -734,27 +770,28 @@ def apply_model_specific_defaults(cfg_dict: dict, model_specific_config: dict | 
     return cfg_out
 
 def load_dataset_specific_config_dict() -> dict:
-    with open(paths["config"] / "trial" / "train" / "dataset_specific.yaml") as f:
+    with open(paths["config"] / "train" / "dataset_specific.yaml") as f:
         return yaml.safe_load(f)
 
 def apply_dataset_specific_defaults(cfg_dict: dict, dataset_specific_config: dict | None = None) -> dict:
-    """Fills n_epochs / n_chkpts, each only if null, from the trial's dataset entry in
-    config/trial/train/dataset_specific.yaml."""
+    """Fills general.n-epochs / general.n-chkpts, each only if null, from the trial's dataset entry in
+    config/train/dataset_specific.yaml, whose keys are dot-paths into this config as model_specific.yaml's are."""
     cfg_out = deepcopy(cfg_dict)
-    keys = [key for key in ("n-epochs", "n-chkpts") if cfg_out[key] is None]
+    keys = [key for key in ("general.n-epochs", "general.n-chkpts") if _get_by_dot_path(cfg_out, key) is None]
     if not keys:
         return cfg_out
     if dataset_specific_config is None:  # load live when no snapshot supplied; study trials pass the frozen snapshot
         dataset_specific_config = load_dataset_specific_config_dict()
     for key in keys:
-        cfg_out[key] = dataset_specific_config[cfg_out["dataset"]][key]
+        _set_by_dot_path(cfg_out, key, dataset_specific_config[cfg_out["dataset"]][key])
     return cfg_out
 
 def get_config_train(cfg_dict: dict) -> TrainConfig:
     overrides = cfg_dict.pop("_overrides", None)  # study trials: the merged arm + coord overrides
+    baseline_overrides = cfg_dict.pop("baseline-overrides", {})  # study trials: the campaign's + the study's, already part of the config (inject_snapshots)
     model_specific = cfg_dict.pop("model-specific", None)  # study trials inject the frozen snapshot; otherwise read live
     dataset_specific = cfg_dict.pop("dataset-specific", None)  # ditto
-    dev_overrides = cfg_dict.pop("dev-overrides", None)  # ditto (config/trial/train/dev.yaml, read only when `dev` is on)
+    dev_overrides = cfg_dict.pop("dev-overrides", None)  # ditto (config/train/dev.yaml, read only when `dev` is on)
     cfg_dict = apply_dev_overrides(cfg_dict, dev_overrides)
     cfg_dict = apply_model_specific_defaults(cfg_dict, model_specific)
     cfg_dict = apply_dataset_specific_defaults(cfg_dict, dataset_specific)
@@ -768,11 +805,11 @@ def get_config_train(cfg_dict: dict) -> TrainConfig:
     cfg_dict.setdefault("reporting", load_reporting_config_dict())
     cfg = TrainConfig(**field_kwargs(cfg_dict))
     if overrides is not None:
-        _check_overrides_live(cfg, overrides)
+        _check_overrides_live(cfg, {**baseline_overrides, **overrides})  # all four levels, against the config they add up to
     # study trials inject the frozen snapshot; otherwise load live. Either way it goes through
     # ManifoldVizConfig so the injected dict is validated too (not just the live yaml).
-    cfg_manifold_viz = cfg.manifold_viz if cfg.manifold_viz is not None else load_manifold_viz_trial_config_dict()
-    cfg.manifold_viz = yaml_keys(asdict(ManifoldVizConfig(**field_kwargs({**cfg_manifold_viz, **load_manifold_viz_render_config_dict()}))))
+    cfg_manifold_viz = cfg.manifold_viz if cfg.manifold_viz is not None else load_manifold_viz_config_dict()
+    cfg.manifold_viz = yaml_keys(asdict(ManifoldVizConfig(**field_kwargs(cfg_manifold_viz))))
     return cfg
 
 
@@ -781,7 +818,7 @@ class HardwareConfig:
 
     mixed_prec: bool  # bf16 autocast mixed precision for training and validation (bf16 needs no GradScaler)
     act_chkpt: bool
-    loss_chunk_size: dict  # {bce, xnce: int | None}; row-block height for the global-batch (BxB) loss per criterion family (bce: bce / bif-bce), row-band-sharded across ranks; None -> full BxB (no tiling/sharding). TrainConfig.loss_chunk_size is the trial's criterion's. See config/trial/hardware.yaml.
+    loss_chunk_size: dict  # {bce, xnce: int | None}; row-block height for the global-batch (BxB) loss per criterion family (bce: bce / bif-bce), row-band-sharded across ranks; None -> full BxB (no tiling/sharding). TrainConfig.loss_chunk_size is the trial's criterion's. See config/harness/hardware.yaml.
     cudnn_benchmark: bool  # torch.backends.cudnn.benchmark
     prefetch_factor: int
     max_n_workers_gpu: int | None
@@ -801,7 +838,7 @@ class HardwareConfig:
 
 
 def load_hardware_config_dict() -> dict:
-    with open(paths["config"] / "trial" / "hardware.yaml") as f:
+    with open(paths["config"] / "harness" / "hardware.yaml") as f:
         return yaml.safe_load(f)
 
 def get_config_hardware():
@@ -867,20 +904,12 @@ class ManifoldVizConfig:
             raise ValueError(f"orient.ema-tau must be in (0.0, 1.0], got {self.orient['ema-tau']}")
 
 
-def load_manifold_viz_trial_config_dict() -> dict:
-    """The half that decides what is computed and cached (projections.npz): frozen with the campaign."""
-    with open(paths["config"] / "trial" / "manifold_viz.yaml") as f:
-        return yaml.safe_load(f)
-
-def load_manifold_viz_render_config_dict() -> dict:
-    """The half that only decides how the cached projections are drawn: read live at every render."""
-    with open(paths["config"] / "render" / "manifold_viz.yaml") as f:
-        return yaml.safe_load(f)
-
 def load_manifold_viz_config_dict() -> dict:
-    """Both halves merged -- the whole ManifoldVizConfig, as the compute and render paths expect it. The
-    render half is always the live file, so a campaign's frozen trial half never pins its styling."""
-    return {**load_manifold_viz_trial_config_dict(), **load_manifold_viz_render_config_dict()}
+    """config/harness/manifold_viz.yaml as it reads now -- the whole ManifoldVizConfig, what is computed and cached
+    and how it is drawn alike. Frozen with the campaign: a study's trials and renders read it off the study's
+    snapshot, and only a re-render by hand (tools.regen_manifold_viz without `snapshot`) reads the live file."""
+    with open(paths["config"] / "harness" / "manifold_viz.yaml") as f:
+        return yaml.safe_load(f)
 
 @dataclass
 class StatsConfig:
@@ -925,6 +954,40 @@ def load_zip_config_dict() -> dict:
         return yaml.safe_load(f)
 
 
+CAMP_BASELINE_OVERRIDES_FNAME = "_baseline_overrides.yaml"  # under config/campaigns/CAMP/: the campaign's own, not a study
+
+def parse_baseline_overrides(entries: list) -> dict:
+    """A `baseline-overrides` list -- a study yaml's, or its campaign's (load_camp_baseline_overrides) -- as the
+    {key: value} mapping it amounts to, the keys in their cfg-key spelling (canonical_key_path). Baseline overrides
+    are not a matrix dimension: the list is flat like hpo-coords', one override key per entry, but each assigned ONE
+    value -- it takes scalars only (a dict would be a combo group and a list a combo list) -- and a key is listed
+    once."""
+    for entry in entries:
+        if not (isinstance(entry, dict) and len(entry) == 1):
+            raise ValueError(
+                f"each baseline-overrides entry must be ONE override key assigned its value "
+                f"(e.g. `- loss.crit: bce`), got {entry!r}"
+            )
+    nested = sorted(k for entry in entries for k, v in entry.items() if isinstance(v, (dict, list)))
+    if nested:
+        raise ValueError(
+            f"baseline-overrides takes scalar values -- no combo groups or combo lists: {nested}. "
+            f"It applies to every trial, so it has nothing to vary over; sweep in ablation-arms / hpo-coords instead."
+        )
+    overrides = [(canonical_key_path(k), v) for entry in entries for k, v in entry.items()]
+    keys = [k for k, _ in overrides]
+    repeated = sorted({k for k in keys if keys.count(k) > 1})
+    if repeated:
+        raise ValueError(f"baseline-overrides lists {repeated} more than once; each variable takes one entry.")
+    return dict(overrides)
+
+def load_camp_baseline_overrides(camp_name: str) -> dict:
+    """A campaign's own baseline overrides -- config/campaigns/CAMP/_baseline_overrides.yaml's `baseline-overrides`
+    list, written as a study's is -- as the {key: value} mapping it amounts to (parse_baseline_overrides)."""
+    with open(paths["config"] / "campaigns" / camp_name / CAMP_BASELINE_OVERRIDES_FNAME) as f:
+        return parse_baseline_overrides(yaml.safe_load(f)["baseline-overrides"])
+
+
 @dataclass
 class StudyConfig:
     """config/campaigns/CAMP/STUDY.yaml contents -- one study's trial matrix (see campaign_runner): its arms
@@ -932,11 +995,12 @@ class StudyConfig:
     then each arm's best coord per dataset topped up to n-trials-refine seeds in the refine phase (null: no refine
     phase), then -- with trainval -- each of those picks retrained on the trainval partition up to its
     refine-selected checkpoint, one run per refine seed (the trainval phase). baseline-overrides is a flat set of
-    overrides laid on every trial of the study, nameless -- arm / coord names read as if it were empty -- listed
-    as hpo-coords is, one override key per entry, but each assigned ONE value; held here as the {key: value}
-    mapping the list amounts to.
-    Override keys are dot-paths into the trial config (utils.config.load_train_config_dict's shape: a sibling
-    file's fields under its stem or its config.file alias, train.yaml's unprefixed), rewritten here to their
+    overrides laid over the campaign's baseline config into the study's own, which every trial of the study is
+    built from (campaign_runner._load_or_build_study_config) -- nameless: arm / coord names read as if it were
+    empty -- listed as hpo-coords is, one override key per entry, but each assigned ONE value; held here as the
+    {key: value} mapping the list amounts to (parse_baseline_overrides).
+    Override keys are dot-paths into the trial config (utils.config.load_train_config_dict's shape: every
+    file's fields under its stem or its config.file alias), rewritten here to their
     cfg-key spelling (canonical_key_path). active is the study's on/off switch: (false) it stays under its
     campaign's config dir but is not run -- the runners skip it, and stop launching its trials when it is switched
     off while it runs (campaign_runner._switched_off)."""
@@ -958,21 +1022,7 @@ class StudyConfig:
         if not isinstance(self.active, bool):
             raise ValueError(f"active must be true or false, got {self.active!r}")
 
-        # baseline-overrides is not a matrix dimension: it is one flat set of overrides laid on every trial
-        # of the study -- a flat list like hpo-coords', one override key per entry, but each assigned ONE value: it
-        # takes scalars only -- a dict would be a combo group and a list a combo list
-        for entry in self.baseline_overrides:
-            if not (isinstance(entry, dict) and len(entry) == 1):
-                raise ValueError(
-                    f"each baseline-overrides entry must be ONE override key assigned its value "
-                    f"(e.g. `- loss.crit: bce`), got {entry!r}"
-                )
-        nested = sorted(k for entry in self.baseline_overrides for k, v in entry.items() if isinstance(v, (dict, list)))
-        if nested:
-            raise ValueError(
-                f"baseline-overrides takes scalar values -- no combo groups or combo lists: {nested}. "
-                f"It applies to every trial, so it has nothing to vary over; sweep in ablation-arms / hpo-coords instead."
-            )
+        self.baseline_overrides = parse_baseline_overrides(self.baseline_overrides)
 
         if self.n_trials_refine is not None and self.n_trials_screen > self.n_trials_refine:
             raise ValueError(
@@ -1008,16 +1058,13 @@ class StudyConfig:
         def canonical_items(combo_groups):
             return [[{k if k == "name" else canonical_key_path(k): v for k, v in item.items()} for item in group]
                     for group in combo_groups]
-        self.baseline_overrides = [{canonical_key_path(k): v for k, v in entry.items()} for entry in self.baseline_overrides]
         self.ablation_arms = canonical_items(self.ablation_arms)
         self.hpo_coords = [{canonical_key_path(k): values for k, values in variable.items()} for variable in self.hpo_coords]
 
-        for name, entries in (("baseline-overrides", self.baseline_overrides), ("hpo-coords", self.hpo_coords)):
-            keys = [k for entry in entries for k in entry]
-            repeated = sorted({k for k in keys if keys.count(k) > 1})
-            if repeated:
-                raise ValueError(f"{name} lists {repeated} more than once; each variable takes one entry.")
-        self.baseline_overrides = {k: v for entry in self.baseline_overrides for k, v in entry.items()}
+        keys = [k for variable in self.hpo_coords for k in variable]
+        repeated = sorted({k for k in keys if keys.count(k) > 1})
+        if repeated:
+            raise ValueError(f"hpo-coords lists {repeated} more than once; each variable takes one entry.")
 
 
 @dataclass

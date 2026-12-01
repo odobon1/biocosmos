@@ -63,7 +63,7 @@ def _make_targ_data(B, K, R, class_encs_b):
 
 def _cfg(lambda_=0.0, blend_type="targ", unitless=False, shared=True, clamp=False, block=None, type_res="res", focal_gamma=0.0,
          cls_imb=None, norm=False, sim="cos"):
-    """The loss-level config (train.yaml's `loss` block, as InfoNCECriterion reads it)."""
+    """The loss-level config (loss.yaml, as InfoNCECriterion reads it)."""
     return {
         "crit": "xnce", "sim": sim, "blend": {"lambda": lambda_, "type": blend_type}, "unitless": unitless,
         "xnce": {"block-res": None if block is None else f"{block}-{type_res}"},
@@ -76,7 +76,7 @@ def _cfg(lambda_=0.0, blend_type="targ", unitless=False, shared=True, clamp=Fals
 
 
 def _spec(targ, tsm_type="linear", sm_scale="pinned"):
-    """A target spec (train.yaml's loss1 / loss2 block)."""
+    """A target spec (loss.yaml's loss1 / loss2 block)."""
     return {"targ": targ, "xnce": {"tsm": {"type": tsm_type, "sm-scale": sm_scale}}}
 
 

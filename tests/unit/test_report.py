@@ -664,18 +664,19 @@ def _write_coord_overrides(dpath_phase, dataset, arm, coord, coord_payload) -> N
     (campaign_runner._write_overrides): its coord side the declared hpo-coords overrides, keys in the yaml's order."""
     dpath_coord = _dpath_coord(dpath_phase, dataset, arm, coord)
     dpath_coord.mkdir(parents=True, exist_ok=True)
-    (dpath_coord / "overrides.json").write_text(json.dumps({"arm": {}, "coord": coord_payload, "baseline": {}}))
+    (dpath_coord / "overrides.json").write_text(json.dumps({"arm": {}, "coord": coord_payload}))
 
 
 def _campaign_phase(tmp_path, phase="screen", aliases=None) -> Path:
-    """A phase dir in its campaign's tree, tmp_path/camp/_study/s/_phase/PHASE, the campaign's cfg_baseline.json
+    """A phase dir in its study's tree, tmp_path/camp/_study/s/_phase/PHASE, the study's study_baseline_config.json
     holding its frozen aliases as the runner writes them (utils.config.freeze_aliases): the hpo2d tables spell their
     variables and values by those. `aliases` their `config` block -- the repo's aliases.yaml's by default."""
     if aliases is None:
         aliases = load_aliases_config_dict()["config"]
-    (tmp_path / "camp").mkdir(exist_ok=True)
-    (tmp_path / "camp" / "cfg_baseline.json").write_text(json.dumps({"aliases": freeze_aliases({"config": aliases})}))
-    return tmp_path / "camp" / "_study" / "s" / "_phase" / phase
+    dpath_study = tmp_path / "camp" / "_study" / "s"
+    dpath_study.mkdir(parents=True, exist_ok=True)
+    (dpath_study / "study_baseline_config.json").write_text(json.dumps({"aliases": freeze_aliases({"config": aliases})}))
+    return dpath_study / "_phase" / phase
 
 
 def _complete_trial(dpath_phase, coord, score, trial="1", killed=False) -> None:
@@ -780,10 +781,10 @@ def test_update_arm_metrics_hpo2d_tables_take_every_pair_at_the_best_of_the_rest
 
 
 def test_update_arm_metrics_hpo2d_tables_spell_by_the_campaigns_frozen_aliases(tmp_path, monkeypatch) -> None:
-    # a grid's file name, corner cell, axis values and title go by the aliases the CAMPAIGN froze at its launch
-    # (cfg_baseline.json's -- the tables its arm / coord names were built from), not by config/trial/aliases.yaml as
+    # a grid's file name, corner cell, axis values and title go by the aliases the STUDY froze at its launch
+    # (study_baseline_config.json's -- the tables its arm / coord names were built from), not by config/harness/aliases.yaml as
     # it reads now: an alias added, changed or dropped there while the campaign runs can't part the grids from the
-    # coord dirs and the scores tables' rows. Here the campaign froze other aliases than the repo's (LR / Alpha,
+    # coord dirs and the scores tables' rows. Here the study froze other aliases than the repo's (LR / Alpha,
     # 2e-5): a variable alias and a value alias of its own for lr.init, none for the two other variables
     slf = "loss.logits.scalar-lr-factor"
     dpath_phase = _campaign_phase(tmp_path, aliases={"param": {"lr.init": "Rate"}, "param-value": {"lr.init": {2.0e-5: "slow"}},

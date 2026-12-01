@@ -53,7 +53,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from utils.config import fmt_name_value, group_path, load_manifold_viz_render_config_dict, name_value, thaw_aliases
+from utils.config import fmt_name_value, group_path, name_value, thaw_aliases
 from utils.ddp import rank0
 from utils.manifold_viz import VizContext, render_eval
 from utils.train import ArtifactManager, arm_lock, copy_viz, dpath_eval_seq, dpath_viz_cache, dpath_viz_plots, fpath_eval_scores
@@ -404,7 +404,7 @@ def _plot_chkpt_means(epochs, means, spreads, idx_best, n_trials, spread_type, s
 @rank0
 def _render_missing_stills(dpath_eval, chkpt, metadata):
     """Draw eval dir `dpath_eval`'s stills from its cached projections when the selection lands on an eval that
-    has none: render/manifold_viz.yaml's `stills: marked` draws only the marked evals at render time, and the
+    has none: manifold_viz.yaml's `stills: marked` draws only the marked evals at render time, and the
     coord's pick can move to an unmarked one as later trials land. Deferred until the coord's pick is final, so
     a moving pick doesn't bake stale (selected) marks into the titles -- mid-coord, copy_viz below simply finds
     nothing, the transient state this resolves on the coord's last trial's completion. Skipped when the eval's
@@ -422,10 +422,8 @@ def _render_missing_stills(dpath_eval, chkpt, metadata):
     arm, coord = dpath_coord.parent.parent.name, dpath_coord.name
     if not coord_complete(ArtifactManager.dataset, arm, coord):
         return
-    # the render worker's config: the campaign's frozen trial half + the live render half
-    # (tools.regen_manifold_viz's snapshot mode)
-    cfg_manifold_viz = {**load_json(ArtifactManager.dpath_phase.parents[3] / "cfg_baseline.json")["manifold_viz"],
-                        **load_manifold_viz_render_config_dict()}
+    # the render worker's config: the study's frozen one (tools.regen_manifold_viz's snapshot mode)
+    cfg_manifold_viz = load_json(ArtifactManager.dpath_phase.parents[1] / "study_baseline_config.json")["manifold_viz"]
     viz_context = VizContext(arm=arm, coord=coord, dataset=metadata["dataset"], split=metadata["split"],
                              eval_pt="val")
     dpath_evals = dpath_eval.parent
@@ -995,9 +993,9 @@ def _render_hpo2d_tables(dpath_stats, dataset, arm, coords, comps_all, eval_grou
     """Render the arm's coords' composite mAP All on `dataset` as 2-D grids over the variables hpo-coords sweeps: one
     grid per PAIR of them and per eval group -- dpath_stats/scores-hpo2d_VAR1_VAR2.png for native,
     dpath_stats/secondary/scores-hpo2d_VAR1_VAR2_GROUP.png for the rest, VAR a variable's alias or its key where it has
-    none. Variables and values alike go by the campaign's FROZEN aliases (cfg_baseline.json's, the tables its arm /
+    none. Variables and values alike go by the study's FROZEN aliases (study_baseline_config.json's, the tables its arm /
     coord names were built from), so a grid's file name and labels never part from the coord dirs and the scores
-    tables' rows when config/trial/aliases.yaml is edited while the campaign runs.
+    tables' rows when config/harness/aliases.yaml is edited while the campaign runs.
 
     The variables and their values are the PLAN's: phase_metadata.json's `coords`, the planned coords' overrides,
     whose keys and values keep the study yaml's order and which the runner rewrites whenever it applies an edit of
@@ -1028,7 +1026,7 @@ def _render_hpo2d_tables(dpath_stats, dataset, arm, coords, comps_all, eval_grou
     swept = [key for key in values if len(values[key]) > 1]
     if len(swept) < 2:
         return
-    tables = thaw_aliases(load_json(ArtifactManager.dpath_phase.parents[3] / "cfg_baseline.json")["aliases"])["config"]
+    tables = thaw_aliases(load_json(ArtifactManager.dpath_phase.parents[1] / "study_baseline_config.json")["aliases"])["config"]
     aliases = {key: tables["param"].get(key, key) for key in swept}
     spell = lambda key, val: name_value(key, val, tables["param-value"], tables["universal-value"])
     for key_v, key_h in itertools.combinations(swept, 2):

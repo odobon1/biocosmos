@@ -70,9 +70,7 @@ class _FakeCoordCfg:
     n_trials_total: int = 8
     dataset: str = "cub"
     split: dict = field(default_factory=lambda: {"split": "main7", "train-pt": "train"})
-    n_epochs: int = 5
-    n_chkpts: int = 5
-    batch_size: int = 1_024
+    general: dict = field(default_factory=lambda: {"n-epochs": 5, "n-chkpts": 5, "batch-size": 1_024})
     reporting: dict = field(default_factory=dict)
     operational: dict = field(default_factory=lambda: {"dev": False, "kill-thresh": None, "del-base-eval-cache": None})
     model: dict = field(default_factory=lambda: {
@@ -102,7 +100,7 @@ def test_save_metadata_coord_splits_config_and_crash_count(tmp_path, monkeypatch
     config = json.loads((tmp_path / "config.json").read_text())
     assert "loss" in config and "loss1" in config["loss"] and "phase" not in config and "arm" not in config and "coord" not in config  # config params kept, identity keys stripped
     assert config["split"] == {"train-pt": "train"} and "operational" not in config  # the split name and the run-management knobs stripped, the partition kept
-    assert "n-epochs" not in config and "n-chkpts" not in config  # dataset-resolved, not coord params
+    assert config["general"] == {"batch-size": 1_024}  # n-epochs / n-chkpts are dataset-resolved, not coord params
     assert json.loads((tmp_path / "coord_metadata.json").read_text()) == {
         "n_crashes": {"ram": 0, "vram": 0, "other": 0},
         "horizon": {
@@ -130,7 +128,7 @@ def test_save_metadata_coord_splits_config_and_crash_count(tmp_path, monkeypatch
     assert json.loads((tmp_path / "coord_metadata.json").read_text()) == metadata
     assert json.loads((tmp_path / "config.json").read_text()) == config
 
-    cfg.n_epochs = 2  # n_epochs is pruned from config.json, so a differing resolved duration still matches it
+    cfg.general["n-epochs"] = 2  # general.n-epochs is pruned from config.json, so a differing resolved duration still matches it
     ArtifactManager.save_metadata_coord(cfg)
     assert json.loads((tmp_path / "config.json").read_text()) == config
 
@@ -402,8 +400,8 @@ def test_base_eval_key_normalizes_family_inert_components() -> None:
     def cfg(model_type, non_causal=False, vis_proj_head=None, img_norm="base", train_pt="train"):
         return SimpleNamespace(
             model={"arch": {"model-type": model_type, "clip": {"non-causal": non_causal}, "siglip": {"vis-proj-head": vis_proj_head}}},
-            dataset="cub", split={"split": "dev", "train-pt": train_pt}, img_norm=img_norm,
-            text_template={"train": "train", "eval": "sci"}, seed=42,
+            dataset="cub", split={"split": "dev", "train-pt": train_pt},
+            general={"img-norm": img_norm, "text-template": {"train": "train", "eval": "sci"}}, seed=42,
         )
 
     assert ArtifactManager.base_eval_key(cfg("siglip-vitb16")) == \
@@ -587,7 +585,7 @@ def test_record_train_batch_records_the_block_res_record_without_the_diagnostics
 def test_samps_stop_is_the_selected_checkpoint_threshold() -> None:
     # the trainval phase stops at chkpt_stop's threshold; null (every other phase) and the last index run to
     # sample_volume itself, which covers the skipped last mid-train threshold the way the final eval does
-    cfg = SimpleNamespace(sample_volume=1_000, n_chkpts=10, chkpt_interval=100, chkpt_stop=None)
+    cfg = SimpleNamespace(sample_volume=1_000, general={"n-chkpts": 10}, chkpt_interval=100, chkpt_stop=None)
     assert samps_stop(cfg) == 1_000
     cfg.chkpt_stop = 3
     assert samps_stop(cfg) == 300
@@ -598,7 +596,7 @@ def test_samps_stop_is_the_selected_checkpoint_threshold() -> None:
 def test_kill_chkpt_rounds_the_threshold_up_to_the_nearest_eval() -> None:
     # kill-thresh is a fraction of the run; the kill check runs at the train-time eval nearest it,
     # rounded up (ceil(kill-thresh * n_chkpts)); null turns it off
-    cfg = SimpleNamespace(n_chkpts=10, operational={"kill-thresh": None})
+    cfg = SimpleNamespace(general={"n-chkpts": 10}, operational={"kill-thresh": None})
     assert kill_chkpt(cfg) is None
     cfg.operational["kill-thresh"] = 0.05
     assert kill_chkpt(cfg) == 1
@@ -623,8 +621,7 @@ def test_deliver_base_model_fills_the_trial_dir_with_untrained_weights(tmp_path,
     monkeypatch.setattr(ArtifactManager, "split", "main7")
     model = torch.nn.Linear(2, 1)
     cfg = SimpleNamespace(
-        n_epochs=5,
-        n_chkpts=3,
+        general={"n-epochs": 5, "n-chkpts": 3},
         samps_per_epoch=1_000,
         reporting={"eval": {"native-macro": False, "joint": False, "joint-macro": False},
                    "learning-curves": {"hpsm": {"kappas": [0.0], "multimodal": False}}},
@@ -734,7 +731,7 @@ def _opt_groups(model, text_vocab=True, pooling_query=True):
     opt = {"wd": 0.2, "wd-excl": {"text-vocab": text_vocab, "siglip": {"pooling-query": pooling_query}},
            "beta1": 0.9, "beta2": 0.98, "eps": 1.0e-6}
     cfg = SimpleNamespace(loss={"logits": {"scalar-lr-factor": 10.0}}, lr={"init": 1.0e-4, "decay-factor": None},
-                          opt=opt, sample_volume=10_000, batch_size=1_000)
+                          opt=opt, sample_volume=10_000, general={"batch-size": 1_000})
     pipe = SimpleNamespace(cfg=cfg, modelw=SimpleNamespace(model=ddp), lr_warmup=0)
 
     TrainPipeline.init_opt_and_lr_sched(pipe)
@@ -788,7 +785,7 @@ def test_wd_excl_toggles_put_their_embedding_under_weight_decay(model_type) -> N
 # ---- checkpoint path: a TrainPipeline carrying just the state that path touches, over a real trial dir
 
 _CHKPT_CFG = dict(campaign="cmp", study="study", phase="screen", dataset="cub", arm="sp", coord="base", idx_seed=0,
-                  split={"split": "main7", "train-pt": "train"}, n_chkpts=5, n_epochs=5, samps_per_epoch=1_000,
+                  split={"split": "main7", "train-pt": "train"}, general={"n-chkpts": 5, "n-epochs": 5}, samps_per_epoch=1_000,
                   device=torch.device("cpu"),
                   reporting={"plot-every": "chkpt", "learning-curves": {"hpsm": {"kappas": [0.0], "multimodal": False}},
                              "eval": {"native-macro": False, "joint": False, "joint-macro": False}})
@@ -850,7 +847,7 @@ def _launch(cfg):
         pipe.data = TrialData.resume(ArtifactManager.dpath_trial, ArtifactManager.load_trial_state())
     else:
         pipe.data = TrialData(ArtifactManager.dpath_trial)
-        ArtifactManager.save_metadata_trial(pipe.data, 0, pipe.time_tracker, 0, cfg.n_epochs, cfg.n_chkpts, 0,
+        ArtifactManager.save_metadata_trial(pipe.data, 0, pipe.time_tracker, 0, cfg.general["n-epochs"], cfg.general["n-chkpts"], 0,
                                             train.snapshot_memory(None), False, init_flag=True)
     return pipe
 

@@ -868,7 +868,7 @@ normalization stats.
 `norm_stats` holds the per-channel RGB mean and std (on the `[0, 1]` pixel scale)
 of the `train`, `trainval` and `whole` partitions, as
 `{partition: {"mean": (R, G, B), "std": (R, G, B)}}`. A trial run with
-`img_norm: dataset` (`config/trial/train/train.yaml`) normalizes images with the
+`img-norm: dataset` (`config/train/general.yaml`) normalizes images with the
 stats of the partition it trains on instead of the base model's own.
 
 They are computed in one pass over the split's images (`compute_norm_stats`): the

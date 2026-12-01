@@ -1,4 +1,4 @@
-# FROZEN at campaign launch, into artifacts/CAMP/cfg_baseline.json --
+# FROZEN at campaign launch, into artifacts/CAMP/camp_baseline_config.json --
 # edits never reach an existing campaign; every trial of it, original or added later, reads this snapshot.
 
 mixed-prec: true  # {true, false}; mixed precision
@@ -9,7 +9,7 @@ act-chkpt: true  # {true, false}; activation checkpointing
 # trial reads its own criterion's entry: bce for the BCE family (bce/bif-bce), xnce for
 # InfoNCE. null -> materialize the full BxB matrices. An int U shards the rows across ranks
 # and sweeps each rank's band in U x B blocks -- exact-equivalent, peak VRAM O(U*B).
-# batch-size must be a multiple of G x U. bif-bce and xnce sweep two tiles per block (one
+# general.batch-size must be a multiple of G x U. bif-bce and xnce sweep two tiles per block (one
 # per anchor direction). With reporting.batch-diagnostics.sim-targ-stats on, bce also forms
 # the second direction's sim tile per block (no grad: the T2I hard-pair margins are read off
 # it), and xnce takes one more sweep of the band for its pair-level sim-grad entropies.
@@ -25,7 +25,7 @@ prefetch-factor: 2  # dataloader prefetch factor
 # hard ceiling on workers/GPU; null -> auto = min(CPU bound: (n_cpus // n_gpus) - 2,
 # RAM bound: workers whose ~(2 + prefetch-factor) uint8 sub-batches each -- x2 for the
 # train+eval loader overlap at train-time evals -- plus the main processes' 3, fit the
-# alloc's RAM less headroom), scales with the live alloc + batch-size + model resolution
+# alloc's RAM less headroom), scales with the live alloc + general.batch-size + model resolution
 max-n-workers-gpu: null  # {null, [int]}
 pin-memory: false  # {true, false}; dataloader pins host RAM for faster host --> GPU copies, higher RAM cost
 

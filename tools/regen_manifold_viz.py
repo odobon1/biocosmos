@@ -1,7 +1,7 @@
 """
 Re-render a campaign's (or one trial's) manifold-viz plots from cached projections -- no train/eval rerun.
 Reads each eval's projections.npz under <trial_dir>/eval/all/ and regenerates the plots using the
-CURRENT config/{trial,render}/manifold_viz.yaml (so edits to colors/bg-color/gif.frame-dur/orient.ema-tau,
+CURRENT config/harness/manifold_viz.yaml (so edits to colors/bg-color/gif.frame-dur/orient.ema-tau,
 to the plot-2panel/plot-7panel/plot-6panel group toggles and to the stills gate (all/marked: which evals get
 per-eval stills) take effect; the cached PCA/t-SNE/UMAP coords are reused, so tsne.* / umap.* cannot change
 here -- a refit needs the raw embeddings (embs.npz), gone under store-cache: false, plus deleting the coords).
@@ -31,16 +31,16 @@ CAMP/_study/STUDY/_phase/PHASE/_dataset/DATASET/_arm/ARM/_coord/COORD/_trial/TRI
             artifacts/). This is the form the study render worker spawns per completed trial.
 evo_only    re-render only the cross-eval evolving GIFs (per-eval plots left as-is; test trials, which have none, skipped)
 no_evo      render only the per-eval plots, skip the cross-eval evolving GIFs
-snapshot    use the campaign's frozen config snapshot (artifacts/CAMP/cfg_baseline.json),
-            reading its manifold_viz field, instead of the live config/{trial,render}/manifold_viz.yaml --
-            used by the study render worker. Omit it to pick up edits to config/{trial,render}/manifold_viz.yaml, which is the
+snapshot    use each study's frozen config snapshot (artifacts/CAMP/_study/STUDY/study_baseline_config.json),
+            reading its manifold_viz field, instead of the live config/harness/manifold_viz.yaml --
+            used by the study render worker. Omit it to pick up edits to config/harness/manifold_viz.yaml, which is the
             point of re-rendering by hand.
 """
 
 from pathlib import Path
 import sys
 
-from utils.config import load_manifold_viz_config_dict, load_manifold_viz_render_config_dict
+from utils.config import load_manifold_viz_config_dict
 from utils.manifold_viz import (compute_umap_eval, compute_umap_projections, compute_umap_pooled, render_eval,
                              render_evolution, render_test_eval, VizContext, _eval_marks, _ordered_eval_dirs)
 from utils.report import coord_complete, update_best_coord, update_test_best_coord
@@ -78,9 +78,9 @@ def render_test_trial(dpath_trial, cfg_manifold_viz=None):
         cfg_manifold_viz = load_manifold_viz_config_dict()
     dpath_eval = dpath_trial / "eval" / "sel"
     dpath_phase = dpath_trial.parents[7]
-    # the split from the campaign's frozen config snapshot: the coord's config.json copy prunes split.split (an inert
+    # the split from the study's frozen config snapshot: the coord's config.json copy prunes split.split (an inert
     # param there, train.ArtifactManager.save_metadata_coord), and its chkpt_stop names the eval in the titles
-    split = load_json(dpath_phase.parents[3] / "cfg_baseline.json")["train"]["split"]["split"]  # CAMP/_study/STUDY/_phase/PHASE
+    split = load_json(dpath_phase.parents[1] / "study_baseline_config.json")["train"]["split"]["split"]  # STUDY/_phase/PHASE
     chkpt_stop = load_json(dpath_trial.parents[1] / "config.json")["chkpt-stop"]
     viz_context = VizContext(
         arm=dpath_trial.parents[3].name,
@@ -224,18 +224,20 @@ def main():
     target = targets[0].strip("/")
     evo_only, skip_evo = "evo_only" in flags, "no_evo" in flags
     camp_name = parts[0]
-    cfg_manifold_viz = None
-    if "snapshot" in flags:
-        cfg_manifold_viz = load_json(paths["artifacts"] / camp_name / "cfg_baseline.json")["manifold_viz"]
-        cfg_manifold_viz = {**cfg_manifold_viz, **load_manifold_viz_render_config_dict()}
+
+    def cfg_manifold_viz(study_name):  # `snapshot`: the study's frozen manifold-viz config
+        if "snapshot" not in flags:
+            return None
+        return load_json(paths["artifacts"] / camp_name / "_study" / study_name / "study_baseline_config.json")["manifold_viz"]
+
     if len(parts) == 1:  # a bare name: the whole campaign
         for study_name in _study_names(camp_name):
             print(f"{camp_name}/{study_name}", flush=True)
-            render_study(camp_name, study_name, evo_only, skip_evo, cfg_manifold_viz)
-    elif parts[4] == "test":  # else a trial path
-        render_test_trial(paths["artifacts"] / target, cfg_manifold_viz)
+            render_study(camp_name, study_name, evo_only, skip_evo, cfg_manifold_viz(study_name))
+    elif parts[4] == "test":  # else a trial path, CAMP/_study/STUDY/_phase/PHASE/...
+        render_test_trial(paths["artifacts"] / target, cfg_manifold_viz(parts[2]))
     else:
-        render_trial(paths["artifacts"] / target, evo_only, skip_evo, cfg_manifold_viz)
+        render_trial(paths["artifacts"] / target, evo_only, skip_evo, cfg_manifold_viz(parts[2]))
 
 
 if __name__ == "__main__":

@@ -5,8 +5,8 @@ For every launched study of a campaign (artifacts/CAMP/_study/STUDY/, in name or
 every phase of the study (screen/, and refine/ + trainval/ when they exist), from its persisted data_trial.pkl using the
 CURRENT utils/report.py plotting code and config/render/learning_curves.yaml settings (dpi) -- no train/eval rerun -- so
 styling/layout edits take effect for an
-already-run study. Each trial's config is rebuilt exactly as on the study launch path (its campaign's frozen
-cfg_baseline.json snapshot + the coord's overrides.json, arm + coord overrides merged, against the SLURM alloc
+already-run study. Each trial's config is rebuilt exactly as on the study launch path (its study's frozen
+study_baseline_config.json snapshot + the coord's overrides.json, arm + coord overrides merged, against the SLURM alloc
 recorded in phase_metadata.json rather than a live one -- so no SLURM job is needed) to recover samps_per_epoch
 (the plots' epoch axis) and the split whose n-shot bucket names label the n-shot panels. Trials without a
 data_trial.pkl (never checkpointed) are skipped; a tqdm bar per phase tracks the rest. Each complete arm's arm_summary/best_coord/ mirror (screen/ and refine/) is
@@ -35,7 +35,7 @@ def regen_learning_curves(camp_name, study_name):
         ArtifactManager.dpath_phase = dpath_study / "_phase" / phase
         if not ArtifactManager.dpath_phase.exists():  # phase not configured (n-trials-refine null / trainval false), or not reached yet
             continue
-        cfg_snapshot = load_json(paths["artifacts"] / camp_name / "cfg_baseline.json")
+        cfg_snapshot = load_json(dpath_study / "study_baseline_config.json")
         metadata = load_json(ArtifactManager.dpath_phase / "phase_metadata.json")
         # TrainConfig sizes its dataloader workers against the live SLURM alloc; hand it the alloc the phase
         # recorded at launch instead, so the rebuild matches the launch path and the tool also runs outside a job
@@ -68,7 +68,7 @@ def regen_learning_curves(camp_name, study_name):
             cfg_dict["seed"] = seed
             cfg_dict["dataset"] = dataset
             inject_snapshots(cfg_dict, cfg_snapshot)
-            cfg_dict["_overrides"] = {**overrides["baseline"], **overrides["arm"], **overrides["coord"]}
+            cfg_dict["_overrides"] = {**overrides["arm"], **overrides["coord"]}
             if phase == "trainval":  # the runner's phase-level injection; chkpt_stop doesn't touch the epoch axis
                 cfg_dict["split"]["train-pt"] = "trainval"
             cfg = get_config_train(cfg_dict)

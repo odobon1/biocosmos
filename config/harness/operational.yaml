@@ -1,10 +1,10 @@
-# FROZEN at campaign launch, into artifacts/CAMP/cfg_baseline.json --
+# FROZEN at campaign launch, into artifacts/CAMP/camp_baseline_config.json --
 # edits never reach an existing campaign; every trial of it, original or added later, reads this snapshot.
 
 dev: false  # {true, false}
 
 kill-thresh: null  # {null, (0.0, 1.0)}; Fraction of the training run at which a trial that has not improved on its
-# base model is killed: at the train-time eval nearest that fraction, rounded up (ceil(kill-thresh * n-chkpts)), if no
+# base model is killed: at the train-time eval nearest that fraction, rounded up (ceil(kill-thresh * general.n-chkpts)), if no
 # eval so far has beaten the base eval's Composite-All Native mAP, the trial ends there and counts as complete --
 # scored at its own best checkpoint and shaded yellow in the stats tables (see README); (null) Never kill
 

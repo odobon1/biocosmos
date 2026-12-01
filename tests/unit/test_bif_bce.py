@@ -22,7 +22,7 @@ from models import VLMWrapper
 
 
 def _cfg(crit, lambda_=0.0, cls_imb=None, focal_gamma=0.0, dsmr=False, neut=False, center=None):
-    """The loss-level config (train.yaml's `loss` block, as the criterion reads it)."""
+    """The loss-level config (loss.yaml, as the criterion reads it)."""
     return {
         "crit": crit, "sim": "cos", "blend": {"lambda": lambda_, "type": "targ"}, "unitless": False,
         "xnce": {"block-res": None},
@@ -38,7 +38,7 @@ def _cfg(crit, lambda_=0.0, cls_imb=None, focal_gamma=0.0, dsmr=False, neut=Fals
 
 
 def _targ(targ, tsm_type="linear"):
-    """A target spec (train.yaml's loss1 / loss2 block); the tsm is read by InfoNCE only."""
+    """A target spec (loss.yaml's loss1 / loss2 block); the tsm is read by InfoNCE only."""
     return {"targ": targ, "xnce": {"tsm": {"type": tsm_type, "sm-scale": 1.0}}}
 
 

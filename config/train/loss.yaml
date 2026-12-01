@@ -1,4 +1,4 @@
-# FROZEN at campaign launch, into artifacts/CAMP/cfg_baseline.json --
+# FROZEN at campaign launch, into artifacts/CAMP/camp_baseline_config.json --
 # edits never reach an existing campaign; every trial of it, original or added later, reads this snapshot.
 
 # Loss params: one criterion over the blended target distribution Y = (1 - lambda) * Y1 + lambda * Y2, Yk the
@@ -15,12 +15,15 @@ sim: cos  # {cos, geo}
 blend:  # Blend of loss1's / loss2's targets, under weights (1 - lambda, lambda)
   lambda: 0.0  # [0.0, 1.0]; loss2's share of the target blend; (0.0) loss1's target alone (loss2 inert); (1.0)
   # loss2's target alone (loss1 inert)
-  type: targ  # {targ, loss}; (targ) One loss against the blended target, L(Y); (loss) Blend of the per-target
-  # losses, (1 - lambda) * L(Y1) + lambda * L(Y2) -- one criterion, sim and weighting config either way; on shared
-  # logit scalars the loss is affine in the target, so the two coincide (value and gradients) unless a
+  type: loss  # {targ, loss};
+  # (targ) One loss against the blended target: L((1 - lambda) * Y1 + lambda * Y2));
+  # (loss) Blend of the per-target losses: (1 - lambda) * L(Y1) + lambda * L(Y2) -- one criterion, sim and weighting 
+  # config either way;
+  # On shared logit scalars the loss is affine in the target, so the two coincide (value and gradients) unless a
   # target-dependent factor is on: focal / DSMR / targ-mass-neut / xnce.block-res then read each term's
-  # own target, and unitless rescales each term; Inert iff (loss.blend.lambda: 0.0 | 1.0) or none of
-  # (loss.unitless, focal, DSMR, targ-mass-neut, xnce.block-res, loss.logits.shared: false) is live
+  # own target, and unitless rescales each term;
+  # Inert iff (loss.blend.lambda: 0.0 | 1.0) or none of (loss.unitless, focal, DSMR, targ-mass-neut, xnce.block-res, 
+  # loss.logits.shared: false) is live
 unitless: false  # {true, false}; (true) Rescale each loss term by its detached magnitude, L / L.detach() (bif-bce: by
 # L/2, its gradient-scale-equivalent value): a lone term reads a constant 1.0 (bif-bce 2.0), and under blend.type:
 # loss the terms are equalized to unit magnitude so lambda is loss2's share of the loss reading -- equivalently (with
@@ -99,7 +102,8 @@ logits:
     freeze: false  # {true, false}; (true) Non-learnable log-scale
     clamp: false  # {true, false}; (true) Cap logit scale at ln(100) before exp() so scale multiplier stays <= 100
     # (CLIP's stability cap; guards exp() overflow + bf16 quantization blowup) -- a held cap passes no gradient to
-    # the log-scale (the scale curve then sits at 100, the dlogscale strips at zero); (false) Unbounded
+    # the log-scale (the scale curve then sits at 100, the dlogscale strips at zero); (false) Unbounded;
+    # Google's SigLIP does not impose the exp(log-scale) <= 100 cap (although OpenCLIP does)
   bce:  # Sigmoid/BCE-path logit params; Inert iff (loss.crit: xnce)
     center: null  # {null, sim, grad-proj, grad-proj2}; Make dL/dsim zero-sum; (null) Disabled; (sim) Center
     # scaled sims about their mean before bias -- changes the forward (batch-dependent operating-point shift);

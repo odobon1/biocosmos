@@ -47,7 +47,8 @@ been planned again over its results -- as an edit under campaign_runner sends a 
                   None until published. plan: the phase's _Plan; trials: its (dataset, arm, coord, n) in launch
                   order, n the seed's 1-based index in plan's seeds (queue.Trial); final: None | 'complete' |
                   'incomplete'; stale: None | 'replan' | 'dropping' (queue.View). rev: moved on whenever a plan is
-                  replaced (queue.view). rejected (top level): the queue entry found unstartable, as it then read
+                  replaced (queue.view). rejected (top level): the queue entry found unstartable, with its
+                  campaign's config dir as it then read (_read_camp)
 """
 
 from functools import lru_cache
@@ -94,12 +95,23 @@ def _read_text(camp_name: str, study_name: str) -> str | None:
     except OSError:
         return None
 
+def _read_camp(camp_name: str) -> str | None:
+    """Every yaml under config/campaigns/CAMP/ as it reads now, as one string: what starting a study is decided on
+    -- its own yaml, and at its campaign's first launch its sibling studies' (validated with it:
+    campaign_runner._validate_campaign) and the campaign's baseline overrides. '' with no such dir, None when it
+    can't be read just now (unknown: looked at again at the next pass)."""
+    try:
+        return "".join(f"{fpath.name}\n{fpath.read_text()}\n"
+                       for fpath in sorted((cr.paths["config"] / "campaigns" / camp_name).glob("*.yaml")))
+    except OSError:
+        return None
+
 @lru_cache(maxsize=None)
 def _defn(text: str, camp_name: str, study_name: str) -> tuple:
-    """(StudyConfig, arms, coords, cfg_snapshot) of a study under one read of its yaml (`text`): the read
-    expanded over its campaign's frozen config snapshot, which never changes."""
+    """(StudyConfig, arms, coords, cfg_snapshot) of a started study under one read of its yaml (`text`): the read
+    expanded over the study's frozen config snapshot (frozen at its kickoff), which never changes."""
     cfg = StudyConfig(**field_kwargs(yaml.safe_load(text)))
-    cfg_snapshot = cr._load_or_create_campaign_config(camp_name)
+    cfg_snapshot = cr._load_snapshot(cr._fpath_study_config(camp_name, study_name))
     arms, coords = cr._expand_matrix(cfg.ablation_arms, cfg.hpo_coords, cfg_snapshot["aliases"], cfg.baseline_overrides)
     return cfg, arms, coords, cfg_snapshot
 
@@ -110,44 +122,57 @@ def _phases(cfg: StudyConfig) -> list[str]:
         return []
     return ["screen"] + (["refine"] if cfg.n_trials_refine is not None else []) + (["trainval"] if cfg.trainval else [])
 
+def _pin_alloc() -> None:
+    """Every config construction asks for this allocation (utils.config -> get_slurm_alloc -> scontrol): asked once
+    per process and answered from that from then on, instead of one scheduler request per arm x coord x dataset."""
+    alloc = utils.hardware.get_slurm_alloc()
+    utils.hardware.get_slurm_alloc = lambda: alloc
+
 def _check(camp_name: str, study_name: str, text: str) -> None:
-    """Validate a read of a study's yaml as campaign_runner validates one (_Study.read): it parses, its matrix
-    expands, and every arm x coord's effective config is constructed for every dataset -- on THIS session's
+    """Validate a read of a started study's yaml as campaign_runner validates one (_Study.read): it parses, its
+    matrix expands, and every arm x coord's effective config is constructed for every dataset -- on THIS session's
     allocation: a session the chain runs on a different number of GPUs (config/job_chain.yaml: slurm.n-gpus) is not
     checked for. Raises (_INVALID)."""
     cfg, arms, coords, cfg_snapshot = _defn(text, camp_name, study_name)
-    # every config construction asks for this allocation (utils.config -> get_slurm_alloc -> scontrol): asked once
-    # per process and answered from that from then on, instead of one scheduler request per arm x coord x dataset
-    alloc = utils.hardware.get_slurm_alloc()
-    utils.hardware.get_slurm_alloc = lambda: alloc
+    _pin_alloc()
     cr._Study(camp_name, study_name, cfg_snapshot)._check(cfg, arms, coords)
 
 def _kickoff(camp_name: str, study_name: str, text: str, clear: bool) -> dict:
-    """Start a study as a launch of campaign_runner does (run_study, up to its first phase), from `text`, its
-    yaml as read: the matrix validated before any side effect, its campaign's frozen config snapshot (created on the
-    campaign's first launch, reloaded from then on), study_metadata.json and its campaign's camp_metadata.json (a study
-    that campaign_runner started is refused there) -- written only once the snapshot is known to be one a chain can run, so a study refused for it is
-    still campaign_runner's to take -- base_eval_cache/ cleared for a new campaign whose snapshot says
-    so (`clear` off: left as it is, because trials of the chain's other campaigns are running, and read it), and every
-    arm x coord's effective config constructed for every dataset. Raises (_INVALID) for a study that can't be
-    started. Returns the study's queue.json entry."""
+    """Start a study as a launch of campaign_runner does (_study_steps, up to its first phase), from `text`, its
+    yaml as read. Everything is validated before anything is written: the matrix; the campaign's commit; its
+    campaign's config snapshot and its own (loaded where frozen, built where not: the campaign's under the study's
+    baseline-overrides, as `text` reads) -- which have to be ones a chain can run; at the campaign's first launch
+    every study of it that is switched on (campaign_runner._validate_campaign); and every arm x coord's effective
+    config of this one, constructed for every dataset. Only then are study_metadata.json and its campaign's
+    camp_metadata.json written (a study that campaign_runner started is refused there) -- so a study refused before
+    that is still campaign_runner's to take -- the two snapshots frozen where they are not yet, and base_eval_cache/
+    cleared for a new campaign whose snapshot says so (`clear` off: left as it is, because trials of the chain's
+    other campaigns are running, and read it). Raises (_INVALID) for a study that can't be started. Returns the
+    study's queue.json entry."""
     cfg = StudyConfig(**field_kwargs(yaml.safe_load(text)))
     cr._expand_matrix(cfg.ablation_arms, cfg.hpo_coords, baseline_overrides=cfg.baseline_overrides)
     cr._check_commit(camp_name)  # before anything of the study is written: a campaign is not resumed under another commit
     new_campaign = not (cr._dpath_campaign(camp_name) / "camp_metadata.json").exists()
-    cfg_snapshot = cr._load_or_create_campaign_config(camp_name)
-    del_base_eval_cache = cfg_snapshot["train"]["operational"]["del-base-eval-cache"]
-    if del_base_eval_cache == "trial":
-        raise SystemExit(f"campaign '{camp_name}' is frozen with operational.del-base-eval-cache: trial, which a job chain "
+    fpath_camp = cr._fpath_camp_config(camp_name)
+    cfg_camp = cr._load_or_build_campaign_config(camp_name)
+    cfg_snapshot = cr._load_or_build_study_config(camp_name, study_name, cfg_camp, cfg.baseline_overrides)
+    if cfg_snapshot["train"]["operational"]["del-base-eval-cache"] == "trial":
+        raise SystemExit(f"study '{camp_name}/{study_name}' runs under operational.del-base-eval-cache: trial, which a job chain "
                          f"can't honor -- its concurrent trials share base_eval_cache/. Run it with python -m campaign_runner.")
+    _pin_alloc()
+    if not fpath_camp.exists():
+        cr._validate_campaign(camp_name, cfg_camp)
+    arms, coords = cr._expand_matrix(cfg.ablation_arms, cfg.hpo_coords, cfg_snapshot["aliases"], cfg.baseline_overrides)
+    cr._Study(camp_name, study_name, cfg_snapshot)._check(cfg, arms, coords)
     cr._study_metadata(camp_name, study_name, "job_chain_runner")
-    if new_campaign and del_base_eval_cache == "campaign":
+    cr._freeze_snapshot(cfg_camp, fpath_camp)
+    cr._freeze_snapshot(cfg_snapshot, cr._fpath_study_config(camp_name, study_name))
+    if new_campaign and cfg_camp["train"]["operational"]["del-base-eval-cache"] == "campaign":
         if clear:
             cr._del_base_eval_cache()
         else:
             print(f"job_chain: '{camp_name}': base_eval_cache/ is not cleared (del-base-eval-cache: campaign) -- trials of "
                   f"the chain's other campaigns are running, and read it", flush=True)
-    _check(camp_name, study_name, text)
     return {"campaign": camp_name, "study": study_name, "text": text, "rejected": None,
             "phases": {phase: None for phase in _phases(cfg)}}
 
@@ -342,7 +367,8 @@ def _next_entry(q: dict) -> tuple[str, str | None, str, set] | None:
     entry the campaign queue calls for, as it reads now (campaign_runner._queue_entries: studies switched off are not
     entries), that the pool has not started -- (campaign, None, '', ...) for a queued campaign with no config dir. None
     when there is none, when the queue or that yaml can't be read just now (looked at again at the next pass), and
-    when the entry is the one already found unstartable as it reads (q['rejected'])."""
+    when the entry is the one already found unstartable, its campaign's config dir reading as it did then
+    (q['rejected'])."""
     try:
         entries = cr._queue_entries()
     except (OSError, yaml.YAMLError, TypeError, KeyError):
@@ -350,11 +376,12 @@ def _next_entry(q: dict) -> tuple[str, str | None, str, set] | None:
     started = {(entry["campaign"], entry["study"]) for entry in q["studies"]}
     for i, (camp_name, study_name) in enumerate(entries):
         if (camp_name, study_name) not in started:
-            text = "" if study_name is None else _read_text(camp_name, study_name)
-            nxt = [camp_name, study_name, text]
+            text, seen = "" if study_name is None else _read_text(camp_name, study_name), _read_camp(camp_name)
+            if text is None or seen is None or [camp_name, study_name, seen] == q["rejected"]:
+                return None
             # behind it: the started studies the queue first names after it (one named again further down -- a
             # campaign queued twice -- is where its first naming puts it)
-            return None if text is None or nxt == q["rejected"] else (*nxt, started & (set(entries[i + 1:]) - set(entries[:i])))
+            return camp_name, study_name, text, started & (set(entries[i + 1:]) - set(entries[:i]))
     return None
 
 def _to_start(q: dict, view: queue.View) -> tuple | None:
@@ -377,17 +404,19 @@ def _start_next(pool: Pool, q: dict) -> bool:
     sitting idle -- and comes back as soon as an earlier one has work again (queue.View.claimable's order). An
     entry ahead of a started study that still has trials to run doesn't wait for that: it is started at once, and
     takes its place in front of that study in queue.json -- the order trials are claimed in. An
-    entry that can't be started is reported and left until it, or its study's yaml, reads differently; nothing
-    behind it is started meanwhile. Returns whether queue.json changed."""
+    entry that can't be started is reported and left until its campaign's config dir reads differently (its own
+    yaml, a sibling study's that a campaign's first launch validates with it, the campaign's baseline overrides);
+    nothing behind it is started meanwhile. Returns whether queue.json changed."""
     view = queue.view(pool)
     if (nxt := _to_start(q, view)) is None:
         return False
     camp_name, study_name, text, behind = nxt
+    seen = _read_camp(camp_name)  # before the kickoff reads it: an edit saved while that validates is not missed
     try:
         cr._load_study_config(camp_name, study_name)
         entry = _kickoff(camp_name, study_name, text, clear=not view.owned())
     except _INVALID as e:
-        q["rejected"] = [camp_name, study_name, text]
+        q["rejected"] = [camp_name, study_name, seen]
         print(f"job_chain: campaign queue entry '{cr._entry_name(camp_name, study_name)}' can't be started -- left until it "
               f"reads differently: {e}", flush=True)
         return True
@@ -409,21 +438,21 @@ class Launch(NamedTuple):
 
 def launch(pool: Pool, trial: Trial) -> Launch:
     """Build a claimed trial's launch, exactly as campaign_runner._run_phase does for the same trial of the same
-    plan: the coord's overrides.json written, and the config dict laid over its campaign's frozen snapshot. A
+    plan: the coord's overrides.json written, and the config dict laid over its study's frozen snapshot. A
     claimed trial is in the published plan: a plan that drops it waits for its owner (_replan)."""
     camp_name, study_name, phase, dataset, arm, coord, n = trial
     entry = _entry(load_json(pool.fpath_queue), camp_name, study_name)
     plan = _plan(entry["phases"][phase])
-    cfg, _, _, cfg_snapshot = _defn(entry["text"], camp_name, study_name)
+    cfg_snapshot = _defn(entry["text"], camp_name, study_name)[3]
     seed = plan.seeds[n - 1]
     trials = plan.trials()
     arm_payload, coord_payload = dict(plan.arms)[arm], dict(plan.coords)[coord]
     dpath_phase = cr._dpath_phase(camp_name, study_name, phase)
-    cr._write_overrides(cr._dpath_coord(dpath_phase, dataset, arm, coord), arm_payload, coord_payload, cfg.baseline_overrides)
+    cr._write_overrides(cr._dpath_coord(dpath_phase, dataset, arm, coord), arm_payload, coord_payload)
     idx_trial = trials.index((dataset, arm, coord, seed)) + 1
     chkpt_stop = plan.chkpt_stops[(dataset, arm, coord)] if plan.chkpt_stops is not None else None
     cfg_dict = cr._build_trial_cfg_dict(cfg_snapshot, camp_name, study_name, phase, arm, coord,
-                                        {**cfg.baseline_overrides, **arm_payload, **coord_payload},
+                                        {**arm_payload, **coord_payload},
                                         seed, dataset, n - 1, idx_trial, len(trials), chkpt_stop=chkpt_stop)
     return Launch(cfg_dict, cr._dpath_trial(dpath_phase, dataset, arm, coord, seed), idx_trial, len(trials),
                   cfg_snapshot["hardware"]["max-retries"])

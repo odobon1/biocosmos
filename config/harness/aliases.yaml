@@ -1,4 +1,4 @@
-# FROZEN at campaign launch, into artifacts/CAMP/cfg_baseline.json --
+# FROZEN at campaign launch, into artifacts/CAMP/camp_baseline_config.json --
 # edits never reach an existing campaign; the `param` / `param-value` / `universal-value` tables name its
 # arm / coord DIRECTORIES, so a campaign keeps the ones it launched with and its studies' names can never shift.
 # EXCEPTIONS, both read live (once per process at import): `config.file` below, because it maps config files
@@ -10,7 +10,7 @@
 #
 # `config.file` maps a config file stem to the cfg key its contents live under -- the prefix every dot-path
 # (a study's overrides, dev.yaml's, model_specific.yaml's) reaches them through; an unlisted file's key is
-# its stem, and train.yaml's fields alone carry no prefix. Either spelling addresses a field
+# its stem. Either spelling addresses a field
 # (hardware.mixed-prec == hw.mixed-prec): a leading stem is mapped to its alias at the boundary
 # (utils.config.canonical_key_path), so everything downstream sees the alias.
 #
@@ -35,8 +35,8 @@ config:
     optimizer: opt
     lr_schedule: lr
   param:  # override key -> name component
-    batch-size: BS
-    n-epochs: E
+    general.batch-size: BS
+    general.n-epochs: E
     hw.act-chkpt: AC
     loss.blend.lambda: Lambda
     loss.blend.type: Blend
@@ -51,7 +51,7 @@ config:
     lr.init: LR
     opt.wd: WD
   param-value:  # per override key, value -> name component
-    batch-size:
+    general.batch-size:
       1_024: 1k
       2_048: 2k
       4_096: 4k

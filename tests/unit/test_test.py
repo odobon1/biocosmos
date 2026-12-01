@@ -8,7 +8,7 @@ from utils.config import group_path
 
 def _write_trainval(dpath_trainval, metadata) -> None:
     dpath_trainval.mkdir(parents=True)
-    (dpath_trainval.parents[3] / "cfg_baseline.json").write_text(json.dumps({"train": {}}))  # the campaign's: CAMP/_study/STUDY/_phase/trainval
+    (dpath_trainval.parents[1] / "study_baseline_config.json").write_text(json.dumps({"train": {}}))  # the study's: STUDY/_phase/trainval
     (dpath_trainval / "phase_metadata.json").write_text(json.dumps(metadata))
 
 

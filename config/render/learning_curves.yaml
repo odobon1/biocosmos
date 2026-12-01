@@ -3,6 +3,6 @@
 
 # Settings of each trial's learning-curve figures (learning_curves/*.png, utils.report.plot_metrics) that only decide
 # how the recorded series are DRAWN -- no recompute, so editing them restyles any study's existing curves. What each
-# trial records (batch-diagnostics, learning-curves.hpsm) lives in config/trial/reporting.yaml.
+# trial records (batch-diagnostics, learning-curves.hpsm) lives in config/harness/reporting.yaml.
 
 dpi: 100  # int; raster resolution of every learning-curve png

@@ -1,0 +1,2 @@
+baseline-overrides:
+  - model.arch.model-type: clip-vitb16

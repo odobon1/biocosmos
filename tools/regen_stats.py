@@ -45,10 +45,10 @@ from utils.paths import paths
 
 
 def regen_study(camp_name, study_name, cfg_stats):
-    # the eval groups the study has in play, off its campaign's frozen snapshot -- the set its trials actually
+    # the eval groups the study has in play, off its frozen snapshot -- the set its trials actually
     # scored, so the live reporting.yaml having moved on can't ask for a group that was never written
     dpath_study = paths["artifacts"] / camp_name / "_study" / study_name
-    groups = eval_groups(load_json(paths["artifacts"] / camp_name / "cfg_baseline.json")["reporting"])
+    groups = eval_groups(load_json(dpath_study / "study_baseline_config.json")["reporting"])
     for phase in ("screen", "refine"):  # the trainval phase runs no evals: nothing to select, aggregate or render
         ArtifactManager.dpath_phase = dpath_study / "_phase" / phase
         if not ArtifactManager.dpath_phase.exists():  # no refine phase: n-trials-refine null, or not reached yet

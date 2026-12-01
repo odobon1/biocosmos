@@ -53,7 +53,7 @@ L.configure_phylo_targs(split="main7", train_pt="train", batch_size=4, kernel="l
 
 def _cfg(crit="bce", lambda_=0.0, dsmr=True, focal_gamma=2.0, sim="cos", cls_imb_norm=False, center=None, neut=False,
          blend_type="targ", unitless=False, shared=True):
-    """The loss-level config (train.yaml's `loss` block, as the criterion reads it)."""
+    """The loss-level config (loss.yaml, as the criterion reads it)."""
     return {
         "crit": crit, "sim": sim, "blend": {"lambda": lambda_, "type": blend_type}, "unitless": unitless,
         "bce": {"targ-mass-neut": neut},  # read by bif-bce only
@@ -68,7 +68,7 @@ def _cfg(crit="bce", lambda_=0.0, dsmr=True, focal_gamma=2.0, sim="cos", cls_imb
 
 
 def _targ(targ):
-    """A target spec (train.yaml's loss1 / loss2 block); the tsm is read by InfoNCE only."""
+    """A target spec (loss.yaml's loss1 / loss2 block); the tsm is read by InfoNCE only."""
     return {"targ": targ, "xnce": {"tsm": {"type": "linear", "sm-scale": "pinned"}}}
 
 

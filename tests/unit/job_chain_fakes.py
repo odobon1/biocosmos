@@ -386,6 +386,7 @@ class Sandbox:
         self.cfg = {}
         for sub in (f"config/campaigns/{CAMP}", "artifacts", "tmp"):
             (self.dpath / sub).mkdir(parents=True)
+        (self.dpath / "config" / "campaigns" / CAMP / "_baseline_overrides.yaml").write_text("baseline-overrides: []\n")
         for entry in (ROOT / "config").iterdir():
             if entry.name not in ("campaigns", "campaign_queue.yaml", "job_chain.yaml"):
                 (self.dpath / "config" / entry.name).symlink_to(entry)

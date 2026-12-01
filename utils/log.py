@@ -440,9 +440,9 @@ class PrintLog:
             )),
             "",
             PrintLog._dash_aligned_lines((
-                ("Epochs",      f"{cfg_train.n_epochs} ({cfg_train.sample_volume:,} samples)"),
-                ("Checkpoints", f"{cfg_train.n_chkpts} (every {cfg_train.chkpt_interval:,} samples)"),
-                ("Batch Size",  f"{cfg_train.batch_size}"),
+                ("Epochs",      f"{cfg_train.general['n-epochs']} ({cfg_train.sample_volume:,} samples)"),
+                ("Checkpoints", f"{cfg_train.general['n-chkpts']} (every {cfg_train.chkpt_interval:,} samples)"),
+                ("Batch Size",  f"{cfg_train.general['batch-size']}"),
             )),
             "",
             "=== Architecture ===",
@@ -469,8 +469,8 @@ class PrintLog:
         lines.extend([  # text templates block
             "=== Text Templates ===",
             PrintLog._dash_aligned_lines((
-                ("Train", cfg_train.text_template["train"]),
-                ("Eval",  cfg_train.text_template["eval"]),
+                ("Train", cfg_train.general["text-template"]["train"]),
+                ("Eval",  cfg_train.general["text-template"]["eval"]),
             )),
             "",
         ])

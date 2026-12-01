@@ -373,7 +373,7 @@ class ArtifactManager:
         ArtifactManager.dpath_trial = ArtifactManager.dpath_coord / "_trial" / str(trial_name)
         ArtifactManager.fpath_metadata_trial = ArtifactManager.dpath_trial / "trial_metadata.json"
 
-        ArtifactManager.dpath_eval_final = dpath_eval_seq(ArtifactManager.dpath_trial) / str(cfg_train.n_chkpts)
+        ArtifactManager.dpath_eval_final = dpath_eval_seq(ArtifactManager.dpath_trial) / str(cfg_train.general["n-chkpts"])
         ArtifactManager.dpath_model_checkpoint = ArtifactManager.dpath_trial / "chkpts/in_progress"
 
         # A trial with a checkpoint resumes from it (utils.chkpt.resume_point). A trial WITHOUT one starts from
@@ -498,12 +498,12 @@ class ArtifactManager:
             del metadata["n-trials-total"]
             del metadata["dataset"]
             del metadata["split"]["split"]  # split.train-pt stays: the trainval phase's partition is recorded
-            # dataset-resolved duration and checkpoint count (config/trial/train/dataset_specific.yaml fills a null
+            # dataset-resolved duration and checkpoint count (config/train/dataset_specific.yaml fills a null
             # n_epochs / n_chkpts per dataset), not arm/coord params; the duration is recorded in
             # coord_metadata.json's horizon (and each trial's trial_metadata.json progress), the
             # checkpoint count in every eval file's chkpt field
-            del metadata["n-epochs"]
-            del metadata["n-chkpts"]
+            del metadata["general"]["n-epochs"]
+            del metadata["general"]["n-chkpts"]
 
             del metadata["reporting"]
             # the dev switch and the campaign/run-management knobs (when the runner kills a hopeless trial, and
@@ -621,8 +621,8 @@ class ArtifactManager:
         # (the targets themselves need not be batch-aligned: chain-shuffle's nominal epochs, the warmup
         # fraction). The warmup converts the way the trainer does (warmup fraction -> samples -> steps,
         # train.py's scheduler warmup-step count). samps_per_epoch converts n_samps_seen to epochs.
-        n_steps = math.ceil(cfg_train.sample_volume / cfg_train.batch_size)
-        n_steps_warmup = math.ceil(round(cfg_train.lr["warmup"] * cfg_train.sample_volume) / cfg_train.batch_size)
+        n_steps = math.ceil(cfg_train.sample_volume / cfg_train.general["batch-size"])
+        n_steps_warmup = math.ceil(round(cfg_train.lr["warmup"] * cfg_train.sample_volume) / cfg_train.general["batch-size"])
         # created or updated as one section under the coord dir's lock: the file is shared with the runner's crash
         # counts and every trial's reselection (update_json), and two trials of the coord can start together
         with dir_lock(ArtifactManager.dpath_coord):
@@ -637,7 +637,7 @@ class ArtifactManager:
                     "sel_chkpt": {},
                 }
             metadata_coord["horizon"] = {
-                "n_samps": {"total": n_steps * cfg_train.batch_size, "warmup": n_steps_warmup * cfg_train.batch_size},
+                "n_samps": {"total": n_steps * cfg_train.general["batch-size"], "warmup": n_steps_warmup * cfg_train.general["batch-size"]},
                 "n_steps": {"total": n_steps, "warmup": n_steps_warmup},
                 "samps_per_epoch": cfg_train.samps_per_epoch,
             }
@@ -736,7 +736,7 @@ class ArtifactManager:
         from models import CLIP_MODELS, SIGLIP_MODELS  # local: models pulls open_clip/transformers, too heavy for module import
         arch = cfg_train.model["arch"]
         model_type = arch["model-type"]
-        img_norm = f"dataset-{cfg_train.split['train-pt']}" if cfg_train.img_norm == "dataset" else "base"
+        img_norm = f"dataset-{cfg_train.split['train-pt']}" if cfg_train.general["img-norm"] == "dataset" else "base"
         non_causal = arch["clip"]["non-causal"] if model_type in CLIP_MODELS else None
         vis_proj_head = arch["siglip"]["vis-proj-head"] if model_type in SIGLIP_MODELS else None
         seed = cfg_train.seed if vis_proj_head is not None else None
@@ -746,7 +746,7 @@ class ArtifactManager:
             cfg_train.split["split"],
             img_norm,
             non_causal,
-            cfg_train.text_template["eval"],
+            cfg_train.general["text-template"]["eval"],
             vis_proj_head,
             seed,
         )

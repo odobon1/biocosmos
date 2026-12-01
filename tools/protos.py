@@ -29,7 +29,7 @@ args = parser.parse_args()
 
 _, device = setup_ddp()
 
-# base model under the train.yaml base config (split, batch_size, arch); campaign/study/phase/arm/coord/seed are placeholders
+# base model under the base config (split, general.batch-size, arch); campaign/study/phase/arm/coord/seed are placeholders
 cfg_dict = load_train_config_dict()
 cfg_dict.update({"campaign": "protos", "study": "protos", "phase": "screen", "arm": "protos", "coord": "protos", "seed": None, "dataset": args.dataset})
 cfg = get_config_train(cfg_dict)
@@ -52,9 +52,9 @@ fpath_imgs = paths["imgs"][cfg.dataset]
 
 protos = {"id": {}, "ood": {}}
 
-for i in tqdm(range(len(cids) // cfg.batch_size + 1)):
-    start = i * cfg.batch_size
-    end = min((i + 1) * cfg.batch_size, len(cids))
+for i in tqdm(range(len(cids) // cfg.general["batch-size"] + 1)):
+    start = i * cfg.general["batch-size"]
+    end = min((i + 1) * cfg.general["batch-size"], len(cids))
     if start >= end:
         break
 

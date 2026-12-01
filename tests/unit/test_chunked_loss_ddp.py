@@ -50,7 +50,7 @@ import torch.multiprocessing as mp
 
 
 def cfg_loss(lambda_=0.0, cls_imb_norm=False, center=None, crit="bce", neut=False, blend_type="targ", unitless=False, shared=True):
-    """The loss-level config (train.yaml's `loss` block, as the criterion reads it)."""
+    """The loss-level config (loss.yaml, as the criterion reads it)."""
     return {
         "crit": crit, "sim": "cos", "blend": {"lambda": lambda_, "type": blend_type}, "unitless": unitless,
         "bce": {"targ-mass-neut": neut},  # read by bif-bce only
@@ -65,7 +65,7 @@ def cfg_loss(lambda_=0.0, cls_imb_norm=False, center=None, crit="bce", neut=Fals
 
 
 def targ_spec(targ):
-    """A target spec (train.yaml's loss1 / loss2 block); the tsm is read by InfoNCE only."""
+    """A target spec (loss.yaml's loss1 / loss2 block); the tsm is read by InfoNCE only."""
     return {"targ": targ, "xnce": {"tsm": {"type": "linear", "sm-scale": "pinned"}}}
 
 

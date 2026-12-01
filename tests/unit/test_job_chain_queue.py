@@ -582,6 +582,28 @@ def test_prepare_validates_before_it_keeps_anything(study, monkeypatch) -> None:
         plan.prepare("p1", CAMP, "camp", budget=8, job="1")
 
     assert not (cr.paths["root"] / "_job_chain" / "p1").exists()
+    assert not cr._dpath_campaign(CAMP).exists()  # nothing of the campaign written either: no metadata, no frozen config
+
+def test_a_campaigns_first_launch_validates_every_study_of_it_that_is_switched_on(study, monkeypatch) -> None:
+    # as under campaign_runner: the chain's start of a campaign's first study builds the configs of every study of
+    # the campaign that is switched on, and keeps nothing while one of them can't run -- the study at fault named,
+    # one switched off not looked at. Fixed, the campaign starts, its config and the started study's frozen
+    study("a")
+    study("b", ablation_arms=[[{"loss.loss1.targ": "sp", "name": "bad"}]])
+    study("off", active=False, ablation_arms=[[{"loss.loss1.targ": "sp", "name": "bad"}]])
+    def refuse(cfg_dict):
+        if cfg_dict["arm"] == "bad":
+            raise ValueError("batch-size must be a multiple of ...")
+    monkeypatch.setattr(cr, "get_config_train", refuse)
+
+    with pytest.raises(ValueError, match=rf"campaign '{CAMP}' is not launched -- 1 of its studies.*\n  b: invalid config for arm 'bad'"):
+        plan.prepare("p1", CAMP, "a", budget=8, job="1")
+    assert not (cr.paths["root"] / "_job_chain" / "p1").exists() and not cr._dpath_campaign(CAMP).exists()
+
+    study("b")  # fixed
+    plan.prepare("p1", CAMP, "a", budget=8, job="1")
+    assert cr._fpath_camp_config(CAMP).exists() and cr._fpath_study_config(CAMP, "a").exists()
+    assert not cr._dpath_study(CAMP, "b").exists()  # validated with the campaign, started in its own turn
 
 def test_a_trial_taken_up_where_an_earlier_chain_left_it_is_not_progress(study, monkeypatch) -> None:
     # the continuation budget is refilled by a trial's committed checkpoint verified FURTHER ALONG than the pool has
@@ -1023,8 +1045,8 @@ def test_two_studies_of_one_campaign_share_a_pool_and_their_campaigns_metadata(s
     # a campaign's studies are queue entries of their own: started in one pool, the same trial of each has a
     # control dir of its own (trials/CAMP/STUDY/...) and an artifacts tree of its own
     # (artifacts/CAMP/_study/STUDY/...). What they share is artifacts/CAMP/camp_metadata.json: made with the
-    # first of them, and left as it is by the second (and the campaign's frozen config, artifacts/CAMP/cfg_baseline.json,
-    # which the `study` fixture stands in for)
+    # first of them, and left as it is by the second (as is the campaign's frozen config,
+    # artifacts/CAMP/camp_baseline_config.json, frozen from what the `study` fixture stands in for the config files with)
     study("a")
     study("b")
     _queue(CAMP)
@@ -1072,7 +1094,7 @@ def test_a_campaign_is_not_taken_up_under_another_commit(study, monkeypatch, cap
     refusal = f"campaign '{CAMP}' was started at commit {'1' * 40}, and the repo is now at {'2' * 40}"
     assert plan.advance(pool, queue.view(pool)) is True  # set aside, on record
     q = json.loads(pool.fpath_queue.read_text())
-    assert q["rejected"] == [CAMP, "b", cr._fpath_study_yaml(CAMP, "b").read_text()] and [entry["study"] for entry in q["studies"]] == ["a"]
+    assert q["rejected"] == [CAMP, "b", plan._read_camp(CAMP)] and [entry["study"] for entry in q["studies"]] == ["a"]
     out = capsys.readouterr().out
     assert out.count(f"campaign queue entry '{CAMP}/b' can't be started") == 1 and refusal in out
     assert plan.advance(pool, queue.view(pool)) is False and capsys.readouterr().out == ""

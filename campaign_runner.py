@@ -5,7 +5,8 @@ HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -m campaign_runner
 Execution is driven by the queue in config/campaign_queue.yaml: its `campaigns` list names the campaigns to run,
 in order. A campaign is a group of studies: CAMP runs every study defined under its config dir --
 config/campaigns/CAMP/STUDY.yaml, one study per file, in name order -- each under
-artifacts/CAMP/_study/STUDY/, less those switched off (`active: false` in the study's yaml). The queue runs one
+artifacts/CAMP/_study/STUDY/, less those switched off (`active: false` in the study's yaml); the dir's
+_baseline_overrides.yaml is no study but the campaign's own baseline overrides. The queue runs one
 trial at a time, and everything is re-read before each (_Queue.next_run): the queue file, the queued campaigns' config
 dirs and every study's yaml. The next trial always goes to the earliest study in that order with one left to run,
 so campaigns may be queued (at any position), study yamls added to a campaign's dir, studies switched on or off and
@@ -37,7 +38,9 @@ from utils.config import (
     CFG_PARAM_ALIASES, 
     CFG_PARAM_VALUE_ALIASES, 
     CFG_UNIVERSAL_VALUE_ALIASES,
+    CAMP_BASELINE_OVERRIDES_FNAME,
     StudyConfig,
+    apply_baseline_overrides,
     apply_overrides,
     apply_dev_overrides,
     inject_snapshots,
@@ -49,8 +52,9 @@ from utils.config import (
     get_config_stats,
     get_config_train, 
     load_train_config_dict, 
-    load_manifold_viz_trial_config_dict, 
+    load_manifold_viz_config_dict, 
     load_aliases_config_dict, 
+    load_camp_baseline_overrides,
     load_model_specific_config_dict, 
     load_dataset_specific_config_dict, 
     load_hardware_config_dict, 
@@ -216,13 +220,13 @@ def _bump_crash_counts(dpath_trial: Path, dpath_phase: Path, kind: str) -> None:
                 metadata["n_crashes"][kind] += 1
 
 def _dpath_campaign(camp_name: str) -> Path:
-    """The campaign's root dir, artifacts/CAMP/ -- holds camp_metadata.json, cfg_baseline.json and, under _study/,
-    its studies' dirs."""
+    """The campaign's root dir, artifacts/CAMP/ -- holds camp_metadata.json, camp_baseline_config.json and, under
+    _study/, its studies' dirs."""
     return paths["artifacts"] / camp_name
 
 def _dpath_study(camp_name: str, study_name: str) -> Path:
-    """The study's root dir, artifacts/CAMP/_study/STUDY/ -- holds study_metadata.json and, under _phase/, the
-    phase dirs (screen/, refine/, trainval/, test/)."""
+    """The study's root dir, artifacts/CAMP/_study/STUDY/ -- holds study_metadata.json, study_baseline_config.json
+    and, under _phase/, the phase dirs (screen/, refine/, trainval/, test/)."""
     return _dpath_campaign(camp_name) / "_study" / study_name
 
 def _dpath_phase(camp_name: str, study_name: str, phase: str) -> Path:
@@ -272,56 +276,96 @@ def _is_dirty(camp_name: str, study_name: str) -> bool:
         return subprocess.run(["git", *args], cwd=Path(__file__).parent, capture_output=True, text=True, check=True).stdout.strip()
     return bool(git("status", "--porcelain", "--untracked-files=no")) or not git("ls-files", "--", f"config/campaigns/{camp_name}/{study_name}.yaml")
 
-def _load_or_create_campaign_config(camp_name: str) -> dict:
-    """Load the campaign's frozen config snapshot, creating it on the campaign's first launch.
+def _fpath_camp_config(camp_name: str) -> Path:
+    """The campaign's frozen config snapshot, artifacts/CAMP/camp_baseline_config.json."""
+    return _dpath_campaign(camp_name) / "camp_baseline_config.json"
 
-    A campaign's config is frozen once, when the first of its studies is launched: eight config sources are bundled
-    into a single `artifacts/CAMP/cfg_baseline.json`, shared by every study of the campaign and every phase of each,
-    under the keys `train`, `hardware`, `manifold_viz`, `model_specific`, `dataset_specific`,
-    `reporting`, `dev`, `htargs`. The `train` snapshot is derived from `config/trial/train/train.yaml` (with `config/trial/train/dev.yaml`'s
-    overrides folded in when `dev` is on); the other seven are `config/trial/hardware.yaml`, `config/{trial,render}/manifold_viz.yaml`,
-    `config/trial/train/model_specific.yaml`, `config/trial/train/dataset_specific.yaml`,
-    `config/trial/reporting.yaml`, `config/trial/train/dev.yaml` and `config/trial/train/htargs.yaml` verbatim. Every trial
+def _fpath_study_config(camp_name: str, study_name: str) -> Path:
+    """The study's frozen config snapshot, artifacts/CAMP/_study/STUDY/study_baseline_config.json."""
+    return _dpath_study(camp_name, study_name) / "study_baseline_config.json"
+
+def _load_snapshot(fpath: Path) -> dict:
+    """A frozen config snapshot (a campaign's, a study's) off disk, its alias tables rebuilt
+    (utils.config.thaw_aliases)."""
+    cfg_snapshot = load_json(fpath)
+    cfg_snapshot["aliases"] = thaw_aliases(cfg_snapshot["aliases"])
+    return cfg_snapshot
+
+def _freeze_snapshot(cfg_snapshot: dict, fpath: Path) -> None:
+    """Freeze a config snapshot at `fpath`, unless one is frozen there already: a snapshot is written once -- at the
+    first launch whose validation it passed (_study_steps) -- and only ever read back from then on. The alias
+    tables ride as [value, alias] pairs on disk (utils.config.freeze_aliases), so their non-string keys survive the
+    json round trip."""
+    if not fpath.exists():
+        fpath.parent.mkdir(parents=True, exist_ok=True)
+        save_json({**cfg_snapshot, "aliases": freeze_aliases(cfg_snapshot["aliases"])}, fpath)
+
+def _load_or_build_campaign_config(camp_name: str) -> dict:
+    """The campaign's config snapshot: loaded once it is frozen, built -- and not written -- until then.
+
+    A campaign's config is frozen once, at its first launch -- the first launch of any of its studies, once every
+    study of the campaign that is switched on has been validated over it (_study_steps: _validate_campaign,
+    _freeze_snapshot): eight config sources are bundled into a single `artifacts/CAMP/camp_baseline_config.json`,
+    shared by every study of the campaign and every phase of each, under the keys `train`, `hardware`,
+    `manifold_viz`, `model_specific`, `dataset_specific`, `reporting`, `dev`, `htargs`. The `train` snapshot is
+    derived from `config/train/general.yaml` and the files merged with it (with `config/train/dev.yaml`'s overrides folded in when
+    `dev` is on); the other seven are `config/harness/hardware.yaml`, `config/harness/manifold_viz.yaml`,
+    `config/train/model_specific.yaml`, `config/train/dataset_specific.yaml`,
+    `config/harness/reporting.yaml`, `config/train/dev.yaml` and `config/train/htargs.yaml`. The
+    campaign's own baseline overrides (config/campaigns/CAMP/_baseline_overrides.yaml: load_camp_baseline_overrides)
+    are laid over the bundle (apply_baseline_overrides) -- they reach every one of those files -- so wherever they
+    set a param the snapshot holds their value, not the config file's; its `baseline_overrides` key records them.
+    A study does not build its trials from this snapshot directly but from its own, cut from it at the study's
+    first launch (_load_or_build_study_config) and of the same shape. Every trial
     starts from the `train` snapshot and has the sibling snapshots injected per trial (as `hw`, `manifold-viz`,
     `model-specific`, `dataset-specific`, `reporting`, `dev-overrides`, `htarg`). `htarg` is injected
     before the arm / coord overrides are applied, since `htarg.*` is a swept dimension. Re-applying the frozen
     `dev` overrides per trial is idempotent -- they are already folded into `train` -- but keeps a later
-    `config/trial/train/dev.yaml` edit out of the campaign.
+    `config/train/dev.yaml` edit out of the campaign.
     Model-family `opt` defaults are left unresolved in `train` (kept `null`) and filled per trial from the
     `model_specific` snapshot, so a per-arm/coord `model.arch.model-type` override still picks up the matching
-    family's defaults; a null `n-epochs` / `n-chkpts` is likewise left unresolved and filled per trial from the
+    family's defaults; a null `general.n-epochs` / `general.n-chkpts` is likewise left unresolved and filled per trial from the
     `dataset_specific` snapshot as per the trial's dataset. Every later launch -- a relaunch (resume or matrix extension), another study of the
     campaign, a study added to it since -- reloads that
-    snapshot rather than re-reading the YAML, so edits to any config file after a campaign's first launch
-    never alter that campaign -- all of its studies' trials, original or added later, train against the same
-    frozen config. The alias tables ride as [value, alias] pairs on disk and are rebuilt on load
-    (utils.config.freeze_aliases / thaw_aliases), so their non-string keys survive the json round trip."""
-    fpath = _dpath_campaign(camp_name) / "cfg_baseline.json"
+    snapshot rather than re-reading the YAML, so edits to any config file, or to the campaign's baseline overrides,
+    after a campaign's first launch never alter that campaign -- all of its studies' trials, original or added
+    later, train against the same frozen config."""
+    fpath = _fpath_camp_config(camp_name)
     if fpath.exists():
-        cfg_snapshot = load_json(fpath)
-        cfg_snapshot["aliases"] = thaw_aliases(cfg_snapshot["aliases"])
-        return cfg_snapshot
+        return _load_snapshot(fpath)
 
     cfg_dev = load_dev_config_dict()
-    cfg_general = apply_dev_overrides(load_train_config_dict(), cfg_dev)
-    cfg_snapshot = {
-        "train": cfg_general,
+    return apply_baseline_overrides({
+        "train": apply_dev_overrides(load_train_config_dict(), cfg_dev),
         "hardware": load_hardware_config_dict(),
-        "manifold_viz": load_manifold_viz_trial_config_dict(),
+        "manifold_viz": load_manifold_viz_config_dict(),
         "model_specific": load_model_specific_config_dict(),
         "dataset_specific": load_dataset_specific_config_dict(),
         "reporting": load_reporting_config_dict(),
         "dev": cfg_dev,
         "htargs": load_htargs_config_dict(),
         "aliases": load_aliases_config_dict(),
-    }
-    fpath.parent.mkdir(parents=True, exist_ok=True)
-    save_json({**cfg_snapshot, "aliases": freeze_aliases(cfg_snapshot["aliases"])}, fpath)
-    return cfg_snapshot
+        "baseline_overrides": {},
+    }, load_camp_baseline_overrides(camp_name))
+
+def _load_or_build_study_config(camp_name: str, study_name: str, cfg_camp: dict, baseline_overrides: dict) -> dict:
+    """The study's config snapshot: loaded once it is frozen (`artifacts/CAMP/_study/STUDY/study_baseline_config.json`),
+    built -- and not written -- until then: its campaign's (`cfg_camp`) with the study's own `baseline_overrides`
+    -- its yaml's baseline-overrides -- laid over it (apply_baseline_overrides), so where the campaign and the
+    study both set a param the study's value holds. It is frozen at the study's first launch, once every arm x
+    coord's config has been built over it (_study_steps). From then on it is what every trial of the study, in
+    every phase, is built from (_build_trial_cfg_dict) -- its arm's and its coord's overrides laid over it in turn,
+    the last word on any param they set -- and what the study's tables, renders and test run read their settings
+    off. Every later launch reloads the file: as with the config files after the campaign's first launch, an edit
+    of the yaml's baseline-overrides after the study's never reaches the study."""
+    fpath = _fpath_study_config(camp_name, study_name)
+    if fpath.exists():
+        return _load_snapshot(fpath)
+    return apply_baseline_overrides(cfg_camp, baseline_overrides)
 
 def _alias_tables(aliases: dict | None):
-    """The three name-alias tables: a campaign's FROZEN aliases when they are supplied (so its studies' arm / coord
-    names can never shift mid-campaign), else the live ones loaded at import."""
+    """The three name-alias tables: a study's FROZEN aliases (its config snapshot's) when they are supplied (so its
+    arm / coord names can never shift mid-campaign), else the live ones loaded at import."""
     if aliases is None:
         return CFG_PARAM_ALIASES, CFG_PARAM_VALUE_ALIASES, CFG_UNIVERSAL_VALUE_ALIASES
     cfg_aliases = aliases["config"]
@@ -332,13 +376,13 @@ def _alias_pair(k: str, v, aliases: dict | None = None) -> str:
     carry single ones of its own (loss.logits.scalar-lr-factor--1000, LR--1e-4) -- with the key mapped through
     CFG_PARAM_ALIASES and the value spelled by utils.config.name_value: through CFG_PARAM_VALUE_ALIASES (per
     original key), falling back to CFG_UNIVERSAL_VALUE_ALIASES (key-independent) when no per-key alias exists,
-    e.g. ('batch-size', 2048) -> 'BS--2k'."""
+    e.g. ('general.batch-size', 2048) -> 'BS--2k'."""
     param, param_value, universal = _alias_tables(aliases)
     return f"{param.get(k, k)}--{name_value(k, v, param_value, universal)}"
 
 def _derive_item_name(item: dict, aliases: dict | None = None) -> str:
     """Name an unnamed `ablation-arms` item by its overrides: _alias_pair components
-    joined by '_', e.g. {'loss1.targ': 'mp', 'batch-size': 2048} -> 'Targ--MP_BS--2k'."""
+    joined by '_', e.g. {'loss1.targ': 'mp', 'general.batch-size': 2048} -> 'Targ--MP_BS--2k'."""
     return "_".join(_alias_pair(k, v, aliases) for k, v in item.items())
 
 def _item_name(item: dict, aliases: dict | None = None) -> str | None:
@@ -351,7 +395,7 @@ def _expand_combo_lists(item: dict, aliases: dict | None = None) -> list[dict]:
     """Expand an item's combo lists (list-valued overrides) into scalar items, one per combination
     of list values; several combo lists in one item cross with each other, the last-listed key
     varying fastest. The chosen 'key--value' pairs always show in the name: appended to an
-    explicit 'name' (e.g. {'batch-size': [1024, 2048], 'name': 'hp'} -> 'hp_BS--1k', 'hp_BS--2k'),
+    explicit 'name' (e.g. {'general.batch-size': [1024, 2048], 'name': 'hp'} -> 'hp_BS--1k', 'hp_BS--2k'),
     or picked up by _derive_item_name like any other override when the item is unnamed."""
     list_keys = [k for k, v in item.items() if k != "name" and isinstance(v, list)]
     if not list_keys:
@@ -438,7 +482,7 @@ def _expand_hpo_coords(hpo_coords: list[dict], aliases: dict | None = None) -> l
     one-value list pins it; StudyConfig checks the shape, and that no key is listed twice). The coords are the
     Cartesian product of the variables' values -- always a full grid, the first-listed variable varying slowest --
     each named by its 'key--value' pairs (_alias_pair) joined by '_' in the yaml's order, its overrides keyed in
-    that order too: [{'lr.init': [2.0e-5, 2.0e-4]}, {'batch-size': [1024, 2048]}] -> 'LR--2e-5_BS--1k',
+    that order too: [{'lr.init': [2.0e-5, 2.0e-4]}, {'general.batch-size': [1024, 2048]}] -> 'LR--2e-5_BS--1k',
     'LR--2e-5_BS--2k', 'LR--2e-4_BS--1k', 'LR--2e-4_BS--2k'. A coord takes no explicit name, and no entry ties two keys'
     values together.
 
@@ -460,11 +504,12 @@ def _expand_hpo_coords(hpo_coords: list[dict], aliases: dict | None = None) -> l
 def _expand_matrix(ablation_arms: list[list[dict]], hpo_coords: list[dict], aliases: dict | None = None,
                    baseline_overrides: dict | None = None) -> tuple[list[tuple[str, dict]], list[tuple[str, dict]]]:
     """(arms, coords): the study's arms expanded from `ablation-arms` (_expand_combo_groups) and its coords from
-    `hpo-coords` (_expand_hpo_coords). Every arm is crossed with every coord and both are laid over
-    `baseline-overrides`, the three override sets merging into one trial config, so they form ONE override
-    space: a key may appear in exactly one of them (a key in two would have two values fighting to define
-    it). baseline-overrides is nameless -- it is not expanded and never reaches a name, so the arms and
-    coords read exactly as they would with it empty."""
+    `hpo-coords` (_expand_hpo_coords). Every arm is crossed with every coord and both are laid over the study's
+    baseline config, which its `baseline-overrides` went into (_load_or_build_study_config) -- the three override
+    sets of a study yaml merging into one trial config, so they form ONE override space: a key may appear in
+    exactly one of them (a key in two would have two values fighting to define it). baseline-overrides is
+    nameless -- it is not expanded and never reaches a name, so the arms and coords read exactly as they would
+    with it empty."""
     arms = _expand_combo_groups(ablation_arms, "ablation-arms", aliases)
     coords = _expand_hpo_coords(hpo_coords, aliases)
     keys = {"ablation-arms": {k for _, payload in arms for k in payload},
@@ -480,16 +525,15 @@ def _expand_matrix(ablation_arms: list[list[dict]], hpo_coords: list[dict], alia
             )
     return arms, coords
 
-def _write_overrides(dpath_coord: Path, arm_payload: dict, coord_payload: dict, baseline_payload: dict) -> None:
-    """The coord dir's overrides.json: the declared overrides kept apart under 'arm' / 'coord' / 'baseline'
-    (the stats overrides bands read the arm and coord sides separately; the study-wide baseline side is
-    uniform across every row, so it names nothing -- it is recorded so test.py and tools.regen_learning_curves
-    can rebuild a trial's effective config from this file alone), each side's keys in declaration order -- the study
-    yaml's, the arm's combo groups first to last and the coord's variables as listed (_expand_combo_groups' /
-    _expand_hpo_coords' payload order)."""
+def _write_overrides(dpath_coord: Path, arm_payload: dict, coord_payload: dict) -> None:
+    """The coord dir's overrides.json: the declared overrides kept apart under 'arm' / 'coord' (the stats
+    overrides bands read the two sides separately; laid over the study's study_baseline_config.json they give a
+    trial's effective config again -- test.py, tools.regen_learning_curves), each side's keys in declaration order
+    -- the study yaml's, the arm's combo groups first to last and the coord's variables as listed
+    (_expand_combo_groups' / _expand_hpo_coords' payload order)."""
     dpath_coord.mkdir(parents=True, exist_ok=True)
     with atomic_write(dpath_coord / "overrides.json", "w") as f:  # rewritten at every trial launch of the coord, under its readers
-        json.dump({"arm": arm_payload, "coord": coord_payload, "baseline": baseline_payload}, f, indent=2)
+        json.dump({"arm": arm_payload, "coord": coord_payload}, f, indent=2)
 
 def _iter_seeds(n_trials: int) -> list[int]:
     return list(range(SEED0, SEED0 + n_trials))
@@ -632,10 +676,10 @@ def _stash_nccl_dumps(dpath_phase: Path) -> None:
 def _build_trial_cfg_dict(cfg_snapshot: dict, camp_name: str, study_name: str, phase: str, arm: str, coord: str,
                           overrides: dict, seed: int, dataset: str, idx_seed: int,
                           idx_trial: int | None = None, n_trials_total: int | None = None, chkpt_stop: int | None = None) -> dict:
-    """Effective per-trial config dict: frozen campaign snapshot + trial identity (incl. the phase whose tree the
-    trial writes to) + the trainval phase's `chkpt-stop` (phase-level settings laid over the snapshot: the trainval
-    partition, and the checkpoint training stops at; not overrides, so not recorded as such) + the merged arm +
-    coord overrides."""
+    """Effective per-trial config dict: the study's frozen snapshot (_load_or_build_study_config) + trial identity
+    (incl. the phase whose tree the trial writes to) + the trainval phase's `chkpt-stop` (phase-level settings laid
+    over the snapshot: the trainval partition, and the checkpoint training stops at; not overrides, so not recorded
+    as such) + the merged arm + coord overrides."""
     cfg_dict = deepcopy(cfg_snapshot["train"])
     cfg_dict["campaign"] = camp_name
     cfg_dict["study"] = study_name
@@ -788,7 +832,7 @@ def _render_trial_rel(camp_name: str, study_name: str, phase: str, trial: tuple)
 def _spawn_render(camp_name: str, study_name: str, phase: str, trial: tuple) -> subprocess.Popen:
     """Spawn the post-trial manifold-viz render as a detached, CPU-only process so it overlaps the next
     trial's training. It renders purely from the trial's cached projections.npz (no GPU/DDP), using the
-    campaign's frozen config snapshot. CUDA_VISIBLE_DEVICES is cleared so it never contends for the GPUs,
+    study's frozen config snapshot. CUDA_VISIBLE_DEVICES is cleared so it never contends for the GPUs,
     and the worker is held to a quarter of the cores so it doesn't oversubscribe the next trial's
     dataloaders -- the render has the whole next trial to finish, so it can afford to go slow. That core
     budget is enforced twice over: RENDER_MAX_WORKERS caps the plot-job process fan-out, and the
@@ -1117,8 +1161,7 @@ class _Study:
             for arm, arm_payload in arms:
                 for coord, coord_payload in coords:
                     cfg_dict = _build_trial_cfg_dict(self.cfg_snapshot, self.camp_name, self.study_name, "screen", arm,
-                                                     coord, {**cfg.baseline_overrides, **arm_payload, **coord_payload},
-                                                     SEED0, dataset, 0)
+                                                     coord, {**arm_payload, **coord_payload}, SEED0, dataset, 0)
                     try:
                         get_config_train(cfg_dict=cfg_dict)
                     except Exception as e:
@@ -1278,10 +1321,10 @@ def _phase_steps(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict
         # the coord dir (and with it the arm dir) is created here, at trial launch, not when the plan is
         # applied -- a planned arm/coord whose trials never start leaves no
         # artifacts/CAMP/_study/STUDY/_phase/PHASE/_dataset/DATASET/_arm/ entry
-        _write_overrides(dpath_coord, arm_payloads[arm], coord_payloads[coord], cfg.baseline_overrides)
+        _write_overrides(dpath_coord, arm_payloads[arm], coord_payloads[coord])
 
         cfg_dict = _build_trial_cfg_dict(cfg_snapshot, camp_name, study_name, phase, arm, coord,
-                                         {**cfg.baseline_overrides, **arm_payloads[arm], **coord_payloads[coord]},
+                                         {**arm_payloads[arm], **coord_payloads[coord]},
                                          seed, dataset, plan.seeds.index(seed), idx_trial, n_trials_total, chkpt_stop=chkpt_stop)
 
         if dpath_trial.exists():
@@ -1440,6 +1483,28 @@ def _clock_in(dpath_phase: Path) -> None:
             save_pickle({**time_data, "last_updated": time.time()}, dpath_phase / "time.pkl")
     _clock_phase = dpath_phase
 
+def _validate_campaign(camp_name: str, cfg_camp: dict) -> None:
+    """(a campaign's first launch, its config built but not yet frozen: `cfg_camp`) Validate every study of the
+    campaign that is switched on -- not only the one being launched -- as its own launch does (_Study.read): its
+    yaml loads, its matrix expands, and every arm x coord's effective config is constructed for every dataset over
+    the study's own snapshot (the campaign's under its baseline-overrides), an override of an inert param refused
+    whichever level it is declared at. Raises ValueError naming every study that fails, each with its reason: the
+    campaign's config is not frozen, nor a trial of it run, while a study it is about to run can't be. A study
+    that is switched off is a draft and is not looked at; one switched on or added after the campaign's first
+    launch is validated at its own, before its own config is frozen (_study_steps)."""
+    invalid = {}
+    for study_name in _study_names(camp_name):
+        if _switched_off(camp_name, study_name):
+            continue
+        try:
+            cfg = _load_study_config(camp_name, study_name)
+            _Study(camp_name, study_name, _load_or_build_study_config(camp_name, study_name, cfg_camp, cfg.baseline_overrides)).read()
+        except (SystemExit, yaml.YAMLError, TypeError, ValueError) as e:
+            invalid[study_name] = e
+    if invalid:
+        raise ValueError(f"campaign '{camp_name}' is not launched -- {len(invalid)} of its studies can't run as configured:\n"
+                         + "\n".join(f"  {study_name}: {e}" for study_name, e in invalid.items()))
+
 def _study_steps(camp_name: str, study_name: str, render_proc: subprocess.Popen | None):
     """Run, under artifacts/CAMP/_study/STUDY/, the study config/campaigns/CAMP/STUDY.yaml defines -- as a generator that hands
     control back after every trial (_phase_steps), so the queue can run the trials of several studies in turn
@@ -1473,16 +1538,31 @@ def _study_steps(camp_name: str, study_name: str, render_proc: subprocess.Popen 
     # so the trial's subtree is torn down before the study exits.
     signal.signal(signal.SIGTERM, _raise_interrupt)
 
+    # Nothing is written -- no metadata, and above all no frozen config -- before the configs it would be frozen
+    # for have been built: at a campaign's first launch (its config not frozen yet) those of EVERY study of it that
+    # is switched on (_validate_campaign), and at a study's own first launch its own (study.read, which raises on
+    # a first read). So a campaign never freezes its config, runs some of its studies and then comes to one that
+    # can't run under it; and a study that doesn't validate is fixed in its yaml and launched again, with nothing
+    # frozen in its way.
+    fpath_camp = _fpath_camp_config(camp_name)
+    cfg_camp = _load_or_build_campaign_config(camp_name)
+    if not fpath_camp.exists():
+        _validate_campaign(camp_name, cfg_camp)
+    # everything of the study from here on reads its own snapshot: the campaign's under the study's baseline-overrides
+    cfg_snapshot = _load_or_build_study_config(camp_name, study_name, cfg_camp, cfg.baseline_overrides)
+    study = _Study(camp_name, study_name, cfg_snapshot)
+    study.read()
+
     # campaign-level fires once, when the campaign is first created -- the first launch of any of its studies. A
     # relaunch (resume/extension), or the launch of another study of the campaign, is not a new beginning, so the
     # cache the campaign's own trials built survives it
     new_campaign = not (_dpath_campaign(camp_name) / "camp_metadata.json").exists()
     _study_metadata(camp_name, study_name, "campaign_runner")
-    cfg_snapshot = _load_or_create_campaign_config(camp_name)
-    if new_campaign and cfg_snapshot["train"]["operational"]["del-base-eval-cache"] == "campaign":
+    _freeze_snapshot(cfg_camp, fpath_camp)
+    _freeze_snapshot(cfg_snapshot, _fpath_study_config(camp_name, study_name))
+    if new_campaign and cfg_camp["train"]["operational"]["del-base-eval-cache"] == "campaign":
         _del_base_eval_cache()
 
-    study = _Study(camp_name, study_name, cfg_snapshot)
     done: set[tuple] = set()  # the (phase, dataset, arm, coord, seed) trials this run has dealt with (_phase_steps)
     while True:  # a later phase hands back ('replan') when a live edit gave an earlier phase trials to run, or switched it off
         outcome, render_proc = yield from _phase_steps(camp_name, study_name, "screen", cfg_snapshot, study, done, render_proc)
@@ -1526,6 +1606,12 @@ def _fpath_study_yaml(camp_name: str, study_name: str) -> Path:
     campaign."""
     return paths["config"] / "campaigns" / camp_name / f"{study_name}.yaml"
 
+def _study_names(camp_name: str) -> list[str]:
+    """The studies a campaign's config dir defines, in name order: one per yaml under config/campaigns/CAMP/ -- less
+    _baseline_overrides.yaml, which is the campaign's own (its baseline overrides), not a study."""
+    dpath = paths["config"] / "campaigns" / camp_name
+    return sorted(p.stem for p in dpath.glob("*.yaml") if p.name != CAMP_BASELINE_OVERRIDES_FNAME)
+
 def _load_study_config(camp_name: str, study_name: str | None) -> StudyConfig:
     """A study's yaml as a StudyConfig. Raises SystemExit, naming what there is to choose from, for a
     campaign with no config dir (the one case `study_name` is None in: _queue_entries) and for a study with
@@ -1536,7 +1622,7 @@ def _load_study_config(camp_name: str, study_name: str | None) -> StudyConfig:
         raise SystemExit(f"Campaign config dir not found: {dpath}\nAvailable campaigns: {avail}")
     fpath = _fpath_study_yaml(camp_name, study_name)
     if not fpath.exists():
-        avail = ", ".join(sorted(p.stem for p in dpath.glob("*.yaml")))
+        avail = ", ".join(_study_names(camp_name))
         raise SystemExit(f"Study config not found: {fpath}\nAvailable studies of '{camp_name}': {avail}")
     with open(fpath) as f:
         return StudyConfig(**field_kwargs(yaml.safe_load(f)))
@@ -1564,7 +1650,8 @@ def _plan_changed(camp_name: str, study_name: str) -> bool:
     isn't relaunched for a phase it can't reach. The yaml is read as at a launch (_Study.read: expanded, validated);
     one that doesn't read -- mid-edit -- is reported and counts as unchanged."""
     try:
-        cfg, arms, coords = _Study(camp_name, study_name, _load_or_create_campaign_config(camp_name)).read()
+        cfg_snapshot = _load_snapshot(_fpath_study_config(camp_name, study_name))  # frozen since it first ran
+        cfg, arms, coords = _Study(camp_name, study_name, cfg_snapshot).read()
     except (SystemExit, yaml.YAMLError, TypeError, ValueError) as e:
         print(f"campaign_queue: '{camp_name}/{study_name}' config invalid -- not relaunched until it is fixed: {e}", flush=True)
         return False
@@ -1588,7 +1675,7 @@ def _load_queue() -> list[str]:
 def _queue_entries() -> list[tuple[str, str | None]]:
     """The (campaign, study) entries the queue calls for, as config/campaign_queue.yaml and the queued
     campaigns' config dirs read now: the queue's campaigns in order, each one's studies (the yamls under
-    config/campaigns/CAMP/) in name order, less those switched off (_switched_off). A queued campaign with no config
+    config/campaigns/CAMP/: _study_names) in name order, less those switched off (_switched_off). A queued campaign with no config
     dir stands in the list as (CAMP, None): an entry that can't be run, which _load_study_config raises for."""
     entries = []
     for camp_name in map(str, _load_queue()):
@@ -1596,7 +1683,7 @@ def _queue_entries() -> list[tuple[str, str | None]]:
         if not dpath.is_dir():
             entries.append((camp_name, None))
             continue
-        entries += [(camp_name, study_name) for study_name in sorted(p.stem for p in dpath.glob("*.yaml"))
+        entries += [(camp_name, study_name) for study_name in _study_names(camp_name)
                     if not _switched_off(camp_name, study_name)]
     return entries
 
@@ -1705,9 +1792,10 @@ def _study_progress(camp_name: str, study_name: str) -> tuple[dict, tuple] | Non
     doesn't load (one caught mid-edit, or a draft switched off)."""
     try:
         cfg = _load_study_config(camp_name, study_name)
-        # the arm / coord names are their dirs': a launched campaign's come off its frozen aliases (_alias_tables)
-        fpath_snapshot = _dpath_campaign(camp_name) / "cfg_baseline.json"
-        aliases = thaw_aliases(load_json(fpath_snapshot)["aliases"]) if fpath_snapshot.exists() else None
+        # the arm / coord names are their dirs': a launched study's come off its frozen aliases, one not launched yet
+        # off its campaign's (_alias_tables)
+        frozen = [fpath for fpath in (_fpath_study_config(camp_name, study_name), _fpath_camp_config(camp_name)) if fpath.exists()]
+        aliases = _load_snapshot(frozen[0])["aliases"] if frozen else None
         arms, coords = _expand_matrix(cfg.ablation_arms, cfg.hpo_coords, aliases, cfg.baseline_overrides)
     except (SystemExit, yaml.YAMLError, TypeError, ValueError):
         return None
@@ -1747,7 +1835,7 @@ def _write_manifests(camp_names) -> None:
         if not (dpath_campaign.is_dir() and dpath_config.is_dir()):
             continue
         studies = []
-        for study_name in sorted(fpath.stem for fpath in dpath_config.glob("*.yaml")):
+        for study_name in _study_names(camp_name):
             progress, active = _study_progress(camp_name, study_name), not _switched_off(camp_name, study_name)
             studies.append((study_name, None if progress is None else progress[1], active))
             if _dpath_study(camp_name, study_name).is_dir():

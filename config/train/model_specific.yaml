@@ -1,4 +1,4 @@
-# FROZEN at campaign launch, into artifacts/CAMP/cfg_baseline.json --
+# FROZEN at campaign launch, into artifacts/CAMP/camp_baseline_config.json --
 # edits never reach an existing campaign; every trial of it, original or added later, reads this snapshot.
 
 # Per model family (clip / siglip), the params resolved from the family when the config proper leaves

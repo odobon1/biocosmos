@@ -4,7 +4,7 @@
 - 🟩 **Files:** shown in green where the viewer supports text colors.
 - **Bold text:** notes.
 - **Scope:** final artifacts only: what a finished campaign leaves in its tree. Transient and crash-only items (a running trial's resume checkpoints, crash logs, NCCL traces, ...) are omitted.
-- **Config-conditional items:** included, with a note naming the setting they are written under (`loss.*`, `reporting.*`, `manifold-viz.*`: the `config/trial/` and `config/render/` yamls; `hpo-coords`, `n-trials-refine`, `trainval`: the study's yaml).
+- **Config-conditional items:** included, with a note naming the setting they are written under (`loss.*`, `reporting.*`, `manifold-viz.*`: the `config/train/` and `config/harness/` yamls; `hpo-coords`, `n-trials-refine`, `trainval`: the study's yaml).
 - **GROUP:** a secondary eval group (`native-macro`, `joint`, `joint-macro`), written only with its `reporting.eval` switch on (`native-macro`, `joint`, `joint-macro`).
 - **Manifold viz trials:** in screen and refine, the seeds inside the `manifold-viz.n-seeds` window starting at `manifold-viz.n-seeds-offset`; in test, every trial.
 
@@ -720,6 +720,7 @@ Rendering and maintenance:
                       </details>
                     </li>
                     <li style="line-height:1.6;">🟩 <code style="color:#218739;">.lock</code></li>
+                    <li style="line-height:1.6;">🟩 <code style="color:#218739;">study_baseline_config.json</code></li>
                     <li style="line-height:1.6;">🟩 <code style="color:#218739;">study_manifest.log</code></li>
                     <li style="line-height:1.6;">🟩 <code style="color:#218739;">study_metadata.json</code></li>
                   </ul>
@@ -729,9 +730,9 @@ Rendering and maintenance:
           </details>
         </li>
         <li style="line-height:1.6;">🟩 <code style="color:#218739;">.lock</code></li>
+        <li style="line-height:1.6;">🟩 <code style="color:#218739;">camp_baseline_config.json</code></li>
         <li style="line-height:1.6;">🟩 <code style="color:#218739;">camp_manifest.log</code></li>
         <li style="line-height:1.6;">🟩 <code style="color:#218739;">camp_metadata.json</code></li>
-        <li style="line-height:1.6;">🟩 <code style="color:#218739;">cfg_baseline.json</code></li>
       </ul>
     </details>
   </li>

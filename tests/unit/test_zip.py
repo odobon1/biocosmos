@@ -16,6 +16,7 @@ TEST_BEST = f"{STUDY}/_phase/test/_dataset/cub/_arm/mp/arm_summary/best_coord/1"
 CORE = {  # always included, whatever the toggles
     "artifacts/camp/camp_metadata.json",
     f"{STUDY}/study_metadata.json",
+    f"{STUDY}/study_baseline_config.json",
     f"{STUDY}/_phase/screen/phase_metadata.json",
     f"{STUDY}/_phase/screen/_dataset/cub/_arm/mp/_coord/LR--1e-5/config.json",
     f"{TRIAL}/trial_metadata.json",
@@ -25,7 +26,7 @@ CORE = {  # always included, whatever the toggles
     f"{TRIAL}/logs/epoch.log",
     f"{BEST}/eval/sel/scores.json",
     f"{BEST}/learning_curves/scores.png",
-    "artifacts/camp/cfg_baseline.json",
+    "artifacts/camp/camp_baseline_config.json",
     f"{TEST}/eval/sel/scores.json",
     f"{TEST_BEST}/eval/sel/scores.json",
 }
@@ -162,8 +163,8 @@ def test_multiple_campaigns(root: Path) -> None:
 
 
 def test_single_study(root: Path) -> None:
-    # CAMP/STUDY bundles that study alone -- with its campaign's cfg_baseline.json, the frozen config its trials ran
-    # under: none of the campaign's other studies, nor the campaign's own camp_metadata.json
+    # CAMP/STUDY bundles that study alone -- with its campaign's camp_baseline_config.json, the frozen config the
+    # study's own was cut from: none of the campaign's other studies, nor the campaign's own camp_metadata.json
     _make_campaign(root)
     _write(root / "artifacts/camp/_study/other/_phase/screen/phase_metadata.json")
 

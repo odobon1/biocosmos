@@ -253,7 +253,7 @@ class VLMWrapper(abc.ABC):
         if "dropout" in config.model:
             dropout = config.model["dropout"]
             if is_siglip:
-                vision_cfg_extra["patch-dropout"] = dropout["patch-dropout"]
+                vision_cfg_extra["patch_dropout"] = dropout["patch-dropout"]
                 vision_cfg_extra["timm_drop"] = dropout["siglip"]["proj-head"]
                 if dropout["siglip"]["stoch-depth"] is not None:
                     vision_cfg_extra["timm_drop_path"] = dropout["siglip"]["stoch-depth"]

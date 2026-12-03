@@ -1,9 +1,12 @@
 import math
+from pathlib import Path
 
 import numpy as np
+import pytest
 import torch
 from PIL import Image
 
+from utils import manifold_viz
 from utils.manifold_viz import (_class_coms, _class_rows, _eval_label, _hbeta_search, _knn, _orient, _save_gif_stream,
                             _sparse_joint_p, _tsne_torch, compute_pca, compute_umap, orient_pca, orient_proj)
 
@@ -209,3 +212,25 @@ def test_save_gif_stream_holds_each_frame_for_its_duration(tmp_path) -> None:
             durations.append(im.info["duration"])
     assert durations == [3000, 1500, 3000]
 
+
+
+@pytest.mark.parametrize("on", [("2panel",), ("7panel",), ("2panel", "7panel", "6panel"), ()])
+def test_render_grids_emits_the_panel_groups_toggled_on(tmp_path, monkeypatch, on) -> None:
+    # the plot-2panel / plot-7panel / plot-6panel toggles decide which panel groups an eval's render draws: each
+    # group's outputs land under its own dir, for every method
+    jobs = []
+    monkeypatch.setattr(manifold_viz, "_parallel_render", jobs.extend)
+    rng = np.random.default_rng(0)
+    n_id, n_ood = 6, 4
+    projs = {key: rng.normal(size=(n, 2)) for key, n in (("id", n_id), ("ood", n_ood), ("joint", n_id + n_ood))}
+    color = lambda labels: {label: (0.1, 0.2, 0.3) for label in labels}
+    cfg_manifold_viz = {"bg-color": "white", **{f"plot-{group}": group in on for group in ("2panel", "7panel", "6panel")}}
+
+    manifold_viz._render_grids(
+        {method: projs for method in manifold_viz._METHODS}, ["a", "b"] * 3, ["c", "d"] * 2, ["p"] * n_id, ["q"] * n_ood,
+        color("abcd"), color("pq"), ["few"] * n_id, color(["few", manifold_viz._OOD_LABEL]), {},
+        tmp_path, cfg_manifold_viz, manifold_viz.VizContext("arm", "coord", "cub", "main", "val"), "Eval 1",
+    )
+
+    fpaths = [next(arg for arg in args if isinstance(arg, Path)) for _, args in jobs]
+    assert {fpath.relative_to(tmp_path).parts[0] for fpath in fpaths} == set(on)

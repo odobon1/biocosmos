@@ -946,7 +946,7 @@ def _render_grids(projs_by_method, cids_id, cids_ood, penults_id, penults_ood,
     for method in _METHODS:
         for out_name, subject, grid in _GRIDS:
             group, stem = _grid_group(out_name)
-            if not cfg_manifold_viz[f"plot_{group}"]:  # 2panel / 7panel toggles
+            if not cfg_manifold_viz[f"plot-{group}"]:  # 2panel / 7panel toggles
                 continue
             suptitle = _manifold_title(method, viz_context, subject, tag)
             col_titles = _COMPOSITE_COL_TITLES if out_name == "joint_panel" else None
@@ -1434,7 +1434,7 @@ def render_evolution(dpath_evals, dpath_out, cfg_manifold_viz, viz_context, chkp
     for method in _METHODS:
         for out_name, subject, grid in _GRIDS:
             group, stem = _grid_group(out_name)
-            if not cfg_manifold_viz[f"plot_{group}"]:  # 2panel / 7panel toggles
+            if not cfg_manifold_viz[f"plot-{group}"]:  # 2panel / 7panel toggles
                 continue
             stems = _stems_of(grid)
             col_titles = _COMPOSITE_COL_TITLES if out_name == "joint_panel" else None

@@ -8,7 +8,7 @@ import sys
 import numpy as np
 import pytest
 
-from utils.utils import atomic_write, load_pickle, save_json, save_npz, save_pickle, shuffle_list, tmp_fpath, update_json
+from utils.utils import atomic_write, load_pickle, save_json, save_npz, save_pickle, shuffle_list, tmp_fpath, update_json, wrap_lines
 from utils.log import PrintLog
 from utils.timing import RunningMean
 from utils.text import get_text_template
@@ -238,3 +238,14 @@ def test_update_json_serializes_concurrent_writers(tmp_path) -> None:
     assert [proc.exitcode for proc in procs] == [0, 0, 0, 0]
     assert json.loads(fpath.read_text()) == {"shared": 2 * n, "a": n, "b": n}
     assert sorted(p.name for p in tmp_path.iterdir()) == [".lock", "phase_metadata.json"]  # no temp file left behind
+
+
+def test_wrap_lines_breaks_the_lines_that_dont_fit_at_their_underscores() -> None:
+    # each '_' stays at the end of the line it closes; a line that fits is left as it is
+    fits = lambda line: len(line) <= 10
+    assert wrap_lines("short\naaa_bbb_ccc_ddd_eee\nx_y", fits) == "short\naaa_bbb_\nccc_ddd_\neee\nx_y"
+
+
+def test_wrap_lines_keeps_a_piece_that_doesnt_fit_by_itself_whole() -> None:
+    fits = lambda line: len(line) <= 5
+    assert wrap_lines("ab_abcdefghijkl_cd\nno separators here", fits) == "ab_\nabcdefghijkl_\ncd\nno separators here"

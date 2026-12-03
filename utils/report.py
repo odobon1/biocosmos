@@ -64,6 +64,7 @@ from utils.utils import (
     load_pickle,
     load_json,
     update_json,
+    wrap_lines,
 )
 from utils.paths import paths, DATASET_ALIAS2NAME
 
@@ -275,6 +276,16 @@ def _title_lines(dataset, arm=None, coord=None):
     heading / arm / coord / dataset and a dataset-level one heading / dataset."""
     return "\n".join([*(line for line in (arm, coord) if line is not None), DATASET_ALIAS2NAME[dataset]])
 
+def _wrap_text(artist, width):
+    """Wrap the lines of a figure's text (`artist`: a title's, a caption's or a legend entry's Text) that run wider than `width` (px)
+    (wrap_lines), so a long coord name wraps instead of running off the figure. Returns the number of lines added."""
+    renderer = artist.figure.canvas.get_renderer()
+    text = artist.get_text()
+    wrapped = wrap_lines(text, lambda line: renderer.get_text_width_height_descent(
+        line, artist.get_fontproperties(), ismath=False)[0] <= width)
+    artist.set_text(wrapped)
+    return wrapped.count("\n") - text.count("\n")
+
 def _chkpt_dpaths(dpath_trial):
     """[eval/all/0 (the base eval), eval/all/1, .., eval/all/<n_chkpts>] once the trial's FINAL eval is on disk,
     else None -- the trial-completion signal for every coord-level aggregation here. trial_metadata.json
@@ -359,9 +370,9 @@ def _mark_selected(ax, x, y, idx, color):
 
 def _finish_curve_png(fig, ax, title, ylabel, fpath, dpi):
     """Finish a single-axes curve png the way every epoch-axis curve plot here is styled -- the stacked title bold
-    and flush left, bold axis labels over 'Epochs' -- and save it bbox-tight (a legend hung outside the axes stays
-    in frame)."""
-    ax.set_title(title, fontsize=11, fontweight="bold", pad=12, loc="left")
+    and flush left, a line wider than the axes (a long coord name) wrapped, bold axis labels over 'Epochs' -- and
+    save it bbox-tight (a legend hung outside the axes, and the lines a wrapped title adds, stay in frame)."""
+    _wrap_text(ax.set_title(title, fontsize=11, fontweight="bold", pad=12, loc="left"), ax.get_window_extent().width)
     ax.set_xlabel("Epochs", fontsize=10, fontweight="bold")
     ax.set_ylabel(ylabel, fontsize=10, fontweight="bold")
     fpath.parent.mkdir(parents=True, exist_ok=True)
@@ -895,10 +906,13 @@ def _render_stats_table(grid, n_keys, title, fpath, bold_high, heatmap, killed_r
     winners = {(row, col) for col, (_, col_winners) in styles.items() for row in col_winners}
     _draw_table(grid, n_keys, title, fpath, means, winners, {rc for rc in means if rc[0] in killed_rows}, heatmap, dpi)
 
+_CONVERGENCE_LEGEND_W = 0.5  # the share of the axes' width a legend entry's line may take before the row's name wraps
+
 def _plot_convergence(curves, idx_win, score_name, title, fpath, dpi):
     """[(row key, its checkpoints' epochs, mean curve, its selected index), ...] overlaid on one log-x epoch
     axes -- one point per checkpoint, at its epoch, the axis ticked at whole epochs (_epoch_ticks): every row grey,
-    curves[idx_win] redrawn in black on top (legend: its key's cells joined by '/', e.g. 'hp/LR--1e-5')
+    curves[idx_win] redrawn in black on top (legend: its key's cells joined by '/', e.g. 'hp/LR--1e-5', a name
+    wider than _CONVERGENCE_LEGEND_W of the axes wrapped at its '_' separators: _wrap_text)
     with its selection marked by a diamond and a red dashed line across the plot at its score.
     Checkpoint 0 (the base eval, epoch 0) is a selection candidate like any other but has no place on a log
     axis, so the axis is symlog: its linear stretch below the first checkpoint's epoch holds checkpoint 0, and
@@ -918,7 +932,9 @@ def _plot_convergence(curves, idx_win, score_name, title, fpath, dpi):
     ax.plot(epochs, means, color="black", linewidth=1, zorder=4, label="/".join(row))
     _mark_selected(ax, epochs[idx_best], means[idx_best], idx_best, "black")
     ax.set_ylim(0, 1)
-    ax.legend(loc="best", fontsize=8)  # 'best' so the box dodges the curves and the selected-point marker
+    legend = ax.legend(loc="best", fontsize=8)  # 'best' so the box dodges the curves and the selected-point marker
+    for entry in legend.get_texts():
+        _wrap_text(entry, _CONVERGENCE_LEGEND_W * ax.get_window_extent().width)
     _finish_curve_png(fig, ax, title, score_name, fpath, dpi)
 
 def _render_stats_pngs(dpath_stats, headers, rowset_of, dataset, subject, eval_groups, labels, cfg_stats):
@@ -1231,6 +1247,8 @@ def _strip_data(panels, key, req_key, spread_type):
         reqs = {stat: agg(f"{req_key}_{stat}")[0] for stat in ("min", "mean", "max")}
     return panels[0][0][:n], agg(key), reqs
 
+_STRIP_CAPTION_W = 0.3  # the share of a strip figure's width a caption's line may take before the coord name wraps
+
 def _render_strips(strips, fpath_plot, best, label, sym, color, unit, plot_title, spread_type, fontsize_axes,
                    fontsize_ticks, fontsize_legend, subplot_border_width, fig_width, height_fixed, height_panel, dpi):
     """One figure of strips, `strips` [(coord, score, x, series, reqs)] top to bottom (_strip_data): the
@@ -1243,7 +1261,8 @@ def _render_strips(strips, fpath_plot, best, label, sym, color, unit, plot_title
     flat one ticked at its value (_pin_flat_yaxis).
 
     Each strip is captioned by its coord's name over its `score` -- the strip's Native mAP composite All in
-    parentheses, left-aligned under the name -- the figure's `best` coord's caption in bold, the captions
+    parentheses, left-aligned under the name; a name wider than _STRIP_CAPTION_W of the figure wraps at its '_'
+    separators (_wrap_text), so the captions leave the strips their room -- the figure's `best` coord's caption in bold, the captions
     alternating left / right down the figure with each strip's y ticks on its caption's side, so neither
     margin carries every label; the captions on a side start at a common x (their pads make up the
     difference between each strip's tick labels and the widest block that side has to clear). The
@@ -1283,6 +1302,7 @@ def _render_strips(strips, fpath_plot, best, label, sym, color, unit, plot_title
         ax.yaxis.set_ticks_position(side)
         ax.set_ylabel(f"{coord}\n({score})", rotation=0, ha="left", va="center", ma="left", fontsize=fontsize_axes,
                       fontweight="bold" if coord == best else "normal")
+        _wrap_text(ax.yaxis.label, _STRIP_CAPTION_W * fig.get_figwidth() * fig.dpi)
         ax.grid(True)
         ax.tick_params(labelbottom=False, labelsize=fontsize_ticks)
         axes.append(ax)
@@ -3110,7 +3130,11 @@ def _finish_curves(fig, axes, axes_hist, legend_handles, plot_title, fpath_plot,
 
     # the title is the top panel's own, left-aligned with its left edge: padded off the panel in points
     # rather than placed by figure fraction, so the spacing holds at any figure height
-    axes[0].set_title(plot_title, loc="left", fontweight="bold", fontsize=20)
+    title = axes[0].set_title(plot_title, loc="left", fontweight="bold", fontsize=20)
+    # a title line wider than the panel (a long coord name) wraps, and the figure grows by the lines that adds
+    # (1.2: matplotlib's line spacing), so the panels keep their height
+    n_lines_added = _wrap_text(title, axes[0].get_window_extent().width)
+    fig.set_figheight(fig.get_figheight() + n_lines_added * 1.2 * title.get_fontsize() / 72)
     plt.subplots_adjust(hspace=0)
     plt.tight_layout()
     # each panel's y ticks are thinned to what its height holds and labelled in full (_format_yticks), each y

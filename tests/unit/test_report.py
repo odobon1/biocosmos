@@ -1372,6 +1372,34 @@ def test_render_strips_tick_a_flat_strip_at_its_value(tmp_path, monkeypatch) -> 
     assert seen["ylims"][1][1] >= 14.2857
 
 
+def test_render_strips_wrap_a_long_coord_name_in_its_caption(tmp_path, monkeypatch) -> None:
+    # a strip's caption names its coord over the score. A name wider than the caption's share of the figure's width
+    # wraps at its '_' separators (each kept at the end of the line it closes), so the captions leave the strips
+    # their room; a name that fits is drawn as it is
+    seen = {}
+
+    def finish(fig, axes, *args, **kwargs):
+        seen["captions"] = [ax.yaxis.label.get_text() for ax in axes]
+        seen["widths"] = [ax.yaxis.label.get_window_extent(fig.canvas.get_renderer()).width / fig.bbox.width for ax in axes]
+        plt.close(fig)
+
+    monkeypatch.setattr(report, "_finish_curves", finish)
+    monkeypatch.setattr(report, "_STRIP_CAPTION_W", 0.2)
+    coord_long = "_".join(f"Var{idx}--{idx}e-5" for idx in range(20))
+    x, series = np.array([0.0, 1.0, 2.0]), (np.array([1.0, 2.0, 3.0]), None)
+    strips = [(coord_long, "50.00", x, series, {}), ("LR--6e-5", "40.00", x, series, {})]
+
+    report._render_strips(strips, tmp_path / "x.png", coord_long, r"$\alpha$", r"\alpha", "tab:purple", False, "t", "std",
+                          12, 8, 8, 1, 10, 1.8, 0.8, 150)
+
+    caption_long, caption_short = seen["captions"]
+    assert caption_short == "LR--6e-5\n(40.00)"
+    *lines, score = caption_long.split("\n")
+    assert score == "(50.00)" and len(lines) > 1 and "".join(lines) == coord_long
+    assert all(line.endswith("_") for line in lines[:-1])
+    assert all(width <= 0.2 for width in seen["widths"])
+
+
 def test_render_strips_pin_a_unit_strip(tmp_path, monkeypatch) -> None:
     # a unit series (the pair entropy) draws as the trial figure's panel does: in its colour, pinned to [0, 1]
     # with the limits padded past the ends and ticked at 0 / 0.5 / 1, a flat strip included (no one-tick
@@ -1481,6 +1509,31 @@ def test_plot_convergence_draws_a_base_selection(tmp_path, monkeypatch) -> None:
     assert (tmp_path / "with_base.png").exists()
     assert (tmp_path / "without_base.png").exists()
     assert [list(fig.axes[0].get_xticks()) for fig in figs] == [[0.0, 1.0]] * 2
+
+
+def test_plot_convergence_wraps_a_long_row_name_in_its_legend(tmp_path, monkeypatch) -> None:
+    # the legend names the winning row. A name wider than the legend's share of the axes' width wraps at its '_'
+    # separators (each kept at the end of the line it closes), so the box stays inside the axes; a name that fits
+    # is drawn as it is
+    coord_long = "_".join(f"Var{idx}--{idx}e-5" for idx in range(20))
+    epochs = np.array([0.0, 0.5, 1.0])
+    figs = []
+    monkeypatch.setattr(report.plt, "close", figs.append)
+    monkeypatch.setattr(report, "_CONVERGENCE_LEGEND_W", 0.4)
+    for row in (("arm", coord_long), ("arm", "LR--6e-5")):
+        curves = [(row, epochs, np.array([0.6, 0.4, 0.5]), 0), (("arm", "other"), epochs, np.array([0.2, 0.3, 0.1]), 1)]
+        report._plot_convergence(curves, 0, "mAP", "title", tmp_path / "convergence.png", 150)
+
+    (ax_long, legend_long), (_, legend_short) = [(fig.axes[0], fig.axes[0].get_legend()) for fig in figs]
+    entry_long, entry_short = [legend.get_texts()[1] for legend in (legend_long, legend_short)]
+    assert entry_short.get_text() == "arm/LR--6e-5"
+    lines = entry_long.get_text().split("\n")
+    assert len(lines) > 1 and "".join(lines) == f"arm/{coord_long}"
+    assert all(line.endswith("_") for line in lines[:-1])
+    renderer = ax_long.figure.canvas.get_renderer()
+    box, box_ax = legend_long.get_window_extent(renderer), ax_long.get_window_extent(renderer)
+    assert entry_long.get_window_extent(renderer).width <= 0.4 * box_ax.width
+    assert box_ax.x0 <= box.x0 and box.x1 <= box_ax.x1
 
 
 def test_epoch_ticks_whole_epoch_checkpoints_thinned() -> None:
@@ -3456,3 +3509,33 @@ def test_update_test_best_coord_mirrors_the_picks_test_evals(tmp_path, monkeypat
         assert (dpath_mirror / "secondary" / "scores_joint-macro.json").read_text() == f"hp/c1/{trial} secondary/scores_joint-macro.json"
         assert (dpath_mirror / "viz" / "vanilla" / "6panel" / "joint.png").read_text() == f"hp/c1/{trial} viz/vanilla/6panel/joint.png"
         assert not (dpath_mirror / "viz" / "cache").exists()
+
+
+def test_wrap_text_breaks_a_line_wider_than_the_width_at_its_separators() -> None:
+    # a coord name too long for the figure wraps at its '_' separators, each kept at the end of the line it closes;
+    # the lines that fit are left as they are
+    fig, ax = plt.subplots(figsize=(4, 2))
+    coord = "_".join(f"Var{idx}-{idx}e-5" for idx in range(20))
+    title = ax.set_title(f"Arm\n{coord}\nDataset", loc="left", fontweight="bold", fontsize=20)
+    width = ax.get_window_extent().width
+    renderer = fig.canvas.get_renderer()
+    width_of = lambda line: renderer.get_text_width_height_descent(line, title.get_fontproperties(), ismath=False)[0]
+    assert width_of(coord) > width
+
+    n_lines_added = report._wrap_text(title, width)
+
+    lines = title.get_text().split("\n")
+    assert n_lines_added == len(lines) - 3 and n_lines_added > 0
+    assert lines[0] == "Arm" and lines[-1] == "Dataset"
+    assert "".join(lines[1:-1]) == coord and all(line.endswith("_") for line in lines[1:-2])
+    assert all(width_of(line) <= width for line in lines)
+    plt.close(fig)
+
+
+def test_wrap_text_leaves_a_title_that_fits() -> None:
+    fig, ax = plt.subplots(figsize=(8, 2))
+    title = ax.set_title("Arm\nLR-6e-5_Scale0--30\nDataset", loc="left", fontweight="bold", fontsize=20)
+
+    assert report._wrap_text(title, ax.get_window_extent().width) == 0
+    assert title.get_text() == "Arm\nLR-6e-5_Scale0--30\nDataset"
+    plt.close(fig)

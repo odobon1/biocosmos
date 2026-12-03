@@ -3,7 +3,9 @@ import torch
 import torch.distributed as dist
 import matplotlib.pyplot as plt
 import seaborn as sns
+from matplotlib.backends.backend_agg import RendererAgg
 from matplotlib.colors import to_rgb
+from matplotlib.font_manager import FontProperties
 from matplotlib.patches import Patch
 from sklearn.decomposition import PCA
 import math
@@ -18,7 +20,7 @@ from PIL.GifImagePlugin import getheader, getdata
 
 from utils.data import load_cid_2_penult, load_cid_2_nshot
 from utils.ddp import rank0
-from utils.utils import save_npz, save_pickle, load_pickle
+from utils.utils import save_npz, save_pickle, load_pickle, wrap_lines
 from utils.paths import DATASET_ALIAS2NAME
 from utils.config import DATASET2MARKER_SIZE
 from utils.train import dpath_viz_cache, dpath_viz_plots
@@ -61,16 +63,32 @@ def _manifold_title(method, viz_context, subject, tag):
         head = f"{method}: {head}"
     return "\n".join([head, viz_context.arm, viz_context.coord, f"{DATASET_ALIAS2NAME[viz_context.dataset]} - {tag}"])
 
+_DPI = 100  # raster resolution of every manifold-viz figure: the still PNGs and the evolving-GIF frames
+
+_TITLE_FONT = FontProperties(size=22, weight="bold")  # the suptitle's font
 _TITLE_TOP = 0.15  # inch inset from the figure's top edge to the suptitle's top
-_TITLE_H = 1.75    # inch top room the suptitle takes: _TITLE_TOP + 4 bold 22pt lines (~1.5in) + a gap
+_TITLE_H = 1.75    # inch top room a four-line suptitle takes: _TITLE_TOP + 4 bold 22pt lines (~1.5in) + a gap
+_TITLE_LINE = 1.2 * _TITLE_FONT.get_size() / 72  # inch height of a suptitle line (matplotlib's 1.2 line spacing)
+
+def _wrap_suptitle(text, fig_w, x_left):
+    """The suptitle `text` as drawn on a figure `fig_w` in wide, from `x_left` (figure fraction) on: a line that would
+    run past the figure's right edge (less _TITLE_TOP, the inset the top edge gets) -- a long coord name -- is
+    wrapped at its '_' separators (wrap_lines)."""
+    width = (fig_w * (1 - x_left) - _TITLE_TOP) * _DPI
+    renderer = RendererAgg(1, 1, _DPI)  # measures as the figures' own renderer does; needs no figure
+    return wrap_lines(text, lambda line: renderer.get_text_width_height_descent(line, _TITLE_FONT, ismath=False)[0] <= width)
+
+def _title_h(text, fig_w, x_left):
+    """Inch top room the suptitle `text` takes on such a figure: _TITLE_H, plus a line's height for every line the
+    wrapping adds."""
+    return _TITLE_H + (_wrap_suptitle(text, fig_w, x_left).count("\n") - text.count("\n")) * _TITLE_LINE
 
 def _set_suptitle(fig, text, x_left):
-    """Draw the four-line suptitle top-anchored _TITLE_TOP in below the figure's top edge (the grids' top
-    insets reserve _TITLE_H for it) and left-aligned to the leftmost plot's left edge."""
-    fig.suptitle(text, fontsize=22, fontweight="bold", x=x_left, y=1 - _TITLE_TOP / fig.get_figheight(),
-                 ha="left", va="top")
+    """Draw the suptitle (wrapped to the figure: _wrap_suptitle) top-anchored _TITLE_TOP in below the figure's top
+    edge (the grids' top insets reserve _title_h for it) and left-aligned to the leftmost plot's left edge."""
+    fig.suptitle(_wrap_suptitle(text, fig.get_figwidth(), x_left), fontproperties=_TITLE_FONT, x=x_left,
+                 y=1 - _TITLE_TOP / fig.get_figheight(), ha="left", va="top")
 
-_DPI = 100  # raster resolution of every manifold-viz figure: the still PNGs and the evolving-GIF frames
 _OOD_LABEL = "__OOD__"  # sentinel label for OOD points in the n-shot panel (always drawn black)
 
 # The projection methods, in figure order (left -> right across the cross-method grids). Each name maps to
@@ -681,14 +699,16 @@ _6PANEL_SUBJECTS = [(out_name, subject, grid[0][0], grid[0][1])
 
 _CELL = 6.58  # square plotting-cell size (in)
 
-def _grid_layout(nrows, ncols, header=False):
+def _grid_layout(nrows, ncols, suptitle, header=False):
     """(figsize, subplots_adjust kwargs) giving exactly-square cells (so the equal-aspect t-SNE/UMAP panels
     sit flush) with outer margins reserved for the boundary tick labels + axis labels. Inner cells stay
-    flush (wspace=hspace=0); the single-row pairs need no right margin (no right-side axis). `header`
-    reserves extra top room for centered per-column titles (composite only) below the suptitle."""
-    l, r, b = 0.75, (0.15 if nrows == 1 else 0.75), 0.6
-    t = _TITLE_H + (0.6 if header else 0)  # inch insets: left, right, bottom, top (the suptitle + column headers)
-    fig_w, fig_h = l + ncols * _CELL + r, b + nrows * _CELL + t
+    flush (wspace=hspace=0); the single-row pairs need no right margin (no right-side axis). The top margin
+    holds `suptitle` as the figure's width wraps it (_title_h); `header` reserves extra top room for centered
+    per-column titles (composite only) below it."""
+    l, r, b = 0.75, (0.15 if nrows == 1 else 0.75), 0.6  # inch insets: left, right, bottom
+    fig_w = l + ncols * _CELL + r
+    t = _title_h(suptitle, fig_w, l / fig_w) + (0.6 if header else 0)  # top inset: the suptitle + column headers
+    fig_h = b + nrows * _CELL + t
     adjust = dict(left=l / fig_w, right=1 - r / fig_w, bottom=b / fig_h, top=1 - t / fig_h, wspace=0, hspace=0)
     return (fig_w, fig_h), adjust
 
@@ -712,7 +732,7 @@ def _composite_canvas(grid, limits, suptitle, dpi, style):
     _composite_frame."""
     method, legend_by_role, col_titles, bg_color = style.method, style.legend_by_role, style.col_titles, style.bg_color
     nrows, ncols = len(grid), max(len(row) for row in grid)
-    figsize, adjust = _grid_layout(nrows, ncols, header=col_titles is not None)
+    figsize, adjust = _grid_layout(nrows, ncols, suptitle, header=col_titles is not None)
     fig, axes = plt.subplots(nrows, ncols, figsize=figsize, dpi=dpi, squeeze=False)
     _set_suptitle(fig, suptitle, adjust["left"])
     if col_titles:  # centered per-column headers over the top row (composite only)
@@ -856,8 +876,10 @@ def _6panel_canvas(leaf_stem, penult_stem, limits, suptitle, dpi, style):
     rows = [leaf_stem, penult_stem]
     ncols = len(_METHODS)
     # inch insets: l/r reserve the left/right y axes, b the bottom x axis, t the suptitle + column headers
-    l, r, b, t = 0.75, 0.75, 0.6, _TITLE_H + 1.0
-    fig_w, fig_h = l + ncols * _CELL + r, b + 2 * _CELL + t
+    l, r, b = 0.75, 0.75, 0.6
+    fig_w = l + ncols * _CELL + r
+    t = _title_h(suptitle, fig_w, l / fig_w) + 1.0
+    fig_h = b + 2 * _CELL + t
     fig = plt.figure(figsize=(fig_w, fig_h), dpi=dpi)
     _set_suptitle(fig, suptitle, l / fig_w)
     sc_by = {}

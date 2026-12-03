@@ -7,7 +7,7 @@ import os
 import numpy as np
 import torch
 import json
-from typing import List, Any
+from typing import Any, Callable, List
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -139,6 +139,23 @@ def model_grad_l2_norm(model: torch.nn.Module) -> float:
             total += p.grad.detach().pow(2).sum()  # accumulate on-device; single host sync at the end
     return total.sqrt().item()
     
+def wrap_lines(text: str, fits: Callable[[str], bool]) -> str:
+    """`text` with every line that doesn't fit (`fits`: line -> bool) broken into lines that do, at the line's '_'
+    separators -- a long coord name's, each kept at the end of the line it closes. A piece that doesn't fit by
+    itself stays whole."""
+    lines = []
+    for line in text.split("\n"):
+        *heads, tail = line.split("_")
+        cur = ""
+        for piece in [head + "_" for head in heads] + [tail]:
+            if cur and not fits(cur + piece):
+                lines.append(cur)
+                cur = piece
+            else:
+                cur += piece
+        lines.append(cur)
+    return "\n".join(lines)
+
 def shuffle_list(input: List[Any], seed: int) -> List[int]:
     rng = random.Random(seed)
     input_shuf = input.copy()

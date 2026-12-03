@@ -1,6 +1,7 @@
 import math
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 import torch
@@ -234,3 +235,57 @@ def test_render_grids_emits_the_panel_groups_toggled_on(tmp_path, monkeypatch, o
 
     fpaths = [next(arg for arg in args if isinstance(arg, Path)) for _, args in jobs]
     assert {fpath.relative_to(tmp_path).parts[0] for fpath in fpaths} == set(on)
+
+
+def _canvas(kind, coord, tag="Eval 1"):
+    """(figure, suptitle text) of a manifold grid titled for `coord`: a per-method leaf/penult pair ('pair'), the
+    2x4 composite ('composite') or the cross-method grid ('cross')."""
+    viz_context = manifold_viz.VizContext("Arm", coord, "cub", "main", "val")
+    legend_by_role = {"leaf": ("text", "leaf"), "penult": ("text", "penult"), "nshot": ("legend", [("few", "black")])}
+    box = ((-1.0, 1.0), (-1.0, 1.0))
+    if kind == "cross":
+        suptitle = manifold_viz._manifold_title(None, viz_context, "ID", tag)
+        limits = {(method, stem): box for method in manifold_viz._METHODS for stem in ("id_leaf", "id_penult")}
+        style = manifold_viz.RenderStyle(None, 1, legend_by_role, None)
+        fig, _ = manifold_viz._6panel_canvas("id_leaf", "id_penult", limits, suptitle, manifold_viz._DPI, style)
+    else:
+        grid = [["id_leaf", "id_penult"]] if kind == "pair" else manifold_viz._GRID
+        suptitle = manifold_viz._manifold_title("PCA", viz_context, "ID", tag)
+        col_titles = None if kind == "pair" else manifold_viz._COMPOSITE_COL_TITLES
+        style = manifold_viz.RenderStyle("PCA", 1, legend_by_role, None, col_titles)
+        fig, _ = manifold_viz._composite_canvas(grid, {stem: box for stem in manifold_viz._stems_of(grid)}, suptitle,
+                                                manifold_viz._DPI, style)
+    fig.canvas.draw()
+    return fig, suptitle
+
+
+@pytest.mark.parametrize("kind", ["pair", "composite", "cross"])
+def test_a_long_coord_name_wraps_inside_the_figure_and_clear_of_the_plots(kind) -> None:
+    # a coord name wider than the figure wraps at its '_' separators, and the figure grows by the lines that adds:
+    # the suptitle stays inside the figure and above the plots (and their column headers), whose cells keep their size
+    coord_long = "_".join(f"Var{idx}--{idx}e-5" for idx in range(30))
+    fig_short, _ = _canvas(kind, "LR--6e-5")
+    fig, suptitle = _canvas(kind, coord_long)
+
+    def check(fig):
+        text = fig.texts[0]  # the suptitle
+        box = text.get_window_extent()
+        tops = [max(ax.get_window_extent().y1, ax.title.get_window_extent().y1) for ax in fig.axes if ax.axison]
+        assert fig.bbox.x0 <= box.x0 and box.x1 <= fig.bbox.x1 and box.y1 <= fig.bbox.y1
+        assert box.y0 >= max(tops)
+        return text.get_text()
+
+    assert check(fig_short).count("\n") == suptitle.count("\n")  # a title that fits is drawn as it is
+    drawn = check(fig)
+    assert drawn.count("\n") > suptitle.count("\n") and drawn.replace("_\n", "_") == suptitle
+    cells = lambda fig: [ax.get_window_extent().size for ax in fig.axes if ax.axison]
+    assert np.allclose(cells(fig), cells(fig_short))
+
+    # an evolving GIF retitles its one canvas for every frame (the eval tag changes): the retitled frame holds too
+    manifold_viz._set_suptitle(fig, manifold_viz._manifold_title(None if kind == "cross" else "PCA",
+                               manifold_viz.VizContext("Arm", coord_long, "cub", "main", "val"), "ID", "Eval 12 (best, selected)"),
+                               fig.subplotpars.left)
+    fig.canvas.draw()
+    assert check(fig).count("\n") == drawn.count("\n")
+    plt.close(fig)
+    plt.close(fig_short)

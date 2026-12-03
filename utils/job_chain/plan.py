@@ -57,7 +57,6 @@ import time
 import yaml
 
 import campaign_runner as cr
-import utils.hardware
 from utils import chkpt
 from utils.config import StudyConfig, eval_groups, field_kwargs
 from utils.log import PrintLog
@@ -122,19 +121,12 @@ def _phases(cfg: StudyConfig) -> list[str]:
         return []
     return ["screen"] + (["refine"] if cfg.n_trials_refine is not None else []) + (["trainval"] if cfg.trainval else [])
 
-def _pin_alloc() -> None:
-    """Every config construction asks for this allocation (utils.config -> get_slurm_alloc -> scontrol): asked once
-    per process and answered from that from then on, instead of one scheduler request per arm x coord x dataset."""
-    alloc = utils.hardware.get_slurm_alloc()
-    utils.hardware.get_slurm_alloc = lambda: alloc
-
 def _check(camp_name: str, study_name: str, text: str) -> None:
     """Validate a read of a started study's yaml as campaign_runner validates one (_Study.read): it parses, its
     matrix expands, and every arm x coord's effective config is constructed for every dataset -- on THIS session's
     allocation: a session the chain runs on a different number of GPUs (config/job_chain.yaml: slurm.n-gpus) is not
     checked for. Raises (_INVALID)."""
     cfg, arms, coords, cfg_snapshot = _defn(text, camp_name, study_name)
-    _pin_alloc()
     cr._Study(camp_name, study_name, cfg_snapshot)._check(cfg, arms, coords)
 
 def _kickoff(camp_name: str, study_name: str, text: str, clear: bool) -> dict:
@@ -159,7 +151,6 @@ def _kickoff(camp_name: str, study_name: str, text: str, clear: bool) -> dict:
     if cfg_snapshot["train"]["operational"]["del-base-eval-cache"] == "trial":
         raise SystemExit(f"study '{camp_name}/{study_name}' runs under operational.del-base-eval-cache: trial, which a job chain "
                          f"can't honor -- its concurrent trials share base_eval_cache/. Run it with python -m campaign_runner.")
-    _pin_alloc()
     if not fpath_camp.exists():
         cr._validate_campaign(camp_name, cfg_camp)
     arms, coords = cr._expand_matrix(cfg.ablation_arms, cfg.hpo_coords, cfg_snapshot["aliases"], cfg.baseline_overrides)

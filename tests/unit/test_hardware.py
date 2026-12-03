@@ -3,7 +3,7 @@ import time
 import pytest
 
 from utils import hardware
-from utils.hardware import _auto_n_workers, _tres_mem_gib, read_cgroup_ram
+from utils.hardware import _auto_n_workers, _tres_mem_gib, get_slurm_alloc, read_cgroup_ram
 
 
 def test_ram_peak_tracker_retains_spike(monkeypatch):
@@ -25,6 +25,25 @@ def test_ram_peak_tracker_retains_spike(monkeypatch):
     assert tracker.peak >= used_base + 200 * 2**20
     used_peak, _ = read_cgroup_ram()
     assert used_peak >= tracker.peak
+
+
+def test_get_slurm_alloc_asks_the_scheduler_once(monkeypatch):
+    # every config construction reads the allocation (a campaign's validation: one per arm x coord x dataset); the
+    # scheduler is asked for it once per process
+    requests = []
+
+    def check_output(cmd, text):
+        requests.append(cmd)
+        return "JobId=7 JobName=session\n   TRES=cpu=16,mem=128G,node=1,billing=16,gres/gpu=2\n"
+
+    monkeypatch.setenv("SLURM_JOB_ID", "7")
+    monkeypatch.setattr(hardware.subprocess, "check_output", check_output)
+    get_slurm_alloc.cache_clear()
+    try:
+        assert get_slurm_alloc() == get_slurm_alloc() == {"n_gpus": 2, "n_cpus": 16, "ram": 128}
+        assert requests == [["scontrol", "show", "job", "7"]]
+    finally:
+        get_slurm_alloc.cache_clear()  # the stand-in's answer is not this process's allocation
 
 
 def test_tres_mem_gib_suffixes():

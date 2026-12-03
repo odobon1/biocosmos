@@ -114,3 +114,22 @@ def test_render_manifold_viz_renders_trials_lacking_stills(tmp_path, monkeypatch
     test_script._render_manifold_viz(dpath_test, combos, [42, 43], {"umap": {}})
 
     assert rendered == [(dpath_trials / "1", {"umap": {}})]
+
+
+def test_main_renders_only_once_every_studys_evals_are_done(monkeypatch) -> None:
+    # a study's render is rank 0's alone and long: run between two studies' evals, it would leave the other ranks
+    # waiting in the next study's collective eval
+    events = []
+    monkeypatch.setattr(test_script.sys, "argv", ["test", "camp"])
+    monkeypatch.setattr(test_script, "_study_names", lambda camp_name: ["s1", "s2"])
+    monkeypatch.setattr(test_script, "_prepare", lambda camp_name, study_name: study_name)
+    monkeypatch.setattr(test_script, "setup_ddp", lambda: (0, "cpu"))
+    monkeypatch.setattr(test_script, "cleanup_ddp", lambda: None)
+    monkeypatch.setattr(test_script.dist, "barrier", lambda: events.append("barrier"))
+    monkeypatch.setattr(test_script, "_test_study",
+                        lambda camp_name, study_name, prepared, device: events.append(("eval", study_name)))
+    monkeypatch.setattr(test_script, "_render_study", lambda prepared: events.append(("render", prepared)))
+
+    test_script.main()
+
+    assert events == [("eval", "s1"), ("eval", "s2"), "barrier", ("render", "s1"), ("render", "s2")]

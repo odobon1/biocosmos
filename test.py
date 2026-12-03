@@ -14,7 +14,7 @@ artifacts/CAMP/_study/STUDY/_phase/test/_dataset/DATASET/_arm/ARM/_coord/COORD/_
 present are skipped, so a relaunch resumes (and a fully-scored study just re-renders the tables).
 Every trial also gets the test partitions' manifold viz (no seed window here, unlike train.py's gate): PCA + the
 sharded t-SNE in the eval loop (collective), cached with the raw embeddings under the trial's eval/sel/viz/cache/,
-then -- once every eval is done, on rank 0 -- the UMAP fits and the stills under eval/sel/viz/vanilla/
+then -- once every study's evals are done, on rank 0 -- the UMAP fits and the stills under eval/sel/viz/vanilla/
 (tools.regen_manifold_viz.render_test_trial; a relaunch renders whichever trials still lack stills). The run ends with the test workbooks, one per eval group at artifacts/CAMP/_study/STUDY/_phase/test/
 phase_summary/arms/CAMP_STUDY_test-arms.xlsx (+ secondary/CAMP_STUDY_test-arms_GROUP.xlsx), plus per-dataset score tables at
 _dataset/DATASET/dataset_summary/performance/{scores,secondary/scores_GROUP}.png
@@ -114,8 +114,8 @@ def _save_test_scores(dpath_scores, eval_metrics):
 @rank0
 def _render_manifold_viz(dpath_test, combos, seeds, cfg_manifold_viz):
     """The UMAP fits + stills of every trial (every one scored by now, its eval/sel/viz/cache/ on disk) not yet
-    rendered (no eval/sel/viz/vanilla/): CPU work, run once every eval is done rather than after each, so no rank
-    waits in a collective while rank 0 draws. A trial's render also rebuilds its arm's best_coord/ mirror."""
+    rendered (no eval/sel/viz/vanilla/): CPU work, run once every study's evals are done rather than after each, so
+    no rank waits in a collective while rank 0 draws. A trial's render also rebuilds its arm's best_coord/ mirror."""
     for dataset, arm, coord in combos:
         for trial_num in range(1, len(seeds) + 1):
             dpath_trial = _dpath_coord(dpath_test, dataset, arm, coord) / "_trial" / str(trial_num)
@@ -179,8 +179,8 @@ def _prepare(camp_name, study_name):
     return dpath_trainval, dpath_test, cfg_snapshot, metadata, combos, seeds, groups, pending, cfgs
 
 def _test_study(camp_name, study_name, prepared, device):
-    """Score one study's pending trainval models on the test partitions and render its test tree (module docstring):
-    `prepared` is the study's _prepare."""
+    """Score one study's pending trainval models on the test partitions (module docstring; COLLECTIVE -- every rank
+    enters): `prepared` is the study's _prepare."""
     from models import VLMWrapper  # local: models pulls open_clip/transformers, too heavy for module import
     from utils.loss import configure_phylo_targs  # local: utils.loss pulls torch/biopython (same reason)
 
@@ -233,10 +233,15 @@ def _test_study(camp_name, study_name, prepared, device):
                 print(f"[{idx_eval}/{n_evals}] {dataset}/{arm}/{coord}/{seed} (chkpt {cfg.chkpt_stop}): "
                       f"native comp mAP {score:.4f} ({time_eval:.0f}s)", flush=True)
 
-    dist.barrier()  # every trial's score files + viz caches on disk before rank 0 renders
+@rank0
+def _render_study(prepared):
+    """Render one scored study's test tree (module docstring) -- its tables and workbooks, its trials' manifold viz,
+    its arms' best_coord/ mirrors: `prepared` is the study's _prepare. Rank 0 alone and long (the UMAP fits + stills),
+    so main runs it once every study's evals are done: a rank left waiting in the next study's collective eval
+    while rank 0 draws would be aborted by the process group's timeout."""
+    _, dpath_test, cfg_snapshot, metadata, combos, seeds, groups, _, _ = prepared
     ArtifactManager.dpath_phase = dpath_test
-    cfg_stats = get_config_stats()
-    update_test_stats(groups, cfg_stats)
+    update_test_stats(groups, get_config_stats())
     # the viz render reads the study's frozen manifold_viz.yaml, as the study's render worker does
     # (tools.regen_manifold_viz's snapshot mode)
     _render_manifold_viz(dpath_test, combos, seeds, cfg_snapshot["manifold_viz"])
@@ -254,6 +259,9 @@ def main():
     rank, device = setup_ddp()
     for study_name in prepared:
         _test_study(camp_name, study_name, prepared[study_name], device)
+    dist.barrier()  # every trial's score files + viz caches on disk before rank 0 renders
+    for study_name in prepared:
+        _render_study(prepared[study_name])
     cleanup_ddp()
     if rank == 0:
         print(f"test: {datetime.now(TZ_CENTRAL).strftime('%Y-%m-%d %H:%M:%S %Z')}", flush=True)

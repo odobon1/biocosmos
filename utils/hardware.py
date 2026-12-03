@@ -1,3 +1,4 @@
+import functools
 import os
 import subprocess
 import re
@@ -28,7 +29,10 @@ def _tres_mem_gib(mem: str) -> float:
         return float(mem[:-1]) * units[mem[-1]]
     return float(mem or 0) / 2**10
 
+@functools.cache
 def get_slurm_alloc():
+    """This job's allocation (GPUs, CPUs, RAM in GiB), asked of the scheduler once per process: every config
+    construction reads it (utils.config), and a campaign's validation constructs one per arm x coord x dataset."""
     job_id = os.getenv("SLURM_JOB_ID")
     out    = subprocess.check_output(["scontrol", "show", "job", job_id], text=True)
     tres   = re.search(r"TRES=([^ ]+)", out)

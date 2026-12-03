@@ -363,7 +363,7 @@ def study(tmp_path, monkeypatch):
     alloc = {"n_gpus": 1, "n_cpus": 4, "ram": 16}
     monkeypatch.setattr(cr, "get_config_train", lambda cfg_dict: None)
     monkeypatch.setattr(cr, "get_slurm_alloc", lambda: alloc)
-    monkeypatch.setattr(utils.hardware, "get_slurm_alloc", lambda: alloc)  # prepare pins it for its process: undone here
+    monkeypatch.setattr(utils.hardware, "get_slurm_alloc", lambda: alloc)
     monkeypatch.setattr(cr, "pick_best_coords", lambda: {("sp", "cub"): "base", ("hp", "cub"): "base"})
     plan._defn.cache_clear()
 

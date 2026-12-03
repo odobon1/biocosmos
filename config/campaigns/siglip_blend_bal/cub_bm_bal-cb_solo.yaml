@@ -1,6 +1,6 @@
-active: true  # {true, false}
+active: false  # {true, false}
 
-datasets: [leps]
+datasets: [cub]
 
 n-trials-screen: 1
 n-trials-refine: null  # {null, [int]} >= n-trials-screen; seeds each arm's best coord per dataset is topped up to in the refine phase; (null) no refine phase
@@ -11,12 +11,15 @@ baseline-overrides:
   - Kern: bm
 
 ablation-arms:
-  - - {Targ: phylo, name: BM-HSig-Imb}
+  - - {Targ: phylo, name: BM-HSig-CB}
 
 hpo-coords:
-  - WU: [0.04]
+  - CB: [0.9999]
+  - DSMR: [true]
+  - Foc: [2.0]
+  - CIN: [false]
   - ScLRX: [100]
-  - Scale0: [null]
-  - Bias0: [null]
-  - BS: [2_048]
+  - S0: [null]
+  - B0: [null]
+  - BS: [128, 512]
   - LR: [2.0e-5, 2.0e-4]

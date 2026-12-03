@@ -1,4 +1,4 @@
-active: true  # {true, false}
+active: false  # {true, false}
 
 datasets: [leps]
 
@@ -11,21 +11,20 @@ baseline-overrides:
   - Kern: bm
   - Targ: mp
   - Targ2: phylo
+  - BS: 32_768
 
 ablation-arms:
-  - - {name: BM-Blend-CB}
+  - - {name: BM-Blend-IF}
 
 hpo-coords:
-  - CB: [0.999, 0.9999]
+  - IF: [0.5]
   - Blend: [loss]  # Inert if focal = 0.0 AND DSMR = false AND ScSh = true
-  - Lambda: [0.2, 0.4, 0.6, 0.8]
+  - Lambda: [0.1, 0.2, 0.3]
   - ScSh: [true]
   - DSMR: [true]
   - Foc: [2.0]
-  - BalNorm: [false]
-  - WU: [0.04]
+  - CIN: [false]
   - ScLRX: [100]
-  - Scale0: [null]
-  - Bias0: [null]
-  - BS: [2_048]
+  - S0: [null]
+  - B0: [null]
   - LR: [2.0e-5, 2.0e-4]

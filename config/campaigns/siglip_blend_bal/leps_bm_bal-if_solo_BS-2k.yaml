@@ -7,16 +7,19 @@ n-trials-refine: null  # {null, [int]} >= n-trials-screen; seeds each arm's best
 trainval: false  # {true, false}; (true) after the refine phase, retrain each pick on the trainval partition up to its refine-selected checkpoint, one run per refine seed, saving the weights (needs n-trials-refine)
 
 # FROZEN at the study's first launch, into study_baseline_config.json -- later edits are silently ignored
-baseline-overrides: []
+baseline-overrides:
+  - Kern: bm
+  - BS: 2_048
 
 ablation-arms:
-  - - {Targ: mp, name: MPS-Imb}
-    - {Targ: sp, name: SigFLYP-Imb}
+  - - {Targ: phylo, name: BM-HSig-IF}
 
 hpo-coords:
-  - WU: [0.04]
+  - IF: [0.5]
+  - DSMR: [true]
+  - Foc: [2.0]
+  - CIN: [false]
   - ScLRX: [100]
-  - Scale0: [null]
-  - Bias0: [null]
-  - BS: [2_048]
+  - S0: [null]
+  - B0: [null]
   - LR: [2.0e-5, 2.0e-4]

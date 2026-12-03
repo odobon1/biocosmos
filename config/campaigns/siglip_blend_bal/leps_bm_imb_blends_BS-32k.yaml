@@ -1,0 +1,24 @@
+active: false  # {true, false}
+
+datasets: [leps]
+
+n-trials-screen: 1
+n-trials-refine: null  # {null, [int]} >= n-trials-screen; seeds each arm's best coord per dataset is topped up to in the refine phase; (null) no refine phase
+trainval: false  # {true, false}; (true) after the refine phase, retrain each pick on the trainval partition up to its refine-selected checkpoint, one run per refine seed, saving the weights (needs n-trials-refine)
+
+# FROZEN at the study's first launch, into study_baseline_config.json -- later edits are silently ignored
+baseline-overrides:
+  - Kern: bm
+  - Targ: mp
+  - Targ2: phylo
+  - BS: 32_768
+
+ablation-arms:
+  - - {name: BM-Blend-Imb}
+
+hpo-coords:
+  - Lambda: [0.1, 0.2, 0.3]
+  - ScLRX: [100]
+  - S0: [null]
+  - B0: [null]
+  - LR: [2.0e-5, 2.0e-4]

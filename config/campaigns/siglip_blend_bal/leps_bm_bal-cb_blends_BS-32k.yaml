@@ -1,4 +1,4 @@
-active: true  # {true, false}
+active: false  # {true, false}
 
 datasets: [leps]
 
@@ -7,20 +7,24 @@ n-trials-refine: null  # {null, [int]} >= n-trials-screen; seeds each arm's best
 trainval: false  # {true, false}; (true) after the refine phase, retrain each pick on the trainval partition up to its refine-selected checkpoint, one run per refine seed, saving the weights (needs n-trials-refine)
 
 # FROZEN at the study's first launch, into study_baseline_config.json -- later edits are silently ignored
-baseline-overrides: []
+baseline-overrides:
+  - Kern: bm
+  - Targ: mp
+  - Targ2: phylo
+  - BS: 32_768
 
 ablation-arms:
-  - - {Targ: mp, name: MPS-CB}
-    - {Targ: sp, name: SigFLYP-CB}
+  - - {name: BM-Blend-CB}
 
 hpo-coords:
-  - CB: [0.999, 0.9999]
+  - CB: [0.9999]
+  - Blend: [loss]  # Inert if focal = 0.0 AND DSMR = false AND ScSh = true
+  - Lambda: [0.1, 0.2, 0.3]
+  - ScSh: [true]
   - DSMR: [true]
   - Foc: [2.0]
-  - BalNorm: [false]
-  - WU: [0.04]
+  - CIN: [false]
   - ScLRX: [100]
-  - Scale0: [null]
-  - Bias0: [null]
-  - BS: [2_048]
+  - S0: [null]
+  - B0: [null]
   - LR: [2.0e-5, 2.0e-4]

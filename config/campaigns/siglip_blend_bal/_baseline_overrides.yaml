@@ -1,2 +1,3 @@
 baseline-overrides:
   - Model: siglip-vitb16
+  - WU: 0.04

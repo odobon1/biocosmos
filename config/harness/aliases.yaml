@@ -55,10 +55,10 @@ config:
     loss.blend.lambda: Lambda
     loss.blend.type: Blend
     loss.logits.bce.center: Center
-    loss.logits.scalars.bce.bias.init: Bias0
+    loss.logits.scalars.bce.bias.init: B0
     loss.logits.scalars.lr-factor: ScLRX
     loss.logits.scalars.scale.freeze: ScFrz
-    loss.logits.scalars.scale.init: Scale0
+    loss.logits.scalars.scale.init: S0
     loss.logits.scalars.shared: ScSh
     loss.loss1.targ: Targ
     loss.loss1.xnce.tsm.sm-scale: T2SMScaleX
@@ -67,7 +67,7 @@ config:
     loss.wting.bce.dsmr: DSMR
     loss.wting.cls-imb.class-bal-beta: CB
     loss.wting.cls-imb.inv-freq-gamma: IF
-    loss.wting.cls-imb.norm: BalNorm
+    loss.wting.cls-imb.norm: CIN
     loss.wting.focal-gamma: Foc
     loss.xnce.block-res: BlockRes
     lr.init: LR

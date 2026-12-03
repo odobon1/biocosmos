@@ -229,6 +229,13 @@ class Split:
     def get_data(self, partition: str) -> List[Dict[str, Any]]:
         return assemble_data_index(self._data_indexes, partition)
 
+def shuffle_seed(seed: int) -> int:
+    """The base seed of a trial's train shuffles, for the trial's seed. A train sampler seeds its shuffle number i (an
+    epoch's, a chained permutation's) with base + i, and trial seeds are consecutive: with the trial seed itself as
+    the base, trial s + 1 would train on trial s's shuffles one step late. A hash of the trial seed sets the trials'
+    sequences apart (32 bits: all a torch.Generator seed keeps)."""
+    return int(np.random.SeedSequence(seed).generate_state(1)[0])
+
 class EpochEncodingDistributedSampler(DistributedSampler):
     """DistributedSampler that encodes the epoch into each yielded index.
 
@@ -250,8 +257,8 @@ class ChainShuffleDistributedSampler(DistributedSampler):
     stream-encoded indexes (idx_perm * len(dataset) + raw_idx) so ImageTextDataset derives a
     distinct augmentation seed for each copy of an item."""
 
-    def __init__(self, dataset, samps_per_pass, num_replicas=None, rank=None):
-        super().__init__(dataset, num_replicas=num_replicas, rank=rank, shuffle=True, drop_last=True)
+    def __init__(self, dataset, samps_per_pass, seed=0, num_replicas=None, rank=None):
+        super().__init__(dataset, num_replicas=num_replicas, rank=rank, shuffle=True, seed=seed, drop_last=True)
         # strided rank slicing needs equal per-rank counts; holds since samps_per_pass is a
         # multiple of batch_size, itself a multiple of world_size
         assert samps_per_pass % self.num_replicas == 0
@@ -587,11 +594,13 @@ def spawn_dataloader(
         sampler = ChainShuffleDistributedSampler(
             dataset,
             samps_per_pass=config.samps_per_pass,
+            seed=shuffle_seed(config.seed),
         )
     else:
         sampler = EpochEncodingDistributedSampler(
             dataset,
             shuffle=shuffle,
+            seed=shuffle_seed(config.seed),
             drop_last=drop_last,
         )
     SB = config.general["batch-size"] // dist.get_world_size()

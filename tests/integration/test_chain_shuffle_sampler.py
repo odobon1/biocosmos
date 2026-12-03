@@ -1,6 +1,6 @@
 import pytest
 
-from utils.data import ChainShuffleDistributedSampler
+from utils.data import ChainShuffleDistributedSampler, EpochEncodingDistributedSampler, shuffle_seed
 
 
 @pytest.mark.integration
@@ -77,3 +77,28 @@ def test_chain_shuffle_epochs_deterministic_and_disjoint() -> None:
     # disjoint stream windows: encoded indexes never repeat across epochs, so augmentation seeds don't either
     assert not set(epoch0) & set(epoch1)
     assert [idx % n for idx in epoch0] != [idx % n for idx in epoch1]
+
+
+def test_seed_decides_the_stream():
+    # a trial's seed decides its train batch order: the same seed cuts the same stream, another seed another one
+    n, samps_per_pass = 10, 8
+    stream = lambda seed: list(iter(ChainShuffleDistributedSampler(list(range(n)), samps_per_pass=samps_per_pass, seed=seed,
+                                                                   num_replicas=1, rank=0)))
+    assert stream(3) == stream(3)
+    assert stream(3) != stream(4)
+
+
+def test_seed_decides_the_epoch_shuffle():
+    order = lambda seed: list(iter(EpochEncodingDistributedSampler(list(range(50)), num_replicas=1, rank=0, shuffle=True,
+                                                                   seed=seed)))
+    assert order(3) == order(3)
+    assert order(3) != order(4)
+
+
+def test_shuffle_seed_sets_consecutive_trial_seeds_apart():
+    # a sampler seeds its shuffle number i with base + i, and trial seeds are consecutive: no shuffle of one trial is
+    # a shuffle of another, at any step
+    seeds_trial, n_shuffles = range(42, 52), 1000
+    assert [shuffle_seed(seed) for seed in seeds_trial] == [shuffle_seed(seed) for seed in seeds_trial]
+    seeds_shuffle = {shuffle_seed(seed) + i for seed in seeds_trial for i in range(n_shuffles)}
+    assert len(seeds_shuffle) == len(seeds_trial) * n_shuffles

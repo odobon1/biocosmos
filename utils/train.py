@@ -26,6 +26,11 @@ from utils.ddp import rank0
 import pdb
 
 
+# names the session a trial runs under -- a campaign_runner launch or a job-chain worker, which sets it (campaign_runner)
+# and whose processes inherit it: the key of that session's clock on a phase (ArtifactManager.update_campaign_time)
+ENV_SESSION = "BC_SESSION"
+
+
 def format_scores(scores):
     if scores is None:
         return None
@@ -449,14 +454,15 @@ class ArtifactManager:
         # one critical section under the phase dir's lock (update_json): time.pkl's read-modify-write rides in it
         with update_json(fpath_json) as metadata_camp:
             time_data = load_pickle(fpath_pkl)
+            session = os.environ[ENV_SESSION]  # each session's clock is its own; the phase's elapsed time adds them up
 
-            time_last_updated = time_data["last_updated"]
+            time_last_updated = time_data["last_updated"][session]
             time_curr = time.time()
 
             time_elapsed = time_data["elapsed"]
             time_elapsed = time_elapsed + (time_curr - time_last_updated)
 
-            time_data["last_updated"] = time_curr
+            time_data["last_updated"][session] = time_curr
             time_data["elapsed"] = time_elapsed
             save_pickle(time_data, fpath_pkl)
 

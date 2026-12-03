@@ -21,7 +21,7 @@ from train import TrainPipeline, _deliver_base_model, kill_chkpt, pass_epoch_spa
 from tests.unit.test_chunked_loss_ddp import _free_port
 from utils import chkpt, stop
 from utils.timing import TimeTracker
-from utils.train import ArtifactManager, TrialData, format_mem, merge_mem
+from utils.train import ENV_SESSION, ArtifactManager, TrialData, format_mem, merge_mem
 from utils.utils import save_json, save_pickle, load_pickle
 
 
@@ -267,7 +267,8 @@ def test_update_campaign_time_stamps_phase_study_and_campaign_last_seen(tmp_path
     dpath_phase = tmp_path / "cmp" / "_study" / "study" / "_phase" / "screen"
     dpath_phase.mkdir(parents=True)
     monkeypatch.setattr(ArtifactManager, "dpath_phase", dpath_phase)
-    save_pickle({"last_updated": time.time() - 3661.0, "elapsed": 0.0}, dpath_phase / "time.pkl")
+    monkeypatch.setenv(ENV_SESSION, "me")
+    save_pickle({"last_updated": {"me": time.time() - 3661.0}, "elapsed": 0.0}, dpath_phase / "time.pkl")
     stale = {"datetime_start": "2020-01-01T00:00:00Z", "datetime_last_seen": "2020-01-01T00:00:00Z"}
     (dpath_phase / "phase_metadata.json").write_text(json.dumps({**stale, "duration": "0-00:00:00"}))
     (tmp_path / "cmp" / "_study" / "study" / "study_metadata.json").write_text(json.dumps({**stale, "runner": "campaign_runner"}))
@@ -283,6 +284,32 @@ def test_update_campaign_time_stamps_phase_study_and_campaign_last_seen(tmp_path
     assert (meta_phase["datetime_last_seen"] == meta_study["datetime_last_seen"] == meta_camp["datetime_last_seen"]
             != "2020-01-01T00:00:00Z")
     assert meta_study["runner"] == "campaign_runner"  # the rest of the file is left as it was
+
+def test_update_campaign_time_adds_the_time_since_its_own_sessions_last_stamp(tmp_path, monkeypatch) -> None:
+    # every session working on a phase has its own clock on it (time.pkl's last_updated, by the session's id): a
+    # checkpoint stamp adds the time since ITS session's last to the phase's elapsed time, and moves that clock
+    # alone -- so sessions on the phase side by side each count in full, whichever of them stamps when
+    dpath_phase = tmp_path / "cmp" / "_study" / "study" / "_phase" / "screen"
+    dpath_phase.mkdir(parents=True)
+    monkeypatch.setattr(ArtifactManager, "dpath_phase", dpath_phase)
+    stamps = {"datetime_start": "2020-01-01T00:00:00Z", "datetime_last_seen": "2020-01-01T00:00:00Z"}
+    save_json({**stamps, "duration": "0-00:00:00"}, dpath_phase / "phase_metadata.json")
+    save_json(stamps, tmp_path / "cmp" / "_study" / "study" / "study_metadata.json")
+    save_json(stamps, tmp_path / "cmp" / "camp_metadata.json")
+    now = time.time()
+    save_pickle({"last_updated": {"a": now - 100.0, "b": now - 3_000.0}, "elapsed": 10.0}, dpath_phase / "time.pkl")
+
+    monkeypatch.setenv(ENV_SESSION, "a")
+    ArtifactManager.update_campaign_time()
+    clock = load_pickle(dpath_phase / "time.pkl")
+    assert 110.0 <= clock["elapsed"] < 120.0  # 10 + a's 100 s
+    assert clock["last_updated"]["a"] >= now and clock["last_updated"]["b"] == now - 3_000.0  # b's clock is b's
+
+    monkeypatch.setenv(ENV_SESSION, "b")
+    ArtifactManager.update_campaign_time()
+    clock = load_pickle(dpath_phase / "time.pkl")
+    assert 3_110.0 <= clock["elapsed"] < 3_120.0  # ...+ b's 3,000 s, all of it: a's stamp took nothing off it
+    assert json.loads((dpath_phase / "phase_metadata.json").read_text())["duration"].startswith("0-00:51:5")
 
 
 def test_update_eval_appends_none_leaves_for_a_partition_without_a_loss_chunk(tmp_path) -> None:
@@ -807,7 +834,8 @@ def trial(tmp_path, monkeypatch):
     save_json(stamps, tmp_path / "cmp" / "_study" / "study" / "study_metadata.json")
     save_json(stamps, tmp_path / "cmp" / "camp_metadata.json")
     save_json({**stamps, "duration": "0-00:00:00", "memory": {"ram": None, "vram": None}}, dpath_phase / "phase_metadata.json")
-    save_pickle({"last_updated": time.time(), "elapsed": 0.0}, dpath_phase / "time.pkl")
+    monkeypatch.setenv(ENV_SESSION, "me")
+    save_pickle({"last_updated": {"me": time.time()}, "elapsed": 0.0}, dpath_phase / "time.pkl")
     cfg = SimpleNamespace(**_CHKPT_CFG)
     return cfg, dpath_phase / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "base" / "_trial" / "1", plots
 

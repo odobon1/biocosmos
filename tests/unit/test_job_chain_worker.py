@@ -31,6 +31,7 @@ from utils.job_chain.spawn import Spawner
 from utils.job_chain.store import Journal
 from utils.job_chain.worker import Worker
 from utils.paths import paths
+from utils.utils import load_pickle, save_pickle
 
 
 SP, HP = Trial(CAMP, "camp", "screen", "cub", "sp", "base", 1), Trial(CAMP, "camp", "screen", "cub", "hp", "base", 1)
@@ -526,6 +527,68 @@ def test_only_a_trial_its_own_attempt_completes_refills_the_budget(worker, tmp_p
 
     assert queue.read_state(pool, SP)["status"] == "complete"
     assert pool.budget() == (0 if found_complete else worker.cfg.continuation_budget)
+
+def test_clock_in_starts_the_sessions_clock_on_a_phase_unless_its_last_trial_was_of_that_phase(worker, tmp_path, monkeypatch) -> None:
+    # a phase's duration is accumulated by its trials' checkpoint stamps, each adding the time since its own session's
+    # last (time.pkl's last_updated, by session) -- right while a worker's trials of the phase run back to back. What
+    # the session did before a trial of the phase -- the wait for its allocation, other phases' trials -- is not the
+    # phase's: the launch starts the session's clock on the phase from now. The elapsed time is kept, and so is every
+    # other session's clock: sessions on a phase side by side each add their own time
+    monkeypatch.setenv(cr.ENV_SESSION, "me")
+    stamped = {"last_updated": {"me": 1_000.0, "other": 2_000.0}, "elapsed": 77.0}  # as checkpoint stamps left it, long ago
+    dpath_a, dpath_b, dpath_new = tmp_path / "a", tmp_path / "b", tmp_path / "new"
+    for dpath_phase in (dpath_a, dpath_b):
+        dpath_phase.mkdir()
+        save_pickle(stamped, dpath_phase / "time.pkl")
+    clock = lambda dpath_phase: load_pickle(dpath_phase / "time.pkl")
+    time_before = time.time()
+
+    def started(dpath_phase) -> bool:
+        elapsed, stamps = clock(dpath_phase)["elapsed"], clock(dpath_phase)["last_updated"]
+        return elapsed == 77.0 and stamps["other"] == 2_000.0 and time_before <= stamps["me"] <= time.time()
+
+    worker._clock_in(dpath_a)  # the session's first trial
+    assert started(dpath_a)
+    save_pickle(stamped, dpath_a / "time.pkl")
+    worker._clock_in(dpath_a)  # ...and the next, of the same phase
+    assert clock(dpath_a) == stamped and clock(dpath_b) == stamped
+
+    worker._clock_in(dpath_b)  # another phase's trial: b's first
+    assert started(dpath_b) and clock(dpath_a) == stamped
+    worker._clock_in(dpath_a)  # back to a
+    assert started(dpath_a)
+
+    dpath_new.mkdir()
+    worker._clock_in(dpath_new)  # a phase no trial has been launched of: its elapsed time starts at zero
+    assert clock(dpath_new)["elapsed"] == 0.0 and time_before <= clock(dpath_new)["last_updated"]["me"] <= time.time()
+
+def test_a_trial_is_launched_with_its_sessions_clock_on_the_phase_started(worker, tmp_path, monkeypatch) -> None:
+    # the clock-in (Worker._clock_in) comes before the trial's attempt: its first checkpoint stamp adds the time
+    # since its own launch
+    pool = worker.pool
+    monkeypatch.setenv(cr.ENV_SESSION, "me")
+    monkeypatch.setattr(cr, "paths", {**cr.paths, "artifacts": tmp_path / "artifacts"})
+    dpath_phase = cr._dpath_phase(CAMP, "camp", "screen")
+    dpath_trial = cr._dpath_coord(dpath_phase, "cub", "sp", "base") / "_trial" / "1"
+    dpath_trial.mkdir(parents=True)
+    (dpath_trial / "trial_metadata.json").write_text(json.dumps({"complete": False, "render_owed": False}))
+    save_pickle({"last_updated": {"me": 1_000.0}, "elapsed": 77.0}, dpath_phase / "time.pkl")  # stamped last long ago
+    monkeypatch.setattr(plan, "launch", lambda pool, trial: SimpleNamespace(dpath_trial=dpath_trial, max_retries=1))
+    monkeypatch.setattr(plan, "write_manifest", lambda *args: None)  # a pool laid out by hand has no plan to print
+    clocks = []
+
+    def attempt(launch):
+        clocks.append(load_pickle(dpath_phase / "time.pkl"))  # the phase's clock as the trial launches
+        return "complete", None, None
+
+    monkeypatch.setattr(worker, "_attempt", attempt)
+    token, prev = queue.claim(pool, SP, worker.ident)
+    time_before = time.time()
+
+    assert worker._run_trial(*worker._hold(SP, token, prev)) is None
+
+    (clock,) = clocks
+    assert clock["elapsed"] == 77.0 and time_before <= clock["last_updated"]["me"] <= time.time()
 
 
 # ---------------------------------------------------------------------------------------------------------------

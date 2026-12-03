@@ -1476,7 +1476,7 @@ def test_shared_metadata_loses_no_update_to_concurrent_writers(tmp_path) -> None
     save_json({**stamps, "runner": "campaign_runner"}, dpath_phase.parents[1] / "study_metadata.json")
     save_json({**stamps, "duration": "0-00:00:00", "memory": {"ram": None, "vram": None}, "n_crashes": dict(zeros),
                "seeds": [42], "matrix": {"cub": {"sp": ["base"]}}}, dpath_phase / "phase_metadata.json")
-    save_pickle({"last_updated": time.time() - 3661.0, "elapsed": 0.0}, dpath_phase / "time.pkl")
+    save_pickle({"last_updated": {os.environ[cr.ENV_SESSION]: time.time() - 3661.0}, "elapsed": 0.0}, dpath_phase / "time.pkl")
     save_json({"n_crashes": dict(zeros), "horizon": {"samps_per_epoch": 1_000}, "sel_chkpt": {}}, dpath_trial.parents[1] / "coord_metadata.json")
     save_json({**_TRIAL_METADATA, "chkpt": {"sel": None, "best": None}}, dpath_trial / "trial_metadata.json")
 
@@ -3358,14 +3358,43 @@ def test_main_rewrites_the_phase_manifest_once_the_carried_render_has_ended(tmp_
     assert len(spawned) == 1 and settled == spawned  # once: not again at the drain
 
 
+def test_start_clock_starts_the_sessions_own_clock_and_keeps_the_elapsed_time(tmp_path, monkeypatch) -> None:
+    # a phase's duration adds up over its launches and its sessions: time.pkl is created at zero at the phase's first
+    # launch, and every start from then on sets the starting session's own clock to now -- the accumulated time kept,
+    # and the other sessions' clocks: the time between a session's launches is not the phase's, and no session's
+    # start takes anything off another's
+    dpath_phase = tmp_path / "screen"
+    dpath_phase.mkdir()
+    monkeypatch.setenv(cr.ENV_SESSION, "me")
+
+    time_before = time.time()
+    cr._start_clock(dpath_phase)  # the phase's first launch
+    clock = load_pickle(dpath_phase / "time.pkl")
+    assert clock["elapsed"] == 0.0 and list(clock["last_updated"]) == ["me"]
+    assert time_before <= clock["last_updated"]["me"] <= time.time()
+
+    # as checkpoint stamps left it, long ago: this session's and another's
+    save_pickle({"last_updated": {"me": 1_000.0, "other": 2_000.0}, "elapsed": 77.0}, dpath_phase / "time.pkl")
+    time_before = time.time()
+    cr._start_clock(dpath_phase)
+    clock = load_pickle(dpath_phase / "time.pkl")
+    assert clock["elapsed"] == 77.0 and clock["last_updated"]["other"] == 2_000.0
+    assert time_before <= clock["last_updated"]["me"] <= time.time()
+
+    monkeypatch.setenv(cr.ENV_SESSION, "new")  # a relaunch: a session of its own
+    cr._start_clock(dpath_phase)
+    assert load_pickle(dpath_phase / "time.pkl") == {"elapsed": 77.0, "last_updated": {**clock["last_updated"], "new": pytest.approx(time.time(), abs=60)}}
+
+
 def test_clock_in_restarts_the_clock_of_a_phase_the_last_trial_was_not_of(tmp_path, monkeypatch) -> None:
-    # a phase's duration is accumulated by its trials' checkpoint stamps, each adding the time since the last
-    # (time.pkl's last_updated) -- right while its trials run back to back. A trial launched after another phase's has
-    # its phase's clock restarted from now, so the time spent elsewhere is not added, and the elapsed time kept;
-    # consecutive trials of one phase leave the clock alone, as does a session's first trial
+    # a phase's duration is accumulated by its trials' checkpoint stamps, each adding the time since the session's
+    # last (time.pkl's last_updated) -- right while its trials run back to back. A trial launched after another
+    # phase's has the session's clock on its phase restarted from now, so the time spent elsewhere is not added, and
+    # the elapsed time kept; consecutive trials of one phase leave the clock alone, as does a session's first trial
     monkeypatch.setattr(cr, "_clock_phase", None)
+    monkeypatch.setenv(cr.ENV_SESSION, "me")
     dpath_a, dpath_b = tmp_path / "a", tmp_path / "b"
-    stamped = {"last_updated": 1_000.0, "elapsed": 77.0}  # as a trial's last checkpoint stamp left it, long ago
+    stamped = {"last_updated": {"me": 1_000.0}, "elapsed": 77.0}  # as a trial's last checkpoint stamp left it, long ago
     for dpath_phase in (dpath_a, dpath_b):
         dpath_phase.mkdir()
         save_pickle(stamped, dpath_phase / "time.pkl")
@@ -3377,11 +3406,11 @@ def test_clock_in_restarts_the_clock_of_a_phase_the_last_trial_was_not_of(tmp_pa
 
     time_before = time.time()
     cr._clock_in(dpath_b)  # another phase's trial: b's first
-    assert clock(dpath_b)["elapsed"] == 77.0 and time_before <= clock(dpath_b)["last_updated"] <= time.time()
+    assert clock(dpath_b)["elapsed"] == 77.0 and time_before <= clock(dpath_b)["last_updated"]["me"] <= time.time()
     assert clock(dpath_a) == stamped  # the phase turned away from is not touched
 
     cr._clock_in(dpath_a)  # back to a
-    assert clock(dpath_a)["elapsed"] == 77.0 and time_before <= clock(dpath_a)["last_updated"] <= time.time()
+    assert clock(dpath_a)["elapsed"] == 77.0 and time_before <= clock(dpath_a)["last_updated"]["me"] <= time.time()
 
 
 def test_main_restarts_a_phases_clock_when_the_queue_turns_back_to_its_study(tmp_path, monkeypatch) -> None:
@@ -3392,7 +3421,8 @@ def test_main_restarts_a_phases_clock_when_the_queue_turns_back_to_its_study(tmp
     _add_study_config(dpath_config, "camp/a", text=_study_yaml("sp_a", active=False))
     _add_study_config(dpath_config, "camp/b", text=_study_yaml("sp_b", n_trials_screen=3))
     _write_queue(dpath_config, ["camp"])
-    stamped = {"last_updated": 1_000.0, "elapsed": 77.0}  # as a trial's last checkpoint stamp leaves its phase's clock -- here: long ago
+    monkeypatch.setenv(cr.ENV_SESSION, "me")
+    stamped = {"last_updated": {"me": 1_000.0}, "elapsed": 77.0}  # as a trial's last checkpoint stamp leaves its phase's clock -- here: long ago
     run_trial, clocks = cr._run_trial_subprocess, []
 
     def _fake_run_trial_subprocess(cfg_dict: dict, spare_render_pid=None):
@@ -3409,7 +3439,7 @@ def test_main_restarts_a_phases_clock_when_the_queue_turns_back_to_its_study(tmp
 
     assert scheduled == [("sp_b", "base", "cub", 42), ("sp_b", "base", "cub", 43), ("sp_a", "base", "cub", 42), ("sp_b", "base", "cub", 44)]
     assert clocks[1] == stamped  # b's second trial follows its first
-    assert clocks[3]["elapsed"] == 77.0 and clocks[3]["last_updated"] >= time_before  # b's third follows a's
+    assert clocks[3]["elapsed"] == 77.0 and clocks[3]["last_updated"]["me"] >= time_before  # b's third follows a's
 
 
 def test_main_keeps_the_summary_manifests_up_to_date_with_every_trial(tmp_path, monkeypatch) -> None:

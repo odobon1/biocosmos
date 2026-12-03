@@ -53,7 +53,6 @@ been planned again over its results -- as an edit under campaign_runner sends a 
 
 from functools import lru_cache
 from typing import NamedTuple
-import time
 import yaml
 
 import campaign_runner as cr
@@ -64,7 +63,7 @@ from utils.job_chain import queue
 from utils.job_chain.queue import Trial
 from utils.job_chain.store import LockTimeout, Pool, flock, pool_root
 from utils.train import report_lock
-from utils.utils import dir_lock, load_json, save_json, save_pickle
+from utils.utils import load_json, save_json
 
 
 # what a study's yaml, or a study's start, fails with when it is not (yet) one to run: a file mid-edit, an
@@ -271,12 +270,11 @@ def _derive(entry: dict, phase: str) -> cr._Plan:
 
 def _publish(pool: Pool, entry: dict, phase: str) -> dict:
     """Plan a phase for the first time under this pool, as campaign_runner._run_phase does at a phase's entry: the
-    phase clock, then the plan applied (_apply). Returns the phase's queue.json record; the caller publishes it,
-    and until then no worker knows of these trials."""
+    plan applied (_apply) -- less the phase clock, which each session starts for itself as it launches a trial of
+    the phase (worker.Worker._clock_in). Returns the phase's queue.json record; the caller publishes it, and until
+    then no worker knows of these trials."""
     dpath_phase = cr._dpath_phase(entry["campaign"], entry["study"], phase)
     dpath_phase.mkdir(parents=True, exist_ok=True)
-    with dir_lock(dpath_phase):
-        save_pickle({"last_updated": time.time(), "elapsed": 0.0}, dpath_phase / "time.pkl")
     return _apply(pool, entry, phase, _derive(entry, phase))
 
 def _apply(pool: Pool, entry: dict, phase: str, plan: cr._Plan) -> dict:

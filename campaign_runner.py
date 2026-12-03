@@ -30,6 +30,7 @@ import sys
 import threading
 import traceback
 import time
+import uuid
 import psutil
 import torch
 import yaml
@@ -73,7 +74,7 @@ from utils.report import (
     update_phase_metrics,
     pick_best_coords,
 )
-from utils.train import ArtifactManager, dpath_eval_seq, dpath_viz_cache
+from utils.train import ArtifactManager, ENV_SESSION, dpath_eval_seq, dpath_viz_cache
 from utils.utils import atomic_write, dir_lock, load_pickle, save_pickle, save_json, load_json, update_json, central_now, TZ_CENTRAL
 from utils import chkpt, stop
 from utils.paths import paths
@@ -83,6 +84,11 @@ from utils.log import PrintLog
 # hand the training step's reserved-but-unallocated pool to the large O(N^2) t-SNE buffers at eval time,
 # preventing combined-set OOM (e.g. leps, N~94k). setdefault so an explicit shell override still wins.
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
+# This process's session -- a campaign_runner launch or a job-chain worker, with everything it starts: its trial
+# subprocesses inherit the id and stamp their phase's clock under it (_start_clock). setdefault so a process started
+# by a session -- a job chain's trial driver -- stays in it.
+os.environ.setdefault(ENV_SESSION, uuid.uuid4().hex)
 
 
 SEED0 = 42  # first trial seed; trial seeds are SEED0 .. SEED0 + n_trials - 1
@@ -1276,8 +1282,7 @@ def _phase_steps(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict
         if plans_new != plans:
             if plans is None:  # phase entry
                 dpath_phase.mkdir(parents=True, exist_ok=True)
-                with dir_lock(dpath_phase):  # the lock a trial's read-modify-write of it holds (ArtifactManager.update_campaign_time)
-                    save_pickle({"last_updated": time.time(), "elapsed": 0.0}, dpath_phase / "time.pkl")
+                _start_clock(dpath_phase)
             # settle the in-flight render against the plans about to be applied: killed when they prune its
             # trial, a bounded wait when the refine plan is about to pick-copy its coord, untouched otherwise --
             # never an unconditional blocking drain (_reconcile_render)
@@ -1476,19 +1481,30 @@ def _run_phase(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict, 
     """One phase's trials run back to back (_phase_steps): (outcome, render_proc)."""
     return _run_to_end(_phase_steps(camp_name, study_name, phase, cfg_snapshot, study, done, render_proc))
 
+def _start_clock(dpath_phase: Path) -> None:
+    """(at a phase's entry; under a job chain, at a trial's launch: utils.job_chain.worker.Worker._clock_in) Start this
+    session's clock on the phase from now. time.pkl holds the phase's elapsed time -- zero at its first launch --
+    and every session's own last stamp, by its id (ENV_SESSION): a trial's checkpoint stamp adds the time since its
+    session's last (ArtifactManager.update_campaign_time). So the phase's duration (phase_metadata.json) is the time
+    its sessions spent on it, added up -- job-chain sessions on it side by side each count in full -- less the time
+    between a session's launches."""
+    with dir_lock(dpath_phase):  # the lock a trial's read-modify-write of it holds (ArtifactManager.update_campaign_time)
+        fpath = dpath_phase / "time.pkl"
+        clock = load_pickle(fpath) if fpath.exists() else {"elapsed": 0.0, "last_updated": {}}
+        clock["last_updated"][os.environ[ENV_SESSION]] = time.time()
+        save_pickle(clock, fpath)
+
 _clock_phase: Path | None = None  # the phase dir of the trial launched last (_clock_in)
 
 def _clock_in(dpath_phase: Path) -> None:
     """(before a trial's launch) Keep the time spent on other phases out of this one's duration. A phase's duration
-    (phase_metadata.json) is accumulated by its trials' checkpoint stamps, each adding the time since the last
-    (utils.train.ArtifactManager.update_campaign_time over time.pkl) -- right while its trials run back to back. When
-    the trial before this one was another phase's -- the queue turned to another study in between (main) -- the
-    phase's clock is restarted from now, its accumulated time kept."""
+    (phase_metadata.json) is accumulated by its trials' checkpoint stamps, each adding the time since the session's
+    last (utils.train.ArtifactManager.update_campaign_time over time.pkl) -- right while its trials run back to back.
+    When the trial before this one was another phase's -- the queue turned to another study in between (main) --
+    this session's clock on the phase is restarted from now (_start_clock), the phase's accumulated time kept."""
     global _clock_phase
     if _clock_phase not in (None, dpath_phase):
-        with dir_lock(dpath_phase):  # the lock a trial's read-modify-write of it holds
-            time_data = load_pickle(dpath_phase / "time.pkl")
-            save_pickle({**time_data, "last_updated": time.time()}, dpath_phase / "time.pkl")
+        _start_clock(dpath_phase)
     _clock_phase = dpath_phase
 
 def _validate_campaign(camp_name: str, cfg_camp: dict) -> None:

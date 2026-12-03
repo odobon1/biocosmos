@@ -89,6 +89,7 @@ class Worker:
         self._continue = False  # whether leaving calls for a continuation (the allocation is ending)
         self._needed = False  # ...and whether work is left behind for it
         self._seen = {"rev": None, "complete": set()}  # the trials this worker has seen complete (queue.view)
+        self._clock_phase = None  # the phase dir of the trial launched last (_clock_in)
 
     def on_signal(self, signum, frame) -> None:
         """Signal handler (SIGUSR1 / SIGTERM): only records the signal; the supervisor acts on it."""
@@ -328,6 +329,7 @@ class Worker:
             plan.write_manifest(self.pool, *trial[:3])
             self.journal.write("launch", trial=trial.key, progress=progress, stalled=stalled)
             self.scheduler.charge()
+            self._clock_in(cr._dpath_phase(*trial[:3]))
             outcome, kind, stderr = self._attempt(launch)
             if outcome == "unsafe":
                 self.journal.write("claim-kept", trial=trial.key, why="a process of the trial may still be writing")
@@ -354,6 +356,18 @@ class Worker:
             kinds.append(kind)
             stalled += 0 if advanced else 1
             self.journal.write("crash", trial=trial.key, kind=kind, advanced=advanced, stalled=stalled, allowed=launch.max_retries)
+
+    def _clock_in(self, dpath_phase: Path) -> None:
+        """(before a trial's launch) Keep the time this session spent elsewhere out of the phase's duration. A phase's
+        duration (phase_metadata.json) is accumulated by its trials' checkpoint stamps, each adding the time since its
+        own session's last (utils.train.ArtifactManager.update_campaign_time over time.pkl) -- right while this
+        worker's trials of the phase run back to back. When the launch before this one was not of this phase --
+        another phase's trial, or none yet: the session's first -- this session's clock on the phase is started from
+        now (campaign_runner._start_clock). The other sessions' clocks on it are theirs: the duration adds up what
+        each spent."""
+        if dpath_phase != self._clock_phase:
+            cr._start_clock(dpath_phase)
+        self._clock_phase = dpath_phase
 
     def _attempt(self, launch: plan.Launch) -> tuple[str, str | None, str | None]:
         """One launch of the trial's driver, waited out: (outcome, crash kind, crash stderr), outcome 'complete' |

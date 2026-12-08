@@ -32,7 +32,7 @@ import torch
 
 import campaign_runner as cr
 from utils.job_chain import plan
-from utils.job_chain.config import load_pool_config
+from utils.job_chain.config import CLUSTERS, load_pool_config
 from utils.job_chain.store import Pool, pool_root
 from utils.job_chain.worker import Worker
 from utils.paths import cluster, paths
@@ -65,7 +65,7 @@ def main() -> None:
     parser = ArgumentParser(prog="python -m job_chain_runner")
     parser.add_argument("--pool", help="(set by the chain on the jobs it submits) the pool this session joins")
     args = parser.parse_args()
-    if cluster not in ("ice-slurm", "hipergator"):
+    if cluster not in CLUSTERS:
         raise SystemExit(f"python -m job_chain_runner runs on PACE ICE or HiPerGator only (this cluster: {cluster}).")
     if torch.cuda.device_count() == 0:
         raise SystemExit("a job chain session needs a GPU; none is visible.")

@@ -11,9 +11,15 @@ from utils.config import field_kwargs
 from utils.paths import cluster, paths
 
 
-# the settings file's top-level key per cluster: a chain reads the section of the cluster it runs on
-CLUSTER_KEY = {"ice-slurm": "pace", "hipergator": "hpg"}
+# ---- MAGIC params: the clusters a chain runs on ----
 
+# Per cluster (utils.paths.cluster): `section`, its section of the settings file, and where a worker job runs and what
+# it is charged to -- `partition`, `account`, `qos`, the same for every worker of a chain: the audited PACE ICE
+# request, and HiPerGator's group allocation.
+CLUSTERS = {
+    "ice-slurm": {"section": "pace", "partition": "ice-gpu", "account": "cs", "qos": "coc-ice"},
+    "hipergator": {"section": "hpg", "partition": "hpg-b200", "account": "arthur.porto", "qos": "arthur.porto"},
+}
 
 # ---- MAGIC params: timers (seconds) ----
 
@@ -35,7 +41,6 @@ IDLE_EXIT_S = 900
 
 # ---- MAGIC params: continuation at the allocation's end ----
 
-REQUEUE_FALLBACK = True  # after a CONFIRMED job-cap refusal of the successor: requeue this job instead (same job id)
 SUCCESSOR_ATTEMPTS = 3  # successor submissions one departing worker may make (confirmed refusals don't use up the one acceptance)
 CONTINUATION_BUDGET_MIN = 8  # PoolConfig.continuation_budget's floor
 
@@ -75,4 +80,4 @@ class PoolConfig:
 
 def load_pool_config() -> PoolConfig:
     with open(paths["config"] / "harness" / "job_chain.yaml") as f:
-        return PoolConfig(**field_kwargs(yaml.safe_load(f)[CLUSTER_KEY[cluster]]))
+        return PoolConfig(**field_kwargs(yaml.safe_load(f)[CLUSTERS[cluster]["section"]]))

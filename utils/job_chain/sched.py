@@ -35,15 +35,9 @@ import time
 
 from utils.job_chain import config
 from utils.job_chain.store import LOCK_TIMEOUT_S, LockTimeout, Pool, flock
-from utils.paths import cluster
 from utils.stop import ENV_STOP_FILE
 from utils.utils import load_json, save_json
 
-
-# where a worker job runs and what it is charged to, per cluster -- (partition, account, qos), the same for every
-# worker of a chain: the audited PACE ICE request, and HiPerGator's group allocation
-_PARTITION_ACCOUNT_QOS = {"ice-slurm": ("ice-gpu", "cs", "coc-ice"),
-                          "hipergator": ("hpg-b200", "arthur.porto", "arthur.porto")}
 
 # squeue's fields are fixed-width (a longer value is cut), each followed by the '|' the parser splits on
 _SQUEUE_FORMAT = "JobID:20|,State:20|,RestartCnt:6|,Name:80|,Comment:120"
@@ -109,6 +103,21 @@ class Scheduler:
         ok = force or tokens >= 1.0
         state["tokens"], state["tokens_at"] = (tokens - 1.0 if ok else tokens), now
         return ok
+
+    def _request(self, cmd: list[str], submission: bool = False) -> tuple[int | None, str, str] | None:
+        """Make one request on the pool's budget, holding the lock: _run's (exit code, stdout, stderr), or None when
+        it was not attempted -- the budget is spent, or the lock or sched.json was not to be had. `submission`:
+        last_submit_at is stamped before the attempt, whose outcome may never be known."""
+        try:
+            with flock(self.pool.dpath / ".sched.lock", timeout=LOCK_TIMEOUT_S):
+                state = load_json(self.pool.fpath_sched)
+                ok = self._take(state)
+                if ok and submission:
+                    state["last_submit_at"] = time.time()
+                save_json(state, self.pool.fpath_sched)
+                return self._run(cmd) if ok else None
+        except (LockTimeout, OSError, ValueError):
+            return None
 
     def charge(self) -> None:
         """Account for one scheduler request the pool does not make itself: a trial's startup asks scontrol for its
@@ -202,19 +211,10 @@ class Scheduler:
         if time.time() - self._asked.get(key, 0.0) < config.SNAPSHOT_MIN_INTERVAL_S:  # asked a moment ago: still unknown
             return False
         self._asked[key] = time.time()
-        try:
-            with flock(self.pool.dpath / ".sched.lock", timeout=LOCK_TIMEOUT_S):
-                state = load_json(self.pool.fpath_sched)
-                ok = self._take(state)
-                save_json(state, self.pool.fpath_sched)
-                if not ok:
-                    return False
-                rc, out, _ = self._run(["sacct", "-X", "-D", "-n", "-P", "-j", owner["job"], "-o", "JobID,State,Restarts,End"])
-        except (LockTimeout, OSError, ValueError):
+        reply = self._request(["sacct", "-X", "-D", "-n", "-P", "-j", owner["job"], "-o", "JobID,State,Restarts,End"])
+        if reply is None or reply[0] != 0:
             return False
-        if rc != 0:
-            return False
-        for line in out.splitlines():
+        for line in reply[1].splitlines():
             job, status, restarts, end = line.split("|")
             if job == owner["job"] and restarts.isdigit() and int(restarts) == owner["restart"]:
                 return status.split()[0] in _ENDED and end not in ("", "Unknown")
@@ -234,9 +234,9 @@ class Scheduler:
             ambiguous   anything else -- a timeout, an unrecognized error, an unreadable reply. The job may exist:
                         reconcile by token against a snapshot taken after this call before submitting again"""
         root = Path.cwd()
-        partition, account, qos = _PARTITION_ACCOUNT_QOS[cluster]
+        site = config.CLUSTERS[config.cluster]
         cmd = ["sbatch", "--parsable", f"--job-name={self.pool.job_name}", f"--comment={self.pool.pool_id}:{token}",
-               f"--partition={partition}", f"--account={account}", f"--qos={qos}",
+               f"--partition={site['partition']}", f"--account={site['account']}", f"--qos={site['qos']}",
                "--nodes=1", "--ntasks=1", f"--cpus-per-task={cfg.slurm['cpus']}", f"--mem={cfg.slurm['mem']}G",
                f"--gres=gpu:{cfg.slurm['gpu']}:{cfg.slurm['n-gpus']}", f"--time={cfg.slurm['time']}", f"--signal=B:USR1@{int(config.WARNING_MARGIN_S)}",
                "--export=NONE", "--mail-type=NONE", "--requeue", "--open-mode=append",
@@ -244,18 +244,10 @@ class Scheduler:
         if after is not None:
             cmd.append(f"--dependency=afterany:{after}")
         cmd += [str(Path(__file__).with_name("worker.sbatch")), str(root), self.pool.pool_id]
-        try:
-            with flock(self.pool.dpath / ".sched.lock", timeout=LOCK_TIMEOUT_S):
-                state = load_json(self.pool.fpath_sched)
-                ok = self._take(state)
-                if ok:
-                    state["last_submit_at"] = time.time()  # recorded before the attempt: its outcome may never be known
-                save_json(state, self.pool.fpath_sched)
-                if not ok:
-                    return "throttled", None
-                rc, out, err = self._run(cmd)
-        except (LockTimeout, OSError, ValueError):
+        reply = self._request(cmd, submission=True)
+        if reply is None:
             return "throttled", None
+        rc, out, err = reply
         job = out.strip().split(";")[0]
         if rc == 0 and job.isdigit():
             return "accepted", job
@@ -269,16 +261,10 @@ class Scheduler:
         """Requeue `job` -- this worker's own: it goes back to pending under the same job id, without a new
         submission slot. 'accepted' (the caller's process is killed at once: nothing after this call is reliable),
         'denied' (confirmed refused), 'throttled' (not attempted), or 'ambiguous'."""
-        try:
-            with flock(self.pool.dpath / ".sched.lock", timeout=LOCK_TIMEOUT_S):
-                state = load_json(self.pool.fpath_sched)
-                ok = self._take(state)
-                save_json(state, self.pool.fpath_sched)
-                if not ok:
-                    return "throttled"
-                rc, _, err = self._run(["scontrol", "requeue", job])
-        except (LockTimeout, OSError, ValueError):
+        reply = self._request(["scontrol", "requeue", job])
+        if reply is None:
             return "throttled"
+        rc, _, err = reply
         if rc == 0:
             return "accepted"
         if rc is not None and _REQUEUE_DENIED.search(err):

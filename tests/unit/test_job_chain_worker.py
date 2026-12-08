@@ -465,7 +465,6 @@ def test_a_release_of_unknown_outcome_keeps_the_trial_until_it_is_known(worker, 
     # no longer stamps it -- quarantined until that job ends. So it is tried again, and kept (stamped) meanwhile
     pool = worker.pool
     monkeypatch.setattr(plan, "write_manifest", lambda *args: None)  # a pool laid out by hand has no plan to print
-    launch = SimpleNamespace()
     release, held = queue.release, []
 
     def unknown_twice(*args, **changes):
@@ -475,7 +474,7 @@ def test_a_release_of_unknown_outcome_keeps_the_trial_until_it_is_known(worker, 
     token, prev = queue.claim(pool, SP, worker.ident)
     worker._hold(SP, token, prev)
     monkeypatch.setattr(queue, "release", unknown_twice)
-    worker._release(SP, token, launch, "available", {"started": True})
+    worker._release(SP, token, "available", {"started": True})
     assert held == [True, True, True] and worker.owned == {} and queue.read_state(pool, SP)["status"] == "available"
 
     # a worker that is leaving does not wait it out: the trial stays its own, for its way out to release (_leave)
@@ -484,7 +483,7 @@ def test_a_release_of_unknown_outcome_keeps_the_trial_until_it_is_known(worker, 
     worker._hold(SP, token, prev)
     monkeypatch.setattr(queue, "release", lambda *args, **changes: None)
     worker._stop.set()
-    worker._release(SP, token, launch, "available", {"started": True})
+    worker._release(SP, token, "available", {"started": True})
     assert worker.owned == {SP: token} and worker.current is None and queue.read_state(pool, SP)["status"] == "owned"
 
 def test_a_setting_of_the_wrong_type_is_a_bad_read_and_the_last_good_one_stands(worker, tmp_path, monkeypatch) -> None:
@@ -510,7 +509,7 @@ def test_a_setting_of_the_wrong_type_is_a_bad_read_and_the_last_good_one_stands(
     assert worker.cfg.continuation_budget == 9  # a good read is taken up
 
 def test_the_settings_are_read_from_the_clusters_own_section(worker, tmp_path, monkeypatch) -> None:
-    # config.CLUSTER_KEY maps each cluster to its section of config/harness/job_chain.yaml (pace / hpg): a worker
+    # config.CLUSTERS gives each cluster its section of config/harness/job_chain.yaml (pace / hpg): a worker
     # reads the one of the cluster it runs on
     monkeypatch.setitem(paths, "config", tmp_path)
     (tmp_path / "harness").mkdir()

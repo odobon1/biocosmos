@@ -16,7 +16,7 @@ if sys.platform == "win32":
     pytest.skip("POSIX-only: flock, process groups", allow_module_level=True)
 
 from tests.unit.job_chain_fakes import CAMP, FakeSlurm, Sandbox, events, ident, magic, make_cfg, make_pool, run_cluster, set_state
-from utils.job_chain import queue, sched
+from utils.job_chain import config, queue
 from utils.job_chain.queue import Trial
 from utils.job_chain.sched import Scheduler
 from utils.job_chain.spawn import Spawner
@@ -78,11 +78,10 @@ def test_replenishment_is_bounded_by_the_batch_size(pool, slurm) -> None:
     assert argv[-3].endswith("utils/job_chain/worker.sbatch") and argv[-1] == pool.pool_id  # the pool's identity rides the command line
 
 def test_a_submission_is_made_under_the_clusters_own_partition_account_and_qos(pool, slurm, monkeypatch) -> None:
-    # sched._PARTITION_ACCOUNT_QOS maps each cluster to where its worker jobs run and what they are charged to
-    # (PACE ICE's audited request, HiPerGator's group allocation); a submission uses the entry of the cluster the
-    # chain runs on
-    monkeypatch.setattr(sched, "cluster", "other-cluster")
-    monkeypatch.setattr(sched, "_PARTITION_ACCOUNT_QOS", {"other-cluster": ("part-o", "acct-o", "qos-o")})
+    # config.CLUSTERS gives each cluster where its worker jobs run and what they are charged to (PACE ICE's audited
+    # request, HiPerGator's group allocation); a submission uses the entry of the cluster the chain runs on
+    monkeypatch.setattr(config, "cluster", "other-cluster")
+    monkeypatch.setattr(config, "CLUSTERS", {"other-cluster": {"section": "other", "partition": "part-o", "account": "acct-o", "qos": "qos-o"}})
     spawner = _spawner(pool, slurm)
 
     assert spawner.replenish(make_cfg(max_jobs=2, spawn_size=1)) == 1
@@ -417,11 +416,11 @@ def test_the_job_a_chain_was_started_in_never_requeues_itself(tmp_path, slurm, m
 
     assert spawner.successor == "gave-up" and len(slurm.ledger("sbatch")) == 2 and slurm.ledger("scontrol") == []
 
-def test_without_the_fallback_a_refused_successor_is_retried_a_bounded_number_of_times(pool, slurm, magic) -> None:
-    magic(REQUEUE_FALLBACK=False, SUCCESSOR_ATTEMPTS=3, WARNING_MARGIN_S=1.5)
+def test_a_transiently_refused_successor_is_retried_a_bounded_number_of_times(pool, slurm, magic) -> None:
+    magic(SUCCESSOR_ATTEMPTS=3, WARNING_MARGIN_S=1.5)
     cfg = make_cfg()
     spawner = _spawner(pool, slurm)
-    slurm.inject("sbatch", "cap", "rate", "conn", "cap", "cap")
+    slurm.inject("sbatch", "rate", "conn", "rate", "conn", "rate")
     spawner.leaving = True
 
     spawner.depart(cfg, needed=True, deadline=None)  # settles within the margin: three attempts, spaced, all refused
@@ -429,7 +428,7 @@ def test_without_the_fallback_a_refused_successor_is_retried_a_bounded_number_of
     assert spawner.successor == "gave-up" and len(slurm.ledger("sbatch")) == 3 and slurm.ledger("scontrol") == []
 
 def test_a_refusal_does_not_use_up_the_one_acceptance(pool, slurm, magic) -> None:
-    magic(REQUEUE_FALLBACK=False, SUCCESSOR_ATTEMPTS=3, WARNING_MARGIN_S=1.5)
+    magic(SUCCESSOR_ATTEMPTS=3, WARNING_MARGIN_S=1.5)
     cfg = make_cfg()
     spawner = _spawner(pool, slurm)
     slurm.inject("sbatch", "rate")

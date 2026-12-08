@@ -77,26 +77,35 @@ class Spawner:
         n = min(cfg.spawn_size, cfg.max_jobs - len(sessions), self.uncovered(view, jobs))
         accepted = 0
         for _ in range(n):
-            ok, why = self.pool.reserve()
-            if not ok:
-                self.journal.write("spawn-denied", why=why)
+            outcome = self._submit(cfg, "spawn", sessions=len(sessions))
+            if outcome != "accepted":  # a denied, refused, unknown or unattempted submission ends the batch
+                if outcome in ("cap", "transient"):
+                    self._refusals += 1
+                    self._skip = min(2 ** (self._refusals - 1), 16)
                 break
-            token = uuid.uuid4().hex
-            outcome, job = self.scheduler.submit(cfg, token)
-            self.journal.write("spawn", outcome=outcome, job=job, token=token, sessions=len(sessions))
-            if outcome == "accepted":
-                accepted += 1
-                self._refusals = 0
-                continue
-            if outcome == "ambiguous":
-                self._ambiguous = (token, time.time())
-            elif outcome in ("cap", "transient"):
-                self._refusals += 1
-                self._skip = min(2 ** (self._refusals - 1), 16)
-            elif outcome == "throttled":  # not attempted: its unit goes back
-                self.pool.refund(cfg.continuation_budget)
-            break  # a refused, unknown or unattempted submission ends the batch
+            accepted += 1
+            self._refusals = 0
         return accepted
+
+    def _submit(self, cfg, event: str, after: str | None = None, **fields) -> str | None:
+        """One submission, a replenishment's or a successor's (`after`: sched.Scheduler.submit): a unit of the
+        continuation budget taken first, the job submitted under a new token, and its outcome journaled as `event`,
+        with `fields`. Returns that outcome, what follows from it for either kind already done -- the unit handed
+        back for a submission not attempted ('throttled'), an unknown outcome ('ambiguous') kept to be reconciled
+        before anything else is submitted (_reconciled) -- or None when the budget refused the unit (journaled as
+        `<event>-denied`)."""
+        ok, why = self.pool.reserve()
+        if not ok:
+            self.journal.write(f"{event}-denied", why=why)
+            return None
+        token = uuid.uuid4().hex
+        outcome, job = self.scheduler.submit(cfg, token, after=after)
+        self.journal.write(event, outcome=outcome, job=job, token=token, **fields)
+        if outcome == "throttled":
+            self.pool.refund(cfg.continuation_budget)
+        elif outcome == "ambiguous":
+            self._ambiguous = (token, time.time())
+        return outcome
 
     def uncovered(self, view: queue.View, jobs: list[dict]) -> int:
         """Eligible work nobody is on, less the sessions free to take it (module docstring)."""
@@ -135,7 +144,8 @@ class Spawner:
         (self.successor). `needed`: whether the worker leaves work behind. Attempts are spaced out and capped
         (SUCCESSOR_ATTEMPTS); a confirmed refusal does not use up the one acceptance, an unknown outcome is
         reconciled before another attempt, and a confirmed job-cap refusal settles on 'cap' -- the requeue
-        fallback, taken at departure (depart) -- when that fallback is on (REQUEUE_FALLBACK)."""
+        fallback, taken at departure (depart) -- unless this worker's job is not one to requeue (the session the
+        chain was started in, or one whose requeue was denied)."""
         if self.successor is not None:
             return
         if not needed:
@@ -147,24 +157,16 @@ class Spawner:
         elif self._attempts >= config.SUCCESSOR_ATTEMPTS:
             self.successor = "gave-up"
         else:
-            ok, why = self.pool.reserve()
-            if not ok:
+            outcome = self._submit(cfg, "successor", after=self.ident["job"])
+            if outcome is None:
                 self.successor = "denied"
-                self.journal.write("successor-denied", why=why)
                 return
-            token = uuid.uuid4().hex
-            outcome, job = self.scheduler.submit(cfg, token, after=self.ident["job"])
-            self.journal.write("successor", outcome=outcome, job=job, token=token)
             self._next_attempt_at = time.time() + config.WARNING_MARGIN_S / (4 * config.SUCCESSOR_ATTEMPTS)
-            if outcome == "throttled":  # not attempted (the pool's request budget, or its lock, was not to be had): no attempt used up, and its unit goes back
-                self.pool.refund(cfg.continuation_budget)
-            else:
+            if outcome != "throttled":  # one not attempted (the pool's request budget, or its lock, was not to be had) uses up no attempt
                 self._attempts += 1
             if outcome == "accepted":
                 self.successor = "accepted"
-            elif outcome == "ambiguous":
-                self._ambiguous = (token, time.time())
-            elif outcome == "cap" and config.REQUEUE_FALLBACK and not self._requeue_denied:
+            elif outcome == "cap" and not self._requeue_denied:
                 self.successor = "cap"
             return
         self.journal.write("continuation", outcome=self.successor)

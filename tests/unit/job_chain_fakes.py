@@ -18,7 +18,7 @@ import sys
 import pytest
 
 from utils.config import yaml_keys
-from utils.job_chain import config, queue, sched
+from utils.job_chain import config, queue
 from utils.job_chain.config import PoolConfig
 from utils.job_chain.queue import Trial
 from utils.job_chain.store import Pool
@@ -117,7 +117,6 @@ class FakeSlurm:
         # in-process workers and spawners run as PACE ICE, like the sandbox's processes (SLURM_CLUSTER_NAME below),
         # whatever cluster the tests themselves run on
         monkeypatch.setattr(config, "cluster", "ice-slurm")
-        monkeypatch.setattr(sched, "cluster", "ice-slurm")
         (self.dpath / "lock").touch()
         self._write({"next": 900001, "cap": cap, "jobs": {}, "ledger": [],
                      "inject": {"sbatch": [], "squeue": [], "sacct": [], "scontrol": []}})
@@ -175,7 +174,7 @@ class FakeSlurm:
 # The chain's MAGIC params (utils.job_chain.config) as the tests run them: short timers, no wait between snapshots, a
 # generous request budget.
 MAGIC = dict(REPLENISH_INTERVAL_S=300.0, HEARTBEAT_INTERVAL_S=0.2, HEARTBEAT_STALE_S=1.0, WARNING_MARGIN_S=5.0, IDLE_EXIT_S=0.0,
-             REQUEUE_FALLBACK=True, SUCCESSOR_ATTEMPTS=3, SNAPSHOT_MIN_INTERVAL_S=0.0, RPC_BUCKET_SIZE=1000,
+             SUCCESSOR_ATTEMPTS=3, SNAPSHOT_MIN_INTERVAL_S=0.0, RPC_BUCKET_SIZE=1000,
              RPC_REFILL_PER_MIN=0.0, COMMAND_TIMEOUT_S=30)
 
 @pytest.fixture(autouse=True)

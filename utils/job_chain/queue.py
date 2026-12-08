@@ -33,6 +33,7 @@ trial is still owned under the very token that evidence was gathered for. A stal
 or a scheduler that can't say, never is enough: the trial stays its owner's (quarantined, for the record).
 """
 
+from functools import wraps
 from pathlib import Path
 from typing import NamedTuple
 import os
@@ -64,6 +65,21 @@ class Trial(NamedTuple):
 def dpath_ctl(pool: Pool, trial: Trial) -> Path:
     return pool.dpath_trials.joinpath(*map(str, trial))
 
+def _or_unknown(fn):
+    """(for what is done to a trial under its lock) `fn`'s answer, or None -- UNKNOWN -- when the lock was not had
+    in time or the filesystem failed under it. A full disk is not a None: it raises."""
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except LockTimeout:
+            return None
+        except OSError as e:
+            if storage_full(e):
+                raise
+            return None
+    return wrapped
+
 def init_trial(pool: Pool, trial: Trial, complete: bool, started: bool, progress: int) -> None:
     """(planning, BEFORE the plan naming the trial is published) Create the trial's control dir. Safe to repeat
     after a planner died midway, and for a trial an earlier plan of the pool already had: the lock and heartbeat
@@ -93,24 +109,18 @@ def init_trial(pool: Pool, trial: Trial, complete: bool, started: bool, progress
     finally:
         fpath_tmp.unlink(missing_ok=True)
 
+@_or_unknown
 def mark(pool: Pool, trial: Trial, dropped: bool) -> dict | None:
     """(planning) Put on the trial's record whether the plan about to replace the published one drops it. A dropped
     trial is claimed by nobody from then on, whatever its status. Returns the trial's state, None when it can't be
     had (unknown: for the planner, as good as owned)."""
     dpath = dpath_ctl(pool, trial)
-    try:
-        with flock(dpath / ".lock", timeout=LOCK_TIMEOUT_S):
-            state = read_state(pool, trial)
-            if state is not None and state["dropped"] != dropped:
-                state["dropped"] = dropped
-                save_json(state, dpath / "state.json")
-            return state
-    except LockTimeout:
-        return None
-    except OSError as e:
-        if storage_full(e):
-            raise
-        return None
+    with flock(dpath / ".lock", timeout=LOCK_TIMEOUT_S):
+        state = read_state(pool, trial)
+        if state is not None and state["dropped"] != dropped:
+            state["dropped"] = dropped
+            save_json(state, dpath / "state.json")
+        return state
 
 def read_state(pool: Pool, trial: Trial) -> dict | None:
     """The trial's state.json, None when it can't be read (UNKNOWN: not permission for anything)."""
@@ -131,6 +141,7 @@ def heartbeat_age(pool: Pool, trial: Trial) -> float | None:
     finally:
         os.close(fd)
 
+@_or_unknown
 def claim(pool: Pool, trial: Trial, ident: dict, expect: str | None = None) -> tuple[str, dict] | None:
     """Try to become the trial's owner: (the new ownership token, the trial's state as it was), or None (a full
     disk under the write is not a None: it raises, as it does out of fenced).
@@ -138,51 +149,38 @@ def claim(pool: Pool, trial: Trial, ident: dict, expect: str | None = None) -> t
     step of a recovery (recover): it succeeds only if the trial is still owned under exactly that token. Either
     way the decision is made inside the trial's lock, on the state as read there."""
     dpath = dpath_ctl(pool, trial)
-    try:
-        with flock(dpath / ".lock", timeout=LOCK_TIMEOUT_S):
-            prev = read_state(pool, trial)
-            if prev is None:
+    with flock(dpath / ".lock", timeout=LOCK_TIMEOUT_S):
+        prev = read_state(pool, trial)
+        if prev is None:
+            return None
+        if expect is None:
+            if prev["status"] != "available" or prev["dropped"]:
                 return None
-            if expect is None:
-                if prev["status"] != "available" or prev["dropped"]:
-                    return None
-            elif prev["status"] != "owned" or prev["owner"]["token"] != expect:
-                return None
-            token = uuid.uuid4().hex
-            owner = {"token": token, "exec": ident, "stage": "train", "launched": False, "advanced": False}
-            os.utime(dpath / "heartbeat")  # before the claim is written: nothing can fail between that and its return
-            save_json({**prev, "status": "owned", "owner": owner, "quarantine": None}, dpath / "state.json")
-            return token, prev
-    except LockTimeout:
-        return None
-    except OSError as e:
-        if storage_full(e):
-            raise
-        return None
+        elif prev["status"] != "owned" or prev["owner"]["token"] != expect:
+            return None
+        token = uuid.uuid4().hex
+        owner = {"token": token, "exec": ident, "stage": "train", "launched": False, "advanced": False}
+        os.utime(dpath / "heartbeat")  # before the claim is written: nothing can fail between that and its return
+        save_json({**prev, "status": "owned", "owner": owner, "quarantine": None}, dpath / "state.json")
+        return token, prev
 
+@_or_unknown
 def fenced(pool: Pool, trial: Trial, token: str, mutate, save: bool = True) -> bool | None:
     """One change to a trial by the owner holding `token`: inside the trial's lock, re-read the state and run
     `mutate(state)` only if the trial is still owned under that token (then write the state back, unless `save`
     is off). True: applied. False: REFUSED -- the trial is no longer that owner's, and nothing was touched. None:
     unknown -- the lock or the state couldn't be had, or the write failed; nothing was changed."""
     dpath = dpath_ctl(pool, trial)
-    try:
-        with flock(dpath / ".lock", timeout=LOCK_TIMEOUT_S):
-            state = read_state(pool, trial)
-            if state is None:
-                return None
-            if state["status"] != "owned" or state["owner"]["token"] != token:
-                return False
-            mutate(state)
-            if save:
-                save_json(state, dpath / "state.json")
-            return True
-    except LockTimeout:
-        return None
-    except OSError as e:
-        if storage_full(e):
-            raise
-        return None
+    with flock(dpath / ".lock", timeout=LOCK_TIMEOUT_S):
+        state = read_state(pool, trial)
+        if state is None:
+            return None
+        if state["status"] != "owned" or state["owner"]["token"] != token:
+            return False
+        mutate(state)
+        if save:
+            save_json(state, dpath / "state.json")
+        return True
 
 def heartbeat(pool: Pool, trial: Trial, token: str) -> bool | None:
     """Stamp the trial as alive, as its owner (fenced). False tells an owner it has been replaced."""

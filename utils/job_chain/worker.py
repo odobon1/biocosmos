@@ -310,22 +310,23 @@ class Worker:
             # put that on record, progress included -- is no strike)
             stalled += 1
             kinds.append("other")
+        def record() -> dict:  # the trial's retry record as it stands when asked for
+            return {"started": True, "progress": max(progress, prev["progress"]), "stalled": stalled, "crash_kinds": kinds}
         while True:
-            record = {"started": True, "progress": max(progress, prev["progress"]), "stalled": stalled, "crash_kinds": kinds}
             if stalled > launch.max_retries:
                 failure = {"ram": "RAM", "vram": "VRAM", "other": "Other"}[kinds[0]] if len(set(kinds)) == 1 else "Mixed"
                 cr._log_trial_error(dpath_trial=launch.dpath_trial, idx_trial=launch.idx_trial, n_trials=launch.n_trials,
                                     dataset=trial.dataset, arm=trial.arm, coord=trial.coord,
                                     exc=subprocess.CalledProcessError(1, self.driver, stderr=stderr), failure=failure)
-                return self._release(trial, token, launch, "failed", record)
+                return self._release(trial, token, "failed", record())
             if self._stop.is_set():  # leaving: nothing is (re)launched
-                self._release(trial, token, launch, "available", record)
+                self._release(trial, token, "available", record())
                 return 0
-            self._verified = record["progress"]  # where this attempt starts: a beat marks it advanced only past that
-            if queue.fenced(self.pool, trial, token, lambda state: (state.update(record), state["owner"].update(launched=True, advanced=False))) is not True:
+            self._verified = record()["progress"]  # where this attempt starts: a beat marks it advanced only past that
+            if queue.fenced(self.pool, trial, token, lambda state: (state.update(record()), state["owner"].update(launched=True, advanced=False))) is not True:
                 # not (verifiably) this worker's: not launched -- and handed back, in case it is this worker's on record
                 self.journal.write("claim-unconfirmed", trial=trial.key)
-                return self._release(trial, token, launch, "available", record)
+                return self._release(trial, token, "available", record())
             plan.write_manifest(self.pool, *trial[:3])
             self.journal.write("launch", trial=trial.key, progress=progress, stalled=stalled)
             self.scheduler.charge()
@@ -343,15 +344,14 @@ class Worker:
             if advanced:
                 stalled = 0
                 self.pool.restore_budget(self.cfg.continuation_budget)
-            record = {"started": True, "progress": max(progress, prev["progress"]), "stalled": stalled, "crash_kinds": kinds}
             if outcome == "complete":
                 return self._finish(trial, token, launch, attempted=True)
             if outcome == "stopped":
-                self._release(trial, token, launch, "available", record)
+                self._release(trial, token, "available", record())
                 return 0
             if outcome == "storage":
                 self._storage_failed(f"trial {trial.key} failed on a full disk or an exceeded quota")
-                self._release(trial, token, launch, "available", record)
+                self._release(trial, token, "available", record())
                 return stop.EXIT_STORAGE
             kinds.append(kind)
             stalled += 0 if advanced else 1
@@ -444,13 +444,13 @@ class Worker:
         with self._lock:
             self.current = None
         if not cr._render_owed(launch.dpath_trial):
-            return self._release(trial, token, launch, "complete", {"started": True})
+            return self._release(trial, token, "complete", {"started": True})
         while True:  # the earlier render, if any, ends first (the supervisor releases its trial)
             with self._lock:
                 if self.render is None:
                     break
             if self._stop.wait(min(1.0, config.HEARTBEAT_INTERVAL_S)):
-                self._release(trial, token, launch, "available", {"started": True})  # its render is still owed: whoever claims it next runs it
+                self._release(trial, token, "available", {"started": True})  # its render is still owed: whoever claims it next runs it
                 return 0
         proc = cr._spawn_render(*trial[:3], (trial.dataset, trial.arm, trial.coord, launch.cfg_dict["seed"]))
         queue.fenced(self.pool, trial, token, lambda state: state["owner"].update(stage="render"))
@@ -460,7 +460,7 @@ class Worker:
         self.journal.write("trained", trial=trial.key, render=proc.pid)
         return None
 
-    def _release(self, trial, token, launch: plan.Launch, status: str, record: dict) -> None:
+    def _release(self, trial, token, status: str, record: dict) -> None:
         """End this worker's claim on a trial. A release of unknown outcome (the trial's lock or state couldn't be
         had) is tried again until it is applied or refused: until then the trial may still be this worker's on
         record, so it stays owned -- stamped by the heartbeats -- and no other trial is taken. A worker that is

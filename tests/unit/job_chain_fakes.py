@@ -18,7 +18,7 @@ import sys
 import pytest
 
 from utils.config import yaml_keys
-from utils.job_chain import config, queue
+from utils.job_chain import config, queue, sched
 from utils.job_chain.config import PoolConfig
 from utils.job_chain.queue import Trial
 from utils.job_chain.store import Pool
@@ -114,6 +114,10 @@ class FakeSlurm:
         self.bin = self.dpath / "bin"
         self.bin.mkdir(parents=True)
         monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{os.environ['PATH']}")
+        # in-process workers and spawners run as PACE ICE, like the sandbox's processes (SLURM_CLUSTER_NAME below),
+        # whatever cluster the tests themselves run on
+        monkeypatch.setattr(config, "cluster", "ice-slurm")
+        monkeypatch.setattr(sched, "cluster", "ice-slurm")
         (self.dpath / "lock").touch()
         self._write({"next": 900001, "cap": cap, "jobs": {}, "ledger": [],
                      "inject": {"sbatch": [], "squeue": [], "sacct": [], "scontrol": []}})
@@ -377,7 +381,7 @@ _LIVE = ("PENDING", "RUNNING", "COMPLETING")
 
 class Sandbox:
     """A test-owned checkout to run real worker processes in: its own artifacts/, studies (of the one campaign, CAMP), campaign queue and
-    config/job_chain.yaml (the rest of config/ is the repo's), the stand-in driver and its script, a node-local tmp
+    config/harness/job_chain.yaml (its processes run as PACE ICE; the rest of config/ is the repo's), the stand-in driver and its script, a node-local tmp
     dir, and the fake Slurm's clients first on its processes' PATH. utils.paths roots everything at the cwd, so a
     process started here touches nothing outside it."""
 
@@ -388,22 +392,28 @@ class Sandbox:
             (self.dpath / sub).mkdir(parents=True)
         (self.dpath / "config" / "campaigns" / CAMP / "_baseline_overrides.yaml").write_text("baseline-overrides: []\n")
         for entry in (ROOT / "config").iterdir():
-            if entry.name not in ("campaigns", "campaign_queue.yaml", "job_chain.yaml"):
+            if entry.name not in ("campaigns", "campaign_queue.yaml", "harness"):
                 (self.dpath / "config" / entry.name).symlink_to(entry)
+        # harness/ is the repo's too, except job_chain.yaml: that one is the sandbox's own (configure)
+        (self.dpath / "config" / "harness").mkdir()
+        for entry in (ROOT / "config" / "harness").iterdir():
+            if entry.name != "job_chain.yaml":
+                (self.dpath / "config" / "harness" / entry.name).symlink_to(entry)
         (self.dpath / "fake_driver.py").write_text(_FAKE_DRIVER)
         (self.dpath / "entry.py").write_text(_ENTRY)
         (self.dpath / "script.json").write_text(json.dumps({"default": "complete", "trials": {}}))
         self.configure(**cfg)
 
     def configure(self, **cfg) -> None:
-        """(Re)write config/job_chain.yaml (make_cfg's test settings) and magic.json (the tests' MAGIC params, which
+        """(Re)write config/harness/job_chain.yaml (make_cfg's test settings, as its pace section: the sandbox's
+        processes run as PACE ICE) and magic.json (the tests' MAGIC params, which
         entry.py sets in every process started here), with every `cfg` given so far laid over them: a lowercase
         name is a setting, an uppercase one a MAGIC param."""
         import yaml
         from dataclasses import asdict
         self.cfg.update(cfg)
         settings = {name: value for name, value in self.cfg.items() if not name.isupper()}
-        (self.dpath / "config" / "job_chain.yaml").write_text(yaml.safe_dump(yaml_keys(asdict(make_cfg(**settings)))))
+        (self.dpath / "config" / "harness" / "job_chain.yaml").write_text(yaml.safe_dump({"pace": yaml_keys(asdict(make_cfg(**settings)))}))
         (self.dpath / "magic.json").write_text(json.dumps({**MAGIC, **{name: value for name, value in self.cfg.items() if name.isupper()}}))
 
     def queue(self, *camp_names: str) -> None:

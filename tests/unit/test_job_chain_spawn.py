@@ -16,7 +16,7 @@ if sys.platform == "win32":
     pytest.skip("POSIX-only: flock, process groups", allow_module_level=True)
 
 from tests.unit.job_chain_fakes import CAMP, FakeSlurm, Sandbox, events, ident, magic, make_cfg, make_pool, run_cluster, set_state
-from utils.job_chain import queue
+from utils.job_chain import queue, sched
 from utils.job_chain.queue import Trial
 from utils.job_chain.sched import Scheduler
 from utils.job_chain.spawn import Spawner
@@ -69,7 +69,7 @@ def test_replenishment_is_bounded_by_the_batch_size(pool, slurm) -> None:
 
     submitted = slurm.ledger("sbatch")
     assert len(submitted) == 3 and len(slurm.jobs(pool.job_name)) == 4
-    argv = submitted[0]["argv"]  # the audited worker request: one H200 on ice-gpu under cs / coc-ice for 16 h, no mail, a clean environment
+    argv = submitted[0]["argv"]  # the audited worker request (the fakes run as PACE ICE): one H200 on ice-gpu under cs / coc-ice for 16 h, no mail, a clean environment
     for arg in ("--partition=ice-gpu", "--account=cs", "--qos=coc-ice", "--gres=gpu:h200:1", "--time=16:00:00", "--nodes=1",
                 "--ntasks=1", "--cpus-per-task=16", "--mem=512G", "--mail-type=NONE", "--export=NONE", "--parsable",
                 f"--job-name={pool.job_name}", "--signal=B:USR1@5"):
@@ -77,8 +77,22 @@ def test_replenishment_is_bounded_by_the_batch_size(pool, slurm) -> None:
     assert not any(arg.startswith("--dependency") for arg in argv)  # an ordinary spawn waits on nobody
     assert argv[-3].endswith("utils/job_chain/worker.sbatch") and argv[-1] == pool.pool_id  # the pool's identity rides the command line
 
+def test_a_submission_is_made_under_the_clusters_own_partition_account_and_qos(pool, slurm, monkeypatch) -> None:
+    # sched._PARTITION_ACCOUNT_QOS maps each cluster to where its worker jobs run and what they are charged to
+    # (PACE ICE's audited request, HiPerGator's group allocation); a submission uses the entry of the cluster the
+    # chain runs on
+    monkeypatch.setattr(sched, "cluster", "other-cluster")
+    monkeypatch.setattr(sched, "_PARTITION_ACCOUNT_QOS", {"other-cluster": ("part-o", "acct-o", "qos-o")})
+    spawner = _spawner(pool, slurm)
+
+    assert spawner.replenish(make_cfg(max_jobs=2, spawn_size=1)) == 1
+
+    argv = slurm.ledger("sbatch")[0]["argv"]
+    for arg in ("--partition=part-o", "--account=acct-o", "--qos=qos-o"):
+        assert arg in argv
+
 def test_an_edit_of_n_gpus_applies_to_the_jobs_submitted_from_then_on(pool, slurm) -> None:
-    # workers re-read config/job_chain.yaml, and slurm.n-gpus is what a submission asks for as the file reads then:
+    # workers re-read the cluster's job chain config, and slurm.n-gpus is what a submission asks for as the file reads then:
     # changed under a running chain (2 -> 1), it leaves the job already queued as it was submitted, and still queued,
     # and the next one asks for the new count
     spawner = _spawner(pool, slurm)

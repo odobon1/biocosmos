@@ -35,12 +35,15 @@ import time
 
 from utils.job_chain import config
 from utils.job_chain.store import LOCK_TIMEOUT_S, LockTimeout, Pool, flock
+from utils.paths import cluster
 from utils.stop import ENV_STOP_FILE
 from utils.utils import load_json, save_json
 
 
-# where a worker job runs and what it is charged to: the audited PACE ICE request, the same for every worker
-_PARTITION, _ACCOUNT, _QOS = "ice-gpu", "cs", "coc-ice"
+# where a worker job runs and what it is charged to, per cluster -- (partition, account, qos), the same for every
+# worker of a chain: the audited PACE ICE request, and HiPerGator's group allocation
+_PARTITION_ACCOUNT_QOS = {"ice-slurm": ("ice-gpu", "cs", "coc-ice"),
+                          "hipergator": ("hpg-b200", "arthur.porto", "arthur.porto")}
 
 # squeue's fields are fixed-width (a longer value is cut), each followed by the '|' the parser splits on
 _SQUEUE_FORMAT = "JobID:20|,State:20|,RestartCnt:6|,Name:80|,Comment:120"
@@ -231,8 +234,9 @@ class Scheduler:
             ambiguous   anything else -- a timeout, an unrecognized error, an unreadable reply. The job may exist:
                         reconcile by token against a snapshot taken after this call before submitting again"""
         root = Path.cwd()
+        partition, account, qos = _PARTITION_ACCOUNT_QOS[cluster]
         cmd = ["sbatch", "--parsable", f"--job-name={self.pool.job_name}", f"--comment={self.pool.pool_id}:{token}",
-               f"--partition={_PARTITION}", f"--account={_ACCOUNT}", f"--qos={_QOS}",
+               f"--partition={partition}", f"--account={account}", f"--qos={qos}",
                "--nodes=1", "--ntasks=1", f"--cpus-per-task={cfg.slurm['cpus']}", f"--mem={cfg.slurm['mem']}G",
                f"--gres=gpu:{cfg.slurm['gpu']}:{cfg.slurm['n-gpus']}", f"--time={cfg.slurm['time']}", f"--signal=B:USR1@{int(config.WARNING_MARGIN_S)}",
                "--export=NONE", "--mail-type=NONE", "--requeue", "--open-mode=append",

@@ -1,7 +1,7 @@
 #!/bin/bash
 # One session the job chain adds or replaces itself with. Submitted by utils/job_chain/sched.py (Scheduler.submit),
 # which passes every Slurm setting on the sbatch command line, from the cluster's section of
-# config/harness/job_chain.yaml -- there are deliberately no #SBATCH lines here. Arguments: <repo root> <pool id>.
+# config/harness/hardware.yaml -- there are deliberately no #SBATCH lines here. Arguments: <repo root> <pool id>.
 #
 # It does what the script the first session is started with by hand does -- load the shell setup, activate the conda
 # env, run the runner from the repo root -- plus what a job submitted from inside another job needs. That job is

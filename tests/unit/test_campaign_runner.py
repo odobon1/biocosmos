@@ -88,6 +88,40 @@ def _set_live_params(monkeypatch, *key_paths: str) -> None:
     monkeypatch.setattr(cr, "load_live_params", lambda: list(key_paths))
 
 
+@pytest.fixture(autouse=True)
+def _a_gpu_type(monkeypatch):
+    """The GPU type a launch reads off its session (utils.hardware.get_gpus) is a stand-in: these tests run without a
+    GPU too. A test about a campaign's GPUs gives the session its own (_set_gpus)."""
+    monkeypatch.setattr(cr.torch.cuda, "get_device_name", lambda idx: "gpu-a")
+
+
+def _set_gpus(monkeypatch, gpu: str, n_gpus: int) -> None:
+    """The GPUs of the session a launch is made in from here on (utils.hardware.get_gpus): `n_gpus` of type `gpu`."""
+    monkeypatch.setattr(cr.torch.cuda, "get_device_name", lambda idx: gpu)
+    monkeypatch.setattr(cr.torch.cuda, "device_count", lambda: n_gpus)
+
+
+def _a_cluster(monkeypatch) -> None:
+    """The cluster a launch is made on, and its section of hardware.yaml, are stand-ins: cluster-a, sec-a."""
+    monkeypatch.setattr(cr, "cluster", "cluster-a")
+    monkeypatch.setattr(cr, "CLUSTER_SECTIONS", {"cluster-a": "sec-a"})
+
+
+def _set_allow_mixed_gpus(monkeypatch, allow: bool) -> None:
+    """Set `allow-mixed-gpus` in the config a campaign reads as its own, in its hardware section's section of the
+    cluster the launch is made on (_a_cluster): laid over the stand-in installed as
+    cr._load_or_build_campaign_config (_stub_campaign_config, _setup_completing_study), the way a re-read of the
+    live param off its config file would."""
+    _a_cluster(monkeypatch)
+    loader = cr._load_or_build_campaign_config
+
+    def _load(camp_name: str) -> dict:
+        cfg_snapshot = loader(camp_name)
+        return {**cfg_snapshot, "hardware": {**cfg_snapshot["hardware"], "sec-a": {"allow-mixed-gpus": allow}}}
+
+    monkeypatch.setattr(cr, "_load_or_build_campaign_config", _load)
+
+
 def _dpath_trial(tmp_path, cfg_dict) -> Path:
     return (tmp_path / cfg_dict["campaign"] / "_study" / cfg_dict["study"] / "_phase" / cfg_dict["phase"] / "_dataset" / cfg_dict["dataset"]
             / "_arm" / cfg_dict["arm"] / "_coord" / cfg_dict["coord"] / "_trial" / str(cfg_dict["idx-seed"] + 1))
@@ -840,25 +874,35 @@ def test_main_hands_the_render_into_its_own_studies_relaunch_undrained(tmp_path,
     assert fake.waited
 
 
-def test_run_study_gpu_mismatch_raises(tmp_path, monkeypatch) -> None:
-    # a phase's GPU count is frozen into phase_metadata.json at first launch; relaunching from an alloc
-    # with a different GPU count is refused before any trial runs
+def test_run_study_holds_a_campaign_to_its_gpus_unless_allow_mixed_gpus(tmp_path, monkeypatch) -> None:
+    # through a launch: a campaign's GPUs -- their type and count -- go on record with its first launch, on the
+    # campaign's file, the study's and the phase's, and a relaunch from an allocation with others is refused before
+    # any trial runs. With allow-mixed-gpus on it goes ahead: the trials left are run on the GPUs at hand, which go
+    # on each of the three records next to those already there
     scheduled = _setup_completing_study(tmp_path, monkeypatch)
-    _set_study(
-        monkeypatch,
-        n_trials_screen=1, n_trials_refine=None, trainval=False,
-        datasets=("cub",),
-        ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]],
-        hpo_coords=_BASE_COORD,
-    )
+    spec = dict(n_trials_refine=None, trainval=False, datasets=("cub",),
+                ablation_arms=[[{"loss.loss1.targ": "sp", "name": "sp"}]], hpo_coords=_BASE_COORD)
+    _set_study(monkeypatch, n_trials_screen=1, **spec)
+    _set_gpus(monkeypatch, "gpu-a", 2)
     cr.run_study(_CAMP, "cmp_gpu", None)
     n_first = len(scheduled)
+    dpath_study = tmp_path / _CAMP / "_study" / "cmp_gpu"
+    on_record = lambda: [json.loads(fpath.read_text())["gpus"] for fpath in (
+        tmp_path / _CAMP / "camp_metadata.json", dpath_study / "study_metadata.json", dpath_study / "_phase" / "screen" / "phase_metadata.json")]
+    assert on_record() == [[["gpu-a", 2]]] * 3
 
-    n_gpus_real = cr.torch.cuda.device_count()
-    monkeypatch.setattr(cr.torch.cuda, "device_count", lambda: n_gpus_real + 1)
-    with pytest.raises(RuntimeError, match="GPU count mismatch"):
-        cr.run_study(_CAMP, "cmp_gpu", None)
-    assert len(scheduled) == n_first
+    _set_allow_mixed_gpus(monkeypatch, False)
+    _set_study(monkeypatch, n_trials_screen=2, **spec)  # a seed added: a trial is left to run
+    for gpu, n_gpus in (("gpu-a", 1), ("gpu-b", 2)):  # another count, another type
+        _set_gpus(monkeypatch, gpu, n_gpus)
+        with pytest.raises(SystemExit, match=f"campaign '{_CAMP}' has run on 2 x gpu-a, and this session has {n_gpus} x {gpu}"):
+            cr.run_study(_CAMP, "cmp_gpu", None)
+    assert len(scheduled) == n_first and on_record() == [[["gpu-a", 2]]] * 3
+
+    _set_allow_mixed_gpus(monkeypatch, True)
+    _set_gpus(monkeypatch, "gpu-b", 1)
+    cr.run_study(_CAMP, "cmp_gpu", None)
+    assert len(scheduled) == n_first + 1 and on_record() == [[["gpu-a", 2], ["gpu-b", 1]]] * 3
 
 
 def _study_table_fpaths(dpath_phase: Path, dataset: str, arm: str, groups=_GROUPS_ON) -> list[Path]:
@@ -1595,7 +1639,7 @@ def test_shared_metadata_loses_no_update_to_concurrent_writers(tmp_path) -> None
     dpath_trial = dpath_phase / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "base" / "_trial" / "1"
     dpath_trial.mkdir(parents=True)
     zeros = {"ram": 0, "vram": 0, "other": 0}
-    stamps = {"datetime_start": "2020-01-01 00:00:00 CT", "datetime_last_seen": "2020-01-01 00:00:00 CT"}
+    stamps = {"datetime_start": "2020-01-01 00:00:00 CT", "datetime_last_seen": "2020-01-01 00:00:00 CT", "gpus": []}
     save_json(stamps, tmp_path / _CAMP / "camp_metadata.json")
     save_json({**stamps, "runner": "campaign_runner"}, dpath_phase.parents[1] / "study_metadata.json")
     save_json({**stamps, "duration": "0-00:00:00", "memory": {"ram": None, "vram": None}, "n_crashes": dict(zeros),
@@ -1625,6 +1669,7 @@ def test_shared_metadata_loses_no_update_to_concurrent_writers(tmp_path) -> None
     assert phase["seeds"] == [42, 43 + n - 1] and phase["matrix"] == {"cub": {"sp": ["base"]}}
     assert phase["memory"] == {"ram": f"{n}.0/512.0 GB", "vram": f"{n}.0/141.0 GB"}  # the running max, every reading in
     assert phase["duration"].startswith("0-01:01:") and phase["datetime_last_seen"] != stamps["datetime_last_seen"]
+    assert len(phase["gpus"]) == 1  # the stamping session's, once
     assert load_pickle(dpath_phase / "time.pkl")["elapsed"] >= 3661.0
     coord = json.loads((dpath_trial.parents[1] / "coord_metadata.json").read_text())
     assert coord == {"n_crashes": counts, "horizon": {"samps_per_epoch": 1_000},
@@ -1634,6 +1679,7 @@ def test_shared_metadata_loses_no_update_to_concurrent_writers(tmp_path) -> None
     for fpath in (tmp_path / _CAMP / "camp_metadata.json", dpath_phase.parents[1] / "study_metadata.json"):
         metadata = json.loads(fpath.read_text())
         assert metadata["datetime_start"] == stamps["datetime_start"] and metadata["datetime_last_seen"] != stamps["datetime_last_seen"]
+        assert metadata["gpus"] == phase["gpus"]
 
 
 def test_expand_combo_groups_raises_on_duplicate_names() -> None:
@@ -2564,13 +2610,13 @@ def test_run_study_records_campaign_study_and_phase_datetimes(tmp_path, monkeypa
     fpath_study = tmp_path / _CAMP / "_study" / "cmp_dt" / "study_metadata.json"
     fpath_phase = tmp_path / _CAMP / "_study" / "cmp_dt" / "_phase" / "screen" / "phase_metadata.json"
     meta_study = json.loads(fpath_study.read_text())
-    assert list(meta_study) == ["datetime_start", "datetime_last_seen", "runner", "commit"] and meta_study["runner"] == "campaign_runner"
+    assert list(meta_study) == ["datetime_start", "datetime_last_seen", "runner", "commit", "gpus"] and meta_study["runner"] == "campaign_runner"
     assert meta_study["datetime_start"] == meta_study["datetime_last_seen"]
     # the metadata files' stamp format: the US Central wall clock, to the second, marked CT
     stamp = datetime.strptime(meta_study["datetime_start"], "%Y-%m-%d %H:%M:%S CT")
     assert abs(datetime.now(cr.TZ_CENTRAL).replace(tzinfo=None) - stamp).total_seconds() < 300
     assert json.loads(fpath_camp.read_text()) == {"datetime_start": meta_study["datetime_start"], "datetime_last_seen": meta_study["datetime_last_seen"],
-                                                  "commit": cr.commit_hash()}
+                                                  "commit": cr.commit_hash(), "gpus": [cr.get_gpus()]}
     assert list(json.loads(fpath_phase.read_text()))[:2] == ["datetime_start", "datetime_last_seen"]
 
     # a relaunch keeps the recorded starts -- they mark the first launch, not the latest one
@@ -2589,7 +2635,7 @@ def test_study_metadata_second_study_keeps_the_campaigns_start(tmp_path, monkeyp
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config"})
     cr._study_metadata(_CAMP, "one", "campaign_runner")
     fpath_camp = tmp_path / _CAMP / "camp_metadata.json"
-    meta_camp = {"datetime_start": "2020-01-01 00:00:00 CT", "datetime_last_seen": "2020-01-02 00:00:00 CT", "commit": cr.commit_hash()}
+    meta_camp = {"datetime_start": "2020-01-01 00:00:00 CT", "datetime_last_seen": "2020-01-02 00:00:00 CT", "commit": cr.commit_hash(), "gpus": [cr.get_gpus()]}
     assert list(json.loads(fpath_camp.read_text())) == list(meta_camp)  # no runner: that is each study's own
     save_json(meta_camp, fpath_camp)  # the campaign's first launch was a while ago
 
@@ -2597,7 +2643,7 @@ def test_study_metadata_second_study_keeps_the_campaigns_start(tmp_path, monkeyp
 
     assert json.loads(fpath_camp.read_text()) == meta_camp
     meta_two = json.loads((tmp_path / _CAMP / "_study" / "two" / "study_metadata.json").read_text())
-    assert list(meta_two) == ["datetime_start", "datetime_last_seen", "runner", "commit"]
+    assert list(meta_two) == ["datetime_start", "datetime_last_seen", "runner", "commit", "gpus"]
     assert meta_two["datetime_start"] > meta_camp["datetime_start"]  # its own start, not the campaign's
 
 
@@ -2652,7 +2698,7 @@ def test_study_metadata_holds_a_campaign_to_the_commit_it_runs_at(tmp_path, monk
 
     cr._study_metadata(_CAMP, "one", "campaign_runner")
     meta_camp = json.loads(fpath_camp.read_text())
-    assert list(meta_camp) == ["datetime_start", "datetime_last_seen", "commit"] and meta_camp["commit"] == _COMMIT_A
+    assert list(meta_camp) == ["datetime_start", "datetime_last_seen", "commit", "gpus"] and meta_camp["commit"] == _COMMIT_A
     cr._study_metadata(_CAMP, "one", "campaign_runner")  # a relaunch at the same commit
     cr._study_metadata(_CAMP, "two", "campaign_runner")  # ...and another study of it
 
@@ -2705,6 +2751,80 @@ def test_allow_commit_change_moves_a_campaign_to_the_commit_it_is_launched_at(tm
     monkeypatch.setattr(cr, "commit_hash", lambda: _COMMIT_A)  # the commit it was started at is another one to it now
     with pytest.raises(SystemExit, match=f"campaign '{_CAMP}' runs at commit {_COMMIT_B}, and the repo is now at {_COMMIT_A}"):
         cr._study_metadata(_CAMP, "one", "campaign_runner")
+
+
+def test_study_metadata_holds_a_campaign_to_the_gpus_it_runs_on(tmp_path, monkeypatch) -> None:
+    # the first launch of any study of a campaign puts its session's GPUs on record in camp_metadata.json -- their
+    # type and their count; from there on every launch of a study of it -- a relaunch, or a study it didn't have yet
+    # -- has to be on the same, and with allow-mixed-gpus off is refused, both named, before anything of the study is
+    # written. The record is per campaign: another campaign starts on whatever GPUs the session has
+    monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config"})
+    _stub_campaign_config(monkeypatch)
+    _set_allow_mixed_gpus(monkeypatch, False)
+    _set_gpus(monkeypatch, "gpu-a", 2)
+    fpath_camp = tmp_path / _CAMP / "camp_metadata.json"
+    assert cr._check_gpus(_CAMP) == ["gpu-a", 2] and not fpath_camp.exists()  # a campaign not started yet: nothing to hold it to
+
+    cr._study_metadata(_CAMP, "one", "campaign_runner")
+    meta_camp = json.loads(fpath_camp.read_text())
+    assert meta_camp["gpus"] == [["gpu-a", 2]]
+    cr._study_metadata(_CAMP, "one", "campaign_runner")  # a relaunch on the same GPUs
+    cr._study_metadata(_CAMP, "two", "campaign_runner")  # ...and another study of it
+    assert json.loads(fpath_camp.read_text()) == meta_camp
+
+    for gpu, n_gpus in (("gpu-a", 1), ("gpu-b", 2)):  # another count, another type
+        _set_gpus(monkeypatch, gpu, n_gpus)
+        refusal = (f"campaign '{_CAMP}' has run on 2 x gpu-a, and this session has {n_gpus} x {gpu}: a campaign is not run on "
+                   f"more than one GPU type or count")
+        for study_name in ("one", "three"):  # a relaunch, and a study launched for the first time
+            with pytest.raises(SystemExit, match=refusal):
+                cr._study_metadata(_CAMP, study_name, "campaign_runner")
+        with pytest.raises(SystemExit, match=refusal):
+            cr._check_gpus(_CAMP)
+    assert not (tmp_path / _CAMP / "_study" / "three").exists()  # refused before anything of it was written
+    assert json.loads(fpath_camp.read_text()) == meta_camp  # the campaign's record stands
+    assert json.loads((tmp_path / _CAMP / "_study" / "one" / "study_metadata.json").read_text())["gpus"] == [["gpu-a", 2]]  # ...and the study's
+
+    cr._study_metadata("grp_other", "one", "campaign_runner")  # another campaign is not held to it
+    assert json.loads((tmp_path / "grp_other" / "camp_metadata.json").read_text())["gpus"] == [["gpu-b", 2]]
+
+
+def test_allow_mixed_gpus_lets_a_campaign_run_on_other_gpus_and_puts_them_on_record(tmp_path, monkeypatch, capsys) -> None:
+    # allow-mixed-gpus, as the campaign's config reads at the launch: switched on, a campaign that has run on one GPU
+    # type and count is launched on another -- the launch says so, once, and adds those GPUs to the campaign's record
+    # (its start and the rest kept) and to the launched study's own. Each record lists what it was worked on with
+    # once, in order of first use, so a launch on GPUs already listed has nothing to say or add. Switched off again,
+    # a campaign on record with more than one kind is not launched on any
+    monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config"})
+    _stub_campaign_config(monkeypatch)
+    _set_gpus(monkeypatch, "gpu-a", 2)
+    for study_name in ("one", "two"):
+        cr._study_metadata(_CAMP, study_name, "campaign_runner")
+    fpath_camp = tmp_path / _CAMP / "camp_metadata.json"
+    meta_camp = json.loads(fpath_camp.read_text())
+    study_gpus = lambda study_name: json.loads((tmp_path / _CAMP / "_study" / study_name / "study_metadata.json").read_text())["gpus"]
+
+    _set_gpus(monkeypatch, "gpu-b", 1)
+    _set_allow_mixed_gpus(monkeypatch, True)
+    assert cr._check_gpus(_CAMP) == ["gpu-b", 1]
+    assert capsys.readouterr().out == "" and json.loads(fpath_camp.read_text()) == meta_camp  # the check alone says and records nothing: the launch does
+    cr._study_metadata(_CAMP, "one", "campaign_runner")
+    assert capsys.readouterr().out.count(f"campaign '{_CAMP}' has run on 2 x gpu-a, and this session has 1 x gpu-b: they go on "
+                                         f"its record with the launch of '{_CAMP}/one' (allow-mixed-gpus)") == 1
+    assert json.loads(fpath_camp.read_text()) == {**meta_camp, "gpus": [["gpu-a", 2], ["gpu-b", 1]]}
+    assert (study_gpus("one"), study_gpus("two")) == ([["gpu-a", 2], ["gpu-b", 1]], [["gpu-a", 2]])
+
+    for gpus in (("gpu-b", 1), ("gpu-a", 2)):  # GPUs the campaign has run on already
+        _set_gpus(monkeypatch, *gpus)
+        cr._study_metadata(_CAMP, "one", "campaign_runner")
+    assert capsys.readouterr().out == ""
+    assert json.loads(fpath_camp.read_text())["gpus"] == study_gpus("one") == [["gpu-a", 2], ["gpu-b", 1]]
+
+    _set_allow_mixed_gpus(monkeypatch, False)
+    for gpus in (("gpu-a", 2), ("gpu-b", 1)):
+        _set_gpus(monkeypatch, *gpus)
+        with pytest.raises(SystemExit, match=f"campaign '{_CAMP}' has run on 2 x gpu-a and 1 x gpu-b, and this session has"):
+            cr._study_metadata(_CAMP, "one", "campaign_runner")
 
 
 def test_run_study_moves_a_campaign_to_another_commit_with_allow_commit_change(tmp_path, monkeypatch, capsys) -> None:
@@ -2809,6 +2929,37 @@ def test_allow_commit_change_reaches_a_launched_campaign_only_as_a_live_param(tm
     snapshot = lambda camp_name: json.loads((tmp_path / camp_name / "camp_baseline_config.json").read_text())
     assert snapshot("grp_live")["live"] == {"train": {"operational": {"allow-commit-change": True}}}
     assert snapshot("grp_frozen")["live"] == {} and snapshot("grp_frozen")["frozen"]["train"]["operational"]["allow-commit-change"] is False
+
+
+def test_allow_mixed_gpus_reaches_a_launched_campaign_only_as_a_live_param(tmp_path, monkeypatch) -> None:
+    # the switch is a param of the campaign's config like any other -- hardware.yaml's, in the section of the cluster
+    # the campaign runs on: frozen with the rest at the campaign's first launch unless config/harness/live.yaml
+    # listed it then. Switched on in the file afterwards, it lets through the campaign that reads it live -- whose
+    # snapshot shows the value in force -- and not the one that froze it
+    _real_campaign_config(tmp_path, monkeypatch)
+    _a_cluster(monkeypatch)
+    hardware = cr.load_hardware_config_dict()
+    switch = lambda allow: monkeypatch.setattr(cr, "load_hardware_config_dict", lambda: {**hardware, "sec-a": {"allow-mixed-gpus": allow}})
+    spec = dict(n_trials_refine=None, trainval=False, datasets=("cub",), ablation_arms=_ARM_SP, hpo_coords=_BASE_COORD)
+    _set_study(monkeypatch, n_trials_screen=1, **spec)
+    switch(False)
+    _set_gpus(monkeypatch, "gpu-a", 2)
+    _set_live_params(monkeypatch, "hw.sec-a.allow-mixed-gpus")
+    cr.run_study("grp_live", "s", None)
+    _set_live_params(monkeypatch)
+    cr.run_study("grp_frozen", "s", None)
+
+    _set_gpus(monkeypatch, "gpu-b", 1)  # another allocation, and the switch is flipped
+    switch(True)
+    with pytest.raises(SystemExit, match="a campaign is not run on more than one GPU type or count"):
+        cr.run_study("grp_frozen", "s", None)
+    assert cr.run_study("grp_live", "s", None)[0]
+
+    gpus = lambda camp_name: json.loads((tmp_path / camp_name / "camp_metadata.json").read_text())["gpus"]
+    assert (gpus("grp_live"), gpus("grp_frozen")) == ([["gpu-a", 2], ["gpu-b", 1]], [["gpu-a", 2]])
+    snapshot = lambda camp_name: json.loads((tmp_path / camp_name / "camp_baseline_config.json").read_text())
+    assert snapshot("grp_live")["live"] == {"hardware": {"sec-a": {"allow-mixed-gpus": True}}}
+    assert snapshot("grp_frozen")["live"] == {} and snapshot("grp_frozen")["frozen"]["hardware"]["sec-a"]["allow-mixed-gpus"] is False
 
 
 def test_run_study_re_reads_the_live_params_before_every_trial(tmp_path, monkeypatch, capsys) -> None:

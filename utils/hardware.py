@@ -50,6 +50,18 @@ def get_slurm_alloc():
 
     return slurm_alloc
 
+def get_gpus() -> list:
+    """This session's GPUs as the metadata files record them: [type, count] -- the device's name as the driver
+    reports it (an allocation's GPUs are all of one type), and how many there are."""
+    return [torch.cuda.get_device_name(0), torch.cuda.device_count()]
+
+def with_gpus(recorded: list) -> list:
+    """A metadata file's `gpus` (camp_metadata.json, study_metadata.json, phase_metadata.json, trial_metadata.json:
+    every [type, count] its campaign / study / phase / trial has been worked on with, once each, in order of first
+    use) with this session's on it."""
+    gpus = get_gpus()
+    return recorded if gpus in recorded else [*recorded, gpus]
+
 def _bounded_memcg():
     """(dir, limit_bytes) of the enclosing memory-limited cgroup. The leaf cgroup (SLURM task) is
     unbounded; the OOM-kill limit sits at the job level, so walk up to the first ancestor with a

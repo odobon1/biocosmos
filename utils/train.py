@@ -23,6 +23,7 @@ from utils.paths import paths
 from utils.timing import TimeTracker, Timer
 from utils.config import cls_imb_on, eval_groups, group_path, targ_dependent_loss, without_live, yaml_keys
 from utils.ddp import rank0
+from utils.hardware import get_gpus, with_gpus
 
 import pdb
 
@@ -471,14 +472,17 @@ class ArtifactManager:
 
             metadata_camp["duration"] = format_duration(time_elapsed)
             metadata_camp["datetime_last_seen"] = now
+            metadata_camp["gpus"] = with_gpus(metadata_camp["gpus"])
 
         # the study-level and campaign-level files (campaign_runner._study_metadata): a study's
         # last_seen tracks its latest trial progress, whichever phase that trial is in; a campaign's, that of
-        # whichever of its studies the trial is in (CAMP/_study/STUDY/_phase/PHASE/)
+        # whichever of its studies the trial is in (CAMP/_study/STUDY/_phase/PHASE/). The GPUs this trial runs on go
+        # on each level's record with it, as on the phase's above (`gpus`)
         for fpath in (ArtifactManager.dpath_phase.parents[1] / "study_metadata.json",
                       ArtifactManager.dpath_phase.parents[3] / "camp_metadata.json"):
             with update_json(fpath) as metadata:
                 metadata["datetime_last_seen"] = now
+                metadata["gpus"] = with_gpus(metadata["gpus"])
 
     @staticmethod
     @rank0
@@ -704,6 +708,7 @@ class ArtifactManager:
                 "datetime_start": now,
                 "datetime_last_seen": now,
                 "commit": ArtifactManager.commit,  # the commit the trial last ran at: this launch's, replaced by that of a launch that resumes it
+                "gpus": [get_gpus()],  # every [GPU type, count] the trial has run on, once each, in order of first use: more than one, and it was resumed on other GPUs than it was started on
                 "complete": False,
                 "render_owed": False,  # the trial is complete and its post-trial render still to be done: set with `complete` (campaign_runner._mark_trial_complete), cleared by the render at its end (tools.regen_manifold_viz.render_trial)
                 "n_chkpts": n_chkpts,  # the final eval's index: the trial's evals are all in once eval/all/<n_chkpts> is (report._chkpt_dpaths)
@@ -720,6 +725,7 @@ class ArtifactManager:
                 metadata_trial["memory"] = merge_mem(metadata_trial["memory"], format_mem(mem))
                 metadata_trial["datetime_last_seen"] = now
                 metadata_trial["commit"] = ArtifactManager.commit
+                metadata_trial["gpus"] = with_gpus(metadata_trial["gpus"])
                 metadata_trial["killed"] = killed
 
     @staticmethod
@@ -896,7 +902,7 @@ class ArtifactManager:
     @staticmethod
     def load_rng_state(rank):
         """Rank `rank`'s RNG states as the resume checkpoint saved them -- or None where it holds none for that rank:
-        it was written by a run on fewer GPUs (a job chain's sessions need not have the same number)."""
+        it was written by a run on fewer GPUs (a campaign resumed under allow-mixed-gpus)."""
         if f"rng_state_rank{rank}.pt" not in load_json(ArtifactManager.dpath_resume / chkpt.MANIFEST)["files"]:
             return None
         return torch.load(

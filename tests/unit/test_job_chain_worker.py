@@ -280,10 +280,12 @@ def test_a_study_added_to_the_queue_under_a_running_chain_is_run_after_those_bef
     view = queue.view(pool)
     assert view.phases == [(0, CAMP, "camp", "screen", "complete"), (1, CAMP, "later", "screen", "complete")] and view.outlook() == "complete"
 
-def test_a_chains_sessions_need_not_have_the_same_number_of_gpus(sandbox, slurm) -> None:
-    # slurm.n-gpus (1 here) is what the chain's submissions ask for, not a condition on its sessions: a chain started
-    # in a 2-GPU allocation runs, and one started later on a single GPU takes the study up where that left it --
-    # the phase launched on 2 GPUs, a trial stopped there -- and finishes it
+def test_with_allow_mixed_gpus_a_chains_sessions_need_not_have_the_same_gpus(sandbox, slurm) -> None:
+    # slurm.n-gpus (1 here) is what the chain's submissions ask for, not a condition on its sessions: with
+    # allow-mixed-gpus on, a chain started in a 2-GPU allocation runs, and one started later on a single GPU of
+    # another type takes the study up where that left it -- the phase launched on 2 GPUs, a trial stopped there --
+    # and finishes it
+    sandbox.configure(allow_mixed_gpus=True)
     sandbox.queue(CAMP)
     sandbox.script(camp_screen_cub_sp_base_1=["stop"])
     job_a, job_b, job_c = (slurm.add("camp-h200") for _ in range(3))
@@ -292,7 +294,7 @@ def test_a_chains_sessions_need_not_have_the_same_number_of_gpus(sandbox, slurm)
     sandbox.wait_for(f"ready.{job_a}")
     proc.send_signal(signal.SIGTERM)
     assert proc.wait(timeout=120) == 0, sandbox.output(job_a)
-    assert sandbox.start(job_b).wait(timeout=120) == 0, sandbox.output(job_b)
+    assert sandbox.start(job_b, FAKE_GPU="gpu-b").wait(timeout=120) == 0, sandbox.output(job_b)
 
     assert [(rec["trial"], rec["job"], rec["progress"]) for rec in sandbox.attempts()] == \
         [(SP.key, job_a, 100), (SP.key, job_b, 200), (HP.key, job_b, 100)]
@@ -300,6 +302,36 @@ def test_a_chains_sessions_need_not_have_the_same_number_of_gpus(sandbox, slurm)
 
     assert sandbox.start(job_c, FAKE_N_GPUS="0").wait() != 0  # no GPU at all is no session
     assert "needs a GPU" in sandbox.output(job_c) and len(list((sandbox.dpath / "_job_chain").iterdir())) == 2
+
+def test_without_allow_mixed_gpus_a_chain_runs_on_the_gpus_its_campaign_runs_on(sandbox, slurm) -> None:
+    # allow-mixed-gpus off: the campaign is held to the GPUs of its first launch -- a chain started in a 2-GPU
+    # allocation. A job the chain submits that comes up on others (another count, another type) ends at its start,
+    # with nothing claimed; a chain started later on others is refused before a pool is made; and one started on
+    # the campaign's GPUs takes the study up where the first left it
+    sandbox.configure(allow_mixed_gpus=False)
+    sandbox.queue(CAMP)
+    sandbox.script(camp_screen_cub_sp_base_1=["stop"])
+    job_a, job_b, job_c, job_d, job_e = (slurm.add("camp-h200") for _ in range(5))
+
+    proc = sandbox.start(job_a, FAKE_N_GPUS="2")
+    sandbox.wait_for(f"ready.{job_a}")
+    pool = sandbox.pools(1)[0]
+    for job, env in ((job_b, {"FAKE_N_GPUS": "1"}), (job_c, {"FAKE_N_GPUS": "2", "FAKE_GPU": "gpu-b"})):
+        assert sandbox.worker(pool, job, **env).wait(timeout=120) != 0
+        assert f"campaign '{CAMP}' has run on 2 x gpu-a, and this session has {env['FAKE_N_GPUS']} x {env.get('FAKE_GPU', 'gpu-a')}" in sandbox.output(job)
+        assert events(pool, job=job) == []  # never a session of the pool's
+    assert queue.read_state(pool, HP)["status"] == "available"
+    proc.send_signal(signal.SIGTERM)
+    assert proc.wait(timeout=120) == 0, sandbox.output(job_a)
+
+    assert sandbox.start(job_d).wait(timeout=120) != 0  # the next chain, started on a single GPU
+    assert "a campaign is not run on more than one GPU type or count" in sandbox.output(job_d)
+    assert len(list((sandbox.dpath / "_job_chain").iterdir())) == 1
+    assert sandbox.start(job_e, FAKE_N_GPUS="2").wait(timeout=120) == 0, sandbox.output(job_e)
+
+    assert [(rec["trial"], rec["job"], rec["progress"]) for rec in sandbox.attempts()] == \
+        [(SP.key, job_a, 100), (SP.key, job_e, 200), (HP.key, job_e, 100)]
+    assert queue.view(sandbox.pools(2)[1]).outlook() == "complete"
 
 def test_a_chain_is_not_started_off_a_known_cluster_nor_a_second_time_by_a_requeued_job(sandbox, slurm) -> None:
     sandbox.queue(CAMP)
@@ -493,29 +525,30 @@ def test_a_setting_of_the_wrong_type_is_a_bad_read_and_the_last_good_one_stands(
     good = worker.cfg
     monkeypatch.setitem(paths, "config", tmp_path)
     (tmp_path / "harness").mkdir()
-    fpath = tmp_path / "harness" / "job_chain.yaml"
-    for text in ("pace: {max-jobs: null, spawn-size: 2, slurm: {gpu: h200}}\n",
-                 "pace: {max-jobs: 4x, spawn-size: 2, slurm: {gpu: h200}}\n",
-                 "pace: {max-jobs: 4, spawn-size: null, slurm: {gpu: h200}}\n",
-                 "pace: {max-jobs: 4, spawn-size: 2, slurm: null}\n",
-                 "hpg: {max-jobs: 4, spawn-size: 2, slurm: {gpu: h200}}\n"):  # this cluster's section gone mid-edit
+    fpath = tmp_path / "harness" / "hardware.yaml"
+    for text in ("pace: {job-chain: {max-jobs: null, spawn-size: 2, slurm: {gpu: h200}}}\n",
+                 "pace: {job-chain: {max-jobs: 4x, spawn-size: 2, slurm: {gpu: h200}}}\n",
+                 "pace: {job-chain: {max-jobs: 4, spawn-size: null, slurm: {gpu: h200}}}\n",
+                 "pace: {job-chain: {max-jobs: 4, spawn-size: 2, slurm: null}}\n",
+                 "pace: {allow-mixed-gpus: true}\n",  # its job-chain gone mid-edit
+                 "hpg: {job-chain: {max-jobs: 4, spawn-size: 2, slurm: {gpu: h200}}}\n"):  # this cluster's section gone mid-edit
         fpath.write_text(text)
         worker._reload_cfg()
         assert worker.cfg is good
 
-    assert len(events(worker.pool, event="config-invalid")) == 5
-    fpath.write_text("pace: {max-jobs: 9, spawn-size: 2, slurm: {gpu: h200}}\n")
+    assert len(events(worker.pool, event="config-invalid")) == 6
+    fpath.write_text("pace: {job-chain: {max-jobs: 9, spawn-size: 2, slurm: {gpu: h200}}}\n")
     worker._reload_cfg()
     assert worker.cfg.continuation_budget == 9  # a good read is taken up
 
 def test_the_settings_are_read_from_the_clusters_own_section(worker, tmp_path, monkeypatch) -> None:
-    # config.CLUSTERS gives each cluster its section of config/harness/job_chain.yaml (pace / hpg): a worker
-    # reads the one of the cluster it runs on
+    # config/harness/hardware.yaml has a section per cluster (utils.config.CLUSTER_SECTIONS: pace / hpg), the job chain's
+    # settings under its job-chain: a worker reads those of the cluster it runs on
     monkeypatch.setitem(paths, "config", tmp_path)
     (tmp_path / "harness").mkdir()
-    (tmp_path / "harness" / "job_chain.yaml").write_text(
-        "pace: {max-jobs: 1, spawn-size: 1, slurm: {gpu: pace-gpu}}\n"
-        "hpg: {max-jobs: 1, spawn-size: 1, slurm: {gpu: hpg-gpu}}\n")
+    (tmp_path / "harness" / "hardware.yaml").write_text(
+        "pace: {job-chain: {max-jobs: 1, spawn-size: 1, slurm: {gpu: pace-gpu}}}\n"
+        "hpg: {job-chain: {max-jobs: 1, spawn-size: 1, slurm: {gpu: hpg-gpu}}}\n")
     worker._reload_cfg()  # the fakes pin the in-process cluster to ice-slurm
     assert worker.cfg.slurm["gpu"] == "pace-gpu"
     monkeypatch.setattr(chain_config, "cluster", "hipergator")

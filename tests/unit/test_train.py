@@ -281,6 +281,13 @@ def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
     assert config["loss"]["xnce"] == {"block-res": "alpha-res"}
 
 
+def _set_gpus(monkeypatch, gpu: str, n_gpus: int) -> None:
+    """The GPUs of the session a trial process runs in from here on (utils.hardware.get_gpus): `n_gpus` of type
+    `gpu` -- stand-ins, so the tests of what goes on record run without a GPU too."""
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda idx: gpu)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: n_gpus)
+
+
 def test_update_campaign_time_stamps_phase_study_and_campaign_last_seen(tmp_path, monkeypatch) -> None:
     # every checkpoint write moves the phase's accumulated duration on and re-stamps datetime_last_seen
     # on the phase's metadata, the study's and the campaign's, leaving the recorded starts alone
@@ -288,8 +295,9 @@ def test_update_campaign_time_stamps_phase_study_and_campaign_last_seen(tmp_path
     dpath_phase.mkdir(parents=True)
     monkeypatch.setattr(ArtifactManager, "dpath_phase", dpath_phase)
     monkeypatch.setenv(ENV_SESSION, "me")
+    _set_gpus(monkeypatch, "gpu-a", 1)
     save_pickle({"last_updated": {"me": time.time() - 3661.0}, "elapsed": 0.0}, dpath_phase / "time.pkl")
-    stale = {"datetime_start": "2020-01-01 00:00:00 CT", "datetime_last_seen": "2020-01-01 00:00:00 CT"}
+    stale = {"datetime_start": "2020-01-01 00:00:00 CT", "datetime_last_seen": "2020-01-01 00:00:00 CT", "gpus": [["gpu-a", 1]]}
     (dpath_phase / "phase_metadata.json").write_text(json.dumps({**stale, "duration": "0-00:00:00"}))
     (tmp_path / "cmp" / "_study" / "study" / "study_metadata.json").write_text(json.dumps({**stale, "runner": "campaign_runner"}))
     (tmp_path / "cmp" / "camp_metadata.json").write_text(json.dumps(stale))
@@ -312,7 +320,8 @@ def test_update_campaign_time_adds_the_time_since_its_own_sessions_last_stamp(tm
     dpath_phase = tmp_path / "cmp" / "_study" / "study" / "_phase" / "screen"
     dpath_phase.mkdir(parents=True)
     monkeypatch.setattr(ArtifactManager, "dpath_phase", dpath_phase)
-    stamps = {"datetime_start": "2020-01-01 00:00:00 CT", "datetime_last_seen": "2020-01-01 00:00:00 CT"}
+    _set_gpus(monkeypatch, "gpu-a", 1)
+    stamps = {"datetime_start": "2020-01-01 00:00:00 CT", "datetime_last_seen": "2020-01-01 00:00:00 CT", "gpus": [["gpu-a", 1]]}
     save_json({**stamps, "duration": "0-00:00:00"}, dpath_phase / "phase_metadata.json")
     save_json(stamps, tmp_path / "cmp" / "_study" / "study" / "study_metadata.json")
     save_json(stamps, tmp_path / "cmp" / "camp_metadata.json")
@@ -834,7 +843,8 @@ _CHKPT_CFG = dict(campaign="cmp", study="study", phase="screen", dataset="cub", 
 @pytest.fixture
 def trial(tmp_path, monkeypatch):
     """The trial dir tmp_path/cmp/_study/study/_phase/screen/.../_trial/1 (not created) under a phase, study and
-    campaign whose metadata files exist, with ArtifactManager's class-level state, the DDP calls of the checkpoint path and the
+    campaign whose metadata files exist -- launched in a session of 1 x gpu-a, the session the trial's processes run
+    in (_set_gpus) -- with ArtifactManager's class-level state, the DDP calls of the checkpoint path and the
     plotting stubbed -- every patch undone at teardown. Returns (cfg, dpath_trial, plots): `plots` collects one
     entry per learning-curve render."""
     for name in ("dpath_phase", "dpath_coord", "dpath_trial", "fpath_metadata_trial", "dpath_eval_final",
@@ -850,7 +860,8 @@ def trial(tmp_path, monkeypatch):
 
     dpath_phase = tmp_path / "cmp" / "_study" / "study" / "_phase" / "screen"
     dpath_phase.mkdir(parents=True)
-    stamps = {"datetime_start": "2020-01-01 00:00:00 CT", "datetime_last_seen": "2020-01-01 00:00:00 CT"}
+    _set_gpus(monkeypatch, "gpu-a", 1)
+    stamps = {"datetime_start": "2020-01-01 00:00:00 CT", "datetime_last_seen": "2020-01-01 00:00:00 CT", "gpus": [["gpu-a", 1]]}
     save_json(stamps, tmp_path / "cmp" / "_study" / "study" / "study_metadata.json")
     save_json(stamps, tmp_path / "cmp" / "camp_metadata.json")
     save_json({**stamps, "duration": "0-00:00:00", "memory": {"ram": None, "vram": None}}, dpath_phase / "phase_metadata.json")
@@ -924,6 +935,36 @@ def test_a_trials_metadata_records_the_commit_of_its_last_launch(trial, monkeypa
     _train_to(pipe, 2_000)
     pipe._checkpoint(header="2/5", idx_batch=19)
     assert commit() == "b" * 40
+
+
+def test_a_trials_metadata_lists_the_gpus_it_has_run_on_as_do_the_levels_above_it(trial, tmp_path, monkeypatch) -> None:
+    # trial_metadata.json's `gpus` is every [type, count] the trial has run on, once each, in order of first use: its
+    # first launch's with its first metadata, and those of a launch that resumes it elsewhere (allow-mixed-gpus)
+    # added by that launch's first checkpoint, not before the trial has run on them -- so a list of more than one is
+    # a trial whose GPUs changed under it. The same checkpoint puts them on its phase's, its study's and its
+    # campaign's records
+    cfg, dpath_trial, _ = trial
+    on_record = lambda fpath: json.loads(fpath.read_text())["gpus"]
+    above = lambda: [on_record(tmp_path / "cmp" / "_study" / "study" / "_phase" / "screen" / "phase_metadata.json"),
+                     on_record(tmp_path / "cmp" / "_study" / "study" / "study_metadata.json"), on_record(tmp_path / "cmp" / "camp_metadata.json")]
+    pipe = _launch(cfg)
+    assert on_record(dpath_trial / "trial_metadata.json") == [["gpu-a", 1]]
+    _train_to(pipe, 1_000)
+    pipe._checkpoint(header="1/5", idx_batch=9)
+    assert on_record(dpath_trial / "trial_metadata.json") == [["gpu-a", 1]] and above() == [[["gpu-a", 1]]] * 3
+
+    _set_gpus(monkeypatch, "gpu-b", 2)  # resumed in another allocation
+    pipe = _launch(cfg)
+    assert ArtifactManager.resuming and on_record(dpath_trial / "trial_metadata.json") == [["gpu-a", 1]]
+    _train_to(pipe, 2_000)
+    pipe._checkpoint(header="2/5", idx_batch=19)
+    assert on_record(dpath_trial / "trial_metadata.json") == [["gpu-a", 1], ["gpu-b", 2]] and above() == [[["gpu-a", 1], ["gpu-b", 2]]] * 3
+
+    _set_gpus(monkeypatch, "gpu-a", 1)  # ...and back in one like the first: nothing new to list
+    pipe = _launch(cfg)
+    _train_to(pipe, 3_000)
+    pipe._checkpoint(header="3/5", idx_batch=29)
+    assert on_record(dpath_trial / "trial_metadata.json") == [["gpu-a", 1], ["gpu-b", 2]] and above() == [[["gpu-a", 1], ["gpu-b", 2]]] * 3
 
 
 def test_checkpoint_is_one_committed_generation_and_a_resume_loads_all_of_it(trial) -> None:
@@ -1011,7 +1052,7 @@ def test_stop_checkpoint_saves_the_resume_state_and_nothing_else(trial) -> None:
 
 
 def test_resume_takes_a_checkpoint_written_on_another_number_of_gpus(trial, monkeypatch) -> None:
-    # a job chain's sessions need not have the same number of GPUs, so a trial stopped on one count can be resumed on
+    # with allow-mixed-gpus on a campaign's sessions need not have the same number of GPUs, so a trial stopped on one count can be resumed on
     # another: a rank the checkpoint holds an RNG state for restores it -- GPU generators only as far as this run has
     # GPUs -- and a rank it holds none for keeps the state it has
     cfg, dpath_trial, _ = trial

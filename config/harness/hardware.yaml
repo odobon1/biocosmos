@@ -1,6 +1,7 @@
 # FROZEN at campaign launch, into artifacts/CAMP/camp_baseline_config.json --
 # edits never reach an existing campaign; every trial of it, original or added later, reads this snapshot.
 # Except the params config/harness/live.yaml lists: those a campaign re-reads from here before every trial.
+# The job chain's settings (`job-chain` in the per-cluster sections at the end of the file) are no part of this: see there.
 
 mixed-prec: true  # {true, false}; mixed precision
 
@@ -59,3 +60,45 @@ pg-timeout: 600  # {[int]}; seconds
 # max *consecutive* trial retries that make no forward progress before giving up; retries that
 # advance the checkpoint reset this, so genuine flakes at different points recover unbounded.
 max-retries: 1  # {[int]}
+
+# Per-cluster settings, one section per cluster (hpg: HiPerGator, pace: PACE ICE): a run goes by the section of the
+# cluster it is on.
+#
+# allow-mixed-gpus: {true, false}; LIVE (config/harness/live.yaml lists it); (false) A campaign runs on one GPU type
+# and count, its first launch's (artifacts/CAMP/camp_metadata.json's `gpus`): a launch of any of its studies on other
+# GPUs is refused -- as is every launch of a campaign that has run on more than one kind -- and a job a chain submits
+# that comes up on other GPUs than the chain's campaigns run on ends at its start; (true) It is launched anyway: its
+# studies and trials run, and are resumed, on whatever GPUs each session has, and each GPU type and count they do run
+# on goes on record (`gpus` in the campaign's, study's, phase's and trial's metadata file). Under
+# python -m campaign_runner and python -m job_chain_runner alike, checked at each study launch and each submitted
+# job's start
+#
+# job-chain: Job chain settings (python -m job_chain_runner; README: "Job chain"). No part of a campaign's config --
+# never frozen into one, and out of reach of overrides and of config/harness/live.yaml: a chain's workers read them
+# off this file as it is, again every 5 minutes, so an edit reaches a running chain. Everything else is fixed in
+# utils/job_chain/config.py.
+
+hpg:
+  allow-mixed-gpus: false
+  job-chain:
+    max-jobs: 2  # target for the chain's pending + running jobs: those it submitted and the one it was started in (soft: it can overshoot by a spawn). Your other jobs (a dev session, say) don't count toward it
+    spawn-size: 1  # most jobs one worker submits per 5-minute check
+    # what each job the chain submits asks Slurm for (the one you start by hand runs in whatever allocation you start it in)
+    slurm:
+      gpu: b200  # GPU type
+      n-gpus: 2  # GPUs per job. An edit applies to the jobs submitted from then on, and leaves those already running or queued as they are: with allow-mixed-gpus on a chain's jobs needn't all have the same, with it off a job on another type or count than the chain's campaigns run on ends at its start
+      time: "01-00:00:00"  # walltime; keep it well above the 8-minute warning margin a job stops taking work at
+      cpus: 16
+      mem: 128  # GB
+pace:
+  allow-mixed-gpus: true
+  job-chain:
+    max-jobs: 4  # target for the chain's pending + running jobs: those it submitted and the one it was started in (soft: it can overshoot by a spawn). Your other jobs (a dev session, say) don't count toward it -- but they do toward the QoS's cap of 50 jobs in total, so stay well below that
+    spawn-size: 2  # most jobs one worker submits per 5-minute check
+    # what each job the chain submits asks Slurm for (the one you start by hand runs in whatever allocation you start it in)
+    slurm:
+      gpu: h200  # GPU type
+      n-gpus: 1  # GPUs per job. An edit applies to the jobs submitted from then on, and leaves those already running or queued as they are: with allow-mixed-gpus on a chain's jobs needn't all have the same, with it off a job on another type or count than the chain's campaigns run on ends at its start
+      time: "8:00:00"  # ice-gpu's MaxTime; keep it well above the 8-minute warning margin a job stops taking work at. The QoS also caps a job at 16 GPU-hours (n-gpus x time): 8 h at most on 2 GPUs, 4 h on 4
+      cpus: 16
+      mem: 256  # GB

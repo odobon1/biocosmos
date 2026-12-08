@@ -1,7 +1,7 @@
 """
 The job chain (PACE ICE or HiPerGator): the studies of config/campaign_queue.yaml's campaigns run by a pool of Slurm sessions -- single- or
-multi-GPU, and not necessarily all on the same number of GPUs -- that share the work through files, add sessions up
-to the configured target, and replace themselves when their allocations end -- instead of by one
+multi-GPU, and (with `allow-mixed-gpus` on) not necessarily all on the same GPU type or count -- that share the
+work through files, add sessions up to the configured target, and replace themselves when their allocations end -- instead of by one
 `python -m campaign_runner` in one allocation (README: "Job chain"; utils/job_chain/). One command, run inside a GPU
 allocation, as campaign_runner is:
 
@@ -19,7 +19,7 @@ There is nothing else to operate. A chain ends when its work does, or when it ca
 continuation budget); `scancel -u $USER` takes it down; and the next launch starts a new pool that picks up whatever
 the studies' artifacts show unfinished, as a relaunch of campaign_runner does with its own studies. The two do
 not share studies: one started by either is refused by the other. One chain at a time. Settings:
-config/harness/job_chain.yaml, the section of the cluster the chain runs on (pace / hpg).
+config/harness/hardware.yaml, the section of the cluster the chain runs on (pace / hpg).
 """
 
 from argparse import ArgumentParser
@@ -36,7 +36,7 @@ from utils.job_chain.config import CLUSTERS, load_pool_config
 from utils.job_chain.store import Pool, pool_root
 from utils.job_chain.worker import Worker
 from utils.paths import cluster, paths
-from utils.utils import TZ_CENTRAL
+from utils.utils import TZ_CENTRAL, load_json
 
 
 def _start() -> Pool:
@@ -58,8 +58,13 @@ def _start() -> Pool:
     return pool
 
 def _join(pool_id: str) -> Pool:
-    """(a session the chain submitted) The pool it was submitted for."""
-    return Pool(pool_root(paths["root"]) / pool_id)
+    """(a session the chain submitted) The pool it was submitted for -- once this session's GPUs have been held to
+    those of every campaign the pool has started a study of (campaign_runner._check_gpus: with `allow-mixed-gpus`
+    off, a session on another GPU type or count is no session of the chain's)."""
+    pool = Pool(pool_root(paths["root"]) / pool_id)
+    for camp_name in dict.fromkeys(entry["campaign"] for entry in load_json(pool.fpath_queue)["studies"]):
+        cr._check_gpus(camp_name)
+    return pool
 
 def main() -> None:
     parser = ArgumentParser(prog="python -m job_chain_runner")

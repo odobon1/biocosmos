@@ -287,7 +287,7 @@ class TrainPipeline:
 
     def _restore_rng(self):
         """Put this rank's RNG states back where the resume checkpoint has them (ArtifactManager.save_rng_states).
-        The checkpoint may be from a run on another number of GPUs (a job chain's sessions need not have the same):
+        The checkpoint may be from a run on another number of GPUs (a campaign resumed under allow-mixed-gpus):
         a rank it holds no state for keeps the state it has, and of the GPU generators it holds -- one per GPU of
         the run that wrote it -- those this run has are restored."""
         rng = ArtifactManager.load_rng_state(self._local_rank)

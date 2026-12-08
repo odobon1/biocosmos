@@ -330,8 +330,10 @@ finish(0)
 '''
 
 # `python -m job_chain_runner` itself (entry.py run <its arguments>: job_chain_runner.main, as the command runs it), over
-# a campaign_runner stubbed the way tests/unit/test_campaign_runner.py stubs it (a minimal frozen snapshot, no config
-# validation, no allocation lookup, a fixed refine selection), with one GPU reported (FAKE_N_GPUS: another number), the
+# a campaign_runner stubbed the way tests/unit/test_campaign_runner.py stubs it (a minimal frozen snapshot -- with the
+# cluster sections of the sandbox's hardware.yaml as they read now: allow-mixed-gpus read live -- no config
+# validation, no allocation lookup, a fixed refine selection), with one GPU reported (FAKE_N_GPUS: another number;
+# FAKE_GPU: its type, when it is not to be the stand-in one), the
 # stand-in driver in place of
 # the real one, and the MAGIC params as <sandbox>/magic.json has them. entry.py prepare <pool id> CAMP STUDY lays a pool out
 # the same way -- its first study CAMP/STUDY -- without becoming a session of it: for the tests that start a pool's
@@ -346,6 +348,7 @@ import campaign_runner as cr
 import job_chain_runner
 import utils.hardware
 from tests.unit.test_campaign_runner import _stub_campaign_config
+from utils.config import CLUSTER_SECTIONS, load_hardware_config_dict
 from utils.job_chain import config, plan
 from utils.job_chain.config import load_pool_config
 from utils.job_chain.worker import Worker
@@ -355,12 +358,21 @@ with open("magic.json") as f:
     for name, value in json.load(f).items():
         patch.setattr(config, name, value)
 _stub_campaign_config(patch)
+stub = cr._load_or_build_campaign_config
+
+def campaign_config(camp_name):
+    cfg_snapshot = stub(camp_name)
+    sections = {section: load_hardware_config_dict()[section] for section in CLUSTER_SECTIONS.values()}
+    return {**cfg_snapshot, "hardware": {**cfg_snapshot["hardware"], **sections}}
+
+patch.setattr(cr, "_load_or_build_campaign_config", campaign_config)
 alloc = {"n_gpus": 1, "n_cpus": 4, "ram": 16}
 patch.setattr(cr, "get_config_train", lambda cfg_dict: None)
 patch.setattr(cr, "get_slurm_alloc", lambda: alloc)
 patch.setattr(utils.hardware, "get_slurm_alloc", lambda: alloc)
 patch.setattr(cr, "pick_best_coords", lambda: {("sp", "cub"): "base", ("hp", "cub"): "base"})
 patch.setattr(torch.cuda, "device_count", lambda: int(os.environ.get("FAKE_N_GPUS", 1)))
+patch.setattr(torch.cuda, "get_device_name", lambda idx: os.environ.get("FAKE_GPU", "gpu-a"))
 if os.environ.get("FAKE_UNKILLABLE"):  # something of the trial outlives every attempt to end it
     patch.setattr(Worker, "_training_gone", lambda self, grace=30.0: False)
 driver = [sys.executable, "fake_driver.py"] if not os.environ.get("REAL_DRIVER") else [sys.executable, "-m", "utils.job_chain.driver"]
@@ -380,7 +392,7 @@ _LIVE = ("PENDING", "RUNNING", "COMPLETING")
 
 class Sandbox:
     """A test-owned checkout to run real worker processes in: its own artifacts/, studies (of the one campaign, CAMP), campaign queue and
-    config/harness/job_chain.yaml (its processes run as PACE ICE; the rest of config/ is the repo's), the stand-in driver and its script, a node-local tmp
+    config/harness/hardware.yaml (its processes run as PACE ICE; the rest of config/ is the repo's), the stand-in driver and its script, a node-local tmp
     dir, and the fake Slurm's clients first on its processes' PATH. utils.paths roots everything at the cwd, so a
     process started here touches nothing outside it."""
 
@@ -393,10 +405,10 @@ class Sandbox:
         for entry in (ROOT / "config").iterdir():
             if entry.name not in ("campaigns", "campaign_queue.yaml", "harness"):
                 (self.dpath / "config" / entry.name).symlink_to(entry)
-        # harness/ is the repo's too, except job_chain.yaml: that one is the sandbox's own (configure)
+        # harness/ is the repo's too, except hardware.yaml: that one is the sandbox's own (configure)
         (self.dpath / "config" / "harness").mkdir()
         for entry in (ROOT / "config" / "harness").iterdir():
-            if entry.name != "job_chain.yaml":
+            if entry.name != "hardware.yaml":
                 (self.dpath / "config" / "harness" / entry.name).symlink_to(entry)
         (self.dpath / "fake_driver.py").write_text(_FAKE_DRIVER)
         (self.dpath / "entry.py").write_text(_ENTRY)
@@ -404,15 +416,18 @@ class Sandbox:
         self.configure(**cfg)
 
     def configure(self, **cfg) -> None:
-        """(Re)write config/harness/job_chain.yaml (make_cfg's test settings, as its pace section: the sandbox's
-        processes run as PACE ICE) and magic.json (the tests' MAGIC params, which
+        """(Re)write config/harness/hardware.yaml (the repo's, with the tests' own pace section: the sandbox's
+        processes run as PACE ICE -- make_cfg's test settings as its job-chain, and allow-mixed-gpus off unless
+        `allow_mixed_gpus` says otherwise) and magic.json (the tests' MAGIC params, which
         entry.py sets in every process started here), with every `cfg` given so far laid over them: a lowercase
         name is a setting, an uppercase one a MAGIC param."""
         import yaml
         from dataclasses import asdict
         self.cfg.update(cfg)
         settings = {name: value for name, value in self.cfg.items() if not name.isupper()}
-        (self.dpath / "config" / "harness" / "job_chain.yaml").write_text(yaml.safe_dump({"pace": yaml_keys(asdict(make_cfg(**settings)))}))
+        section = {"allow-mixed-gpus": settings.pop("allow_mixed_gpus", False), "job-chain": yaml_keys(asdict(make_cfg(**settings)))}
+        hardware = yaml.safe_load((ROOT / "config" / "harness" / "hardware.yaml").read_text())
+        (self.dpath / "config" / "harness" / "hardware.yaml").write_text(yaml.safe_dump({**hardware, "pace": section}))
         (self.dpath / "magic.json").write_text(json.dumps({**MAGIC, **{name: value for name, value in self.cfg.items() if name.isupper()}}))
 
     def queue(self, *camp_names: str) -> None:

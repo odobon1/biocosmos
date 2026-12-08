@@ -1,24 +1,23 @@
 """The job chain's settings and its MAGIC params.
 
-Settings: config/harness/job_chain.yaml, one section per cluster (PoolConfig; see the file for what each one
-means). Read live by the workers, never frozen into a study or a pool. Everything else the chain runs on is a
+Settings: `job-chain` in config/harness/hardware.yaml's per-cluster sections (PoolConfig; see the file for what each
+one means). Read live by the workers, never frozen into a study or a pool. Everything else the chain runs on is a
 MAGIC param: fixed below, not a setting."""
 
 from dataclasses import dataclass
 import yaml
 
-from utils.config import field_kwargs
+from utils.config import CLUSTER_SECTIONS, field_kwargs
 from utils.paths import cluster, paths
 
 
 # ---- MAGIC params: the clusters a chain runs on ----
 
-# Per cluster (utils.paths.cluster): `section`, its section of the settings file, and where a worker job runs and what
-# it is charged to -- `partition`, `account`, `qos`, the same for every worker of a chain: the audited PACE ICE
-# request, and HiPerGator's group allocation.
+# Per cluster (utils.paths.cluster): where a worker job runs and what it is charged to -- `partition`, `account`,
+# `qos`, the same for every worker of a chain: the audited PACE ICE request, and HiPerGator's group allocation.
 CLUSTERS = {
-    "ice-slurm": {"section": "pace", "partition": "ice-gpu", "account": "cs", "qos": "coc-ice"},
-    "hipergator": {"section": "hpg", "partition": "hpg-b200", "account": "arthur.porto", "qos": "arthur.porto"},
+    "ice-slurm": {"partition": "ice-gpu", "account": "cs", "qos": "coc-ice"},
+    "hipergator": {"partition": "hpg-b200", "account": "arthur.porto", "qos": "arthur.porto"},
 }
 
 # ---- MAGIC params: timers (seconds) ----
@@ -79,5 +78,5 @@ class PoolConfig:
 
 
 def load_pool_config() -> PoolConfig:
-    with open(paths["config"] / "harness" / "job_chain.yaml") as f:
-        return PoolConfig(**field_kwargs(yaml.safe_load(f)[CLUSTERS[cluster]["section"]]))
+    with open(paths["config"] / "harness" / "hardware.yaml") as f:
+        return PoolConfig(**field_kwargs(yaml.safe_load(f)[CLUSTER_SECTIONS[cluster]]["job-chain"]))

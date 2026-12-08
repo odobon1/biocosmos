@@ -22,7 +22,7 @@ if sys.platform == "win32":
 import campaign_runner as cr
 import utils.hardware
 from tests.unit.job_chain_fakes import CAMP, FakeSlurm, age_heartbeat, ident, magic, make_pool, set_state
-from tests.unit.test_campaign_runner import _set_allow_commit_change, _stub_campaign_config
+from tests.unit.test_campaign_runner import _set_allow_commit_change, _set_allow_mixed_gpus, _set_gpus, _stub_campaign_config
 from utils.config import yaml_keys
 from utils.job_chain import plan, queue
 from utils.job_chain.queue import Trial
@@ -352,7 +352,7 @@ def test_a_recoverer_dying_at_any_point_leaves_one_owner_and_a_recoverable_trial
 @pytest.fixture
 def study(tmp_path, monkeypatch):
     """campaign_runner pointed at a test-owned tree (artifacts/, config/campaigns/), its frozen snapshot, config
-    validation, allocation lookup and refine selection stubbed as tests/unit/test_campaign_runner.py stubs them.
+    validation, allocation lookup, GPU type and refine selection stubbed as tests/unit/test_campaign_runner.py stubs them.
     Returns write(name, **spec): save config/campaigns/CAMP/STUDY.yaml, the study `name` of the campaign CAMP."""
     monkeypatch.setattr(cr, "SEED0", 42)
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path / "artifacts", "config": tmp_path / "config", "imgs": {},
@@ -364,6 +364,7 @@ def study(tmp_path, monkeypatch):
     monkeypatch.setattr(cr, "get_config_train", lambda cfg_dict: None)
     monkeypatch.setattr(cr, "get_slurm_alloc", lambda: alloc)
     monkeypatch.setattr(utils.hardware, "get_slurm_alloc", lambda: alloc)
+    monkeypatch.setattr(cr.torch.cuda, "get_device_name", lambda idx: "gpu-a")
     monkeypatch.setattr(cr, "pick_best_coords", lambda: {("sp", "cub"): "base", ("hp", "cub"): "base"})
     plan._defn.cache_clear()
 
@@ -529,22 +530,61 @@ def test_what_a_pool_left_unfinished_is_the_next_pools_to_finish(study) -> None:
     plan.advance(pool_2, queue.view(pool_2))
     assert queue.view(pool_2).claimable() == left and queue.read_state(pool_2, done)["status"] == "complete"
 
-def test_a_chain_takes_up_a_study_an_earlier_chain_launched_on_another_gpu_count(study, monkeypatch) -> None:
+def test_a_chain_takes_up_a_campaign_run_on_other_gpus_only_with_allow_mixed_gpus(study, monkeypatch, capsys) -> None:
     study("camp", n_trials_screen=2)  # four trials
-    monkeypatch.setattr(cr.torch.cuda, "device_count", lambda: 2)
-    pool = plan.prepare("p1", CAMP, "camp", budget=8, job="1")  # a chain started in a 2-GPU allocation
-    plan.advance(pool, queue.view(pool))  # ...launches the screening phase: recorded at 2 GPUs
-    fpath_meta = cr._dpath_phase(CAMP, "camp", "screen") / "phase_metadata.json"
-    assert json.loads(fpath_meta.read_text())["n_gpus"] == 2
+    _set_gpus(monkeypatch, "gpu-a", 2)
+    pool = plan.prepare("p1", CAMP, "camp", budget=8, job="1")  # a chain started in an allocation of 2 x gpu-a
+    plan.advance(pool, queue.view(pool))  # ...launches the screening phase
+    on_record = lambda: [json.loads(fpath.read_text())["gpus"] for fpath in (
+        cr._dpath_campaign(CAMP) / "camp_metadata.json", cr._dpath_study(CAMP, "camp") / "study_metadata.json",
+        cr._dpath_phase(CAMP, "camp", "screen") / "phase_metadata.json")]
+    assert on_record() == [[["gpu-a", 2]]] * 3
     done, *left = queue.view(pool).claimable()
     _run(pool, done)
 
-    # a chain's sessions need not have the same number of GPUs: one started on a single GPU plans that phase again
-    # and has what is left of it to run; the phase's record stays its first launch's
-    monkeypatch.setattr(cr.torch.cuda, "device_count", lambda: 1)
+    # the campaign is held to those GPUs (campaign_runner._check_gpus) -- by a chain too: one started on others, be it
+    # another count or another type, is refused before a pool is made for it
+    _set_allow_mixed_gpus(monkeypatch, False)
+    for gpu, n_gpus in (("gpu-a", 1), ("gpu-b", 2)):
+        _set_gpus(monkeypatch, gpu, n_gpus)
+        with pytest.raises(SystemExit, match=f"campaign '{CAMP}' has run on 2 x gpu-a, and this session has {n_gpus} x {gpu}"):
+            plan.prepare("p2", CAMP, "camp", budget=8, job="2")
+    assert not (cr.paths["root"] / "_job_chain" / "p2").exists() and on_record() == [[["gpu-a", 2]]] * 3
+
+    # with allow-mixed-gpus on it takes the study up: it plans that phase again and has what is left of it to run, and
+    # its GPUs go on the campaign's record, the study's and the phase's, next to the first chain's -- the start says so
+    _set_allow_mixed_gpus(monkeypatch, True)
+    _set_gpus(monkeypatch, "gpu-b", 1)
+    capsys.readouterr()
     pool_2 = plan.prepare("p2", CAMP, "camp", budget=8, job="2")
+    assert capsys.readouterr().out.count(f"campaign '{CAMP}' has run on 2 x gpu-a, and this session has 1 x gpu-b: they go on "
+                                         f"its record with the launch of '{CAMP}/camp' (allow-mixed-gpus)") == 1
     assert plan.advance(pool_2, queue.view(pool_2)) is True
-    assert queue.view(pool_2).claimable() == left and json.loads(fpath_meta.read_text())["n_gpus"] == 2
+    assert queue.view(pool_2).claimable() == left and on_record() == [[["gpu-a", 2], ["gpu-b", 1]]] * 3
+
+def test_a_study_of_a_campaign_run_on_other_gpus_is_an_entry_that_cant_be_started(study, monkeypatch, capsys) -> None:
+    # a study the running chain gets to, of a campaign held to other GPUs than the session's that would start it (a
+    # session that joined while allow-mixed-gpus was on, say): reported once, with nothing of the study written
+    study("a")
+    study("b")
+    _queue(CAMP)
+    _set_gpus(monkeypatch, "gpu-a", 1)
+    pool = plan.prepare("p1", CAMP, "a", budget=8, job="1")
+    plan.advance(pool, queue.view(pool))
+    for trial in queue.view(pool).claimable():
+        queue.claim(pool, trial, ident("1"))  # a's work is all in a session's hands: b's turn
+    capsys.readouterr()
+
+    _set_allow_mixed_gpus(monkeypatch, False)
+    _set_gpus(monkeypatch, "gpu-b", 1)
+    assert plan.advance(pool, queue.view(pool)) is True  # set aside, on record
+    q = json.loads(pool.fpath_queue.read_text())
+    assert q["rejected"] == [CAMP, "b", plan._read_camp(CAMP)] and [entry["study"] for entry in q["studies"]] == ["a"]
+    out = capsys.readouterr().out
+    assert out.count(f"campaign queue entry '{CAMP}/b' can't be started") == 1
+    assert f"campaign '{CAMP}' has run on 1 x gpu-a, and this session has 1 x gpu-b" in out
+    assert plan.advance(pool, queue.view(pool)) is False and capsys.readouterr().out == ""
+    assert not cr._dpath_study(CAMP, "b").exists()
 
 def test_a_study_belongs_to_the_runner_that_started_it(study, monkeypatch) -> None:
     study("chained")
@@ -1089,7 +1129,7 @@ def test_two_studies_of_one_campaign_share_a_pool_and_their_campaigns_metadata(s
         dpath_study = dpath_camp / "_study" / name
         assert json.loads((dpath_study / "study_metadata.json").read_text())["runner"] == "job_chain_runner"
         assert (dpath_study / "_phase" / "screen" / "phase_metadata.json").exists() and not (dpath_study / "camp_metadata.json").exists()
-    assert sorted(json.loads(camp_metadata)) == ["commit", "datetime_last_seen", "datetime_start"]
+    assert sorted(json.loads(camp_metadata)) == ["commit", "datetime_last_seen", "datetime_start", "gpus"]
     assert (dpath_camp / "camp_metadata.json").read_text() == camp_metadata
 
 def test_a_campaign_is_not_taken_up_under_another_commit(study, monkeypatch, capsys) -> None:

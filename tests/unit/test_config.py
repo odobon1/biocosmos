@@ -1,6 +1,7 @@
 import pytest
 
 from utils import config
+from utils.utils import save_json
 from utils.config import StudyConfig, GenSplitConfig, ManifoldVizConfig, StatsConfig, TrainConfig
 from utils.config import apply_overrides
 from utils.config import field_kwargs, yaml_keys
@@ -1510,7 +1511,7 @@ def test_load_camp_baseline_overrides_reads_the_campaigns_list_as_a_studys(tmp_p
 
 def _snapshot(dev: bool = False) -> dict:
     """A stand-in frozen config snapshot: `train`, and one section per other config file -- model_specific's and
-    dev's keys dot-paths of their own, as in the files -- with no baseline overrides on record."""
+    dev's keys dot-paths of their own, as in the files -- with no baseline overrides on record, and no live params."""
     return {
         "train": {"general": {"n-epochs": 1, "batch-size": 2}, "opt": {"wd": 0.1, "beta2": 0.9}, "lr": {"warmup": 0.1}, "split": {"split": "s"},
                   "operational": {"dev": dev}},
@@ -1522,6 +1523,7 @@ def _snapshot(dev: bool = False) -> dict:
         "dataset_specific": {"cub": {"general.n-epochs": 100}},
         "dev": {"general.batch-size": 3, "lr.warmup": 0.0},
         "baseline_overrides": {},
+        "live": {},
     }
 
 
@@ -1547,6 +1549,7 @@ def test_apply_baseline_overrides_sets_each_key_in_the_section_it_addresses() ->
         "dataset_specific": {"cub": {"general.n-epochs": 7}},
         "dev": {"general.batch-size": 3, "lr.warmup": 0.5},
         "baseline_overrides": overrides,
+        "live": {},
     }
     assert snapshot == _snapshot()
     assert config.apply_baseline_overrides(snapshot, {"hardware.mixed-prec": False})["hardware"]["mixed-prec"] is False  # the stem, as the alias
@@ -1593,6 +1596,87 @@ def test_apply_baseline_overrides_leaves_the_dev_overrides_on_top() -> None:
 
     with pytest.raises(ValueError, match="operational.dev can't be switched off by a baseline override"):
         config.apply_baseline_overrides(_snapshot(dev=True), {"operational.dev": False})
+
+
+def _live_snapshot(*live_params: str) -> dict:
+    """The stand-in snapshot with `live_params` its live params, at the values it holds."""
+    snapshot = _snapshot()
+    return {**snapshot, "live": config.live_group(snapshot, list(live_params))}
+
+
+def test_live_group_holds_the_listed_params_at_their_file_values() -> None:
+    # config/harness/live.yaml lists params as dot-paths written the way an override key is: the live group holds
+    # each at the value its config file has, nested as the snapshot's sections are -- a field of general.yaml or its
+    # sibling files under `train`, any other file's under its own section, a dot-path that names a section standing
+    # for every param under it. A path that addresses no config field raises
+    sections = _snapshot()
+    group = config.live_group(sections, ["general.n-epochs", "hw.mixed-prec", "reporting.eval", "model_specific.clip.opt.wd", "lr"])
+
+    assert group == {"train": {"general": {"n-epochs": 1}, "lr": {"warmup": 0.1}}, "hardware": {"mixed-prec": True},
+                     "reporting": {"eval": {"joint": False}}, "model_specific": {"clip": {"opt.wd": 0.2}}}
+    assert config.live_group(sections, []) == {} and sections == _snapshot()
+    for key in ("hw.mixed-precision", "n-epochs", "live.train"):
+        with pytest.raises(ValueError, match=f"Unknown live param '{key}'"):
+            config.live_group(sections, [key])
+
+
+def test_a_snapshot_is_held_on_disk_as_its_frozen_and_its_live_params(tmp_path) -> None:
+    # on disk a snapshot is {frozen, live}: every param in exactly one of the two groups, both nested as the
+    # sections are -- and read back it is one config again, the live params in their places, with the live group
+    # alongside to say which they are
+    snapshot = _live_snapshot("general.n-epochs", "hw.mixed-prec", "reporting.eval")
+
+    on_disk = config.split_snapshot(snapshot)
+
+    assert list(on_disk) == ["frozen", "live"]
+    assert on_disk["live"] == {"train": {"general": {"n-epochs": 1}}, "hardware": {"mixed-prec": True}, "reporting": {"eval": {"joint": False}}}
+    assert on_disk["frozen"]["train"]["general"] == {"batch-size": 2} and on_disk["frozen"]["hardware"] == {"act-chkpt": True}
+    assert on_disk["frozen"]["reporting"] == {"logging": True, "eval": {}} and "live" not in on_disk["frozen"]
+    assert on_disk["frozen"]["htargs"] == snapshot["htargs"]  # a section with no live param is frozen whole
+    save_json(on_disk, tmp_path / "snapshot.json")
+    assert config.load_snapshot(tmp_path / "snapshot.json") == snapshot
+
+
+def test_reread_live_takes_the_live_params_as_their_files_read_now() -> None:
+    # the live params are re-read off the config files that hold them; the frozen ones are not, whatever those
+    # files read by now. Nothing to take up when none of them reads differently, and a live param its file no
+    # longer declares raises: the caller keeps the values in force
+    snapshot = _live_snapshot("general.n-epochs", "hw.mixed-prec")
+    files = {"train": {"general": {"n-epochs": 7, "batch-size": 64}}, "hardware": {"mixed-prec": True, "act-chkpt": False}}
+
+    out = config.reread_live(snapshot, files)
+
+    assert out["train"]["general"] == {"n-epochs": 7, "batch-size": 2} and out["hardware"] == {"mixed-prec": True, "act-chkpt": True}
+    assert out["live"] == {"train": {"general": {"n-epochs": 7}}, "hardware": {"mixed-prec": True}}
+    assert snapshot == _live_snapshot("general.n-epochs", "hw.mixed-prec")  # a new snapshot: the one handed in is left as it was
+    assert config.reread_live(out, files) is None
+    with pytest.raises(KeyError):
+        config.reread_live(snapshot, {"train": {"general": {"batch-size": 64}}, "hardware": files["hardware"]})
+
+
+def test_apply_baseline_overrides_refuses_a_live_param() -> None:
+    # a live param's value is its config file's, re-read as the campaign runs: a baseline override would be undone
+    # by the next re-read, so one that sets a live param -- the param itself, one under a live section, or a
+    # section that holds one -- is refused. The frozen params are overridden as ever, and the live group goes
+    # through as it is: a study's snapshot has its campaign's live params
+    snapshot = _live_snapshot("general.n-epochs", "reporting.eval")
+    for key in ("general.n-epochs", "reporting.eval.joint", "reporting.eval", "general"):
+        with pytest.raises(ValueError, match=f"baseline override '{key}' sets a live param"):
+            config.apply_baseline_overrides(snapshot, {key: 0})
+
+    out = config.apply_baseline_overrides(snapshot, {"general.batch-size": 8, "reporting.logging": False})
+    assert out["train"]["general"] == {"n-epochs": 1, "batch-size": 8} and out["reporting"] == {"logging": False, "eval": {"joint": False}}
+    assert out["live"] == snapshot["live"]
+
+
+def test_without_live_drops_the_live_params_a_config_has() -> None:
+    # two configs are compared less their live params (a coord's config.json: utils.train.ArtifactManager.save_metadata_coord):
+    # the live group's params are dropped where the config has them, and it is no matter where it doesn't
+    live = {"general": {"n-epochs": 1}, "hw": {"mixed-prec": True}, "lr": {"warmup": 0.1}}
+    cfg_dict = {"general": {"n-epochs": 9, "batch-size": 2}, "hw": {"mixed-prec": False}, "opt": {"wd": 0.1}}
+
+    assert config.without_live(cfg_dict, live) == {"general": {"batch-size": 2}, "hw": {}, "opt": {"wd": 0.1}}
+    assert cfg_dict["general"] == {"n-epochs": 9, "batch-size": 2}  # a copy
 
 
 def test_apply_overrides_reaches_a_field_whose_own_name_is_a_dot_path() -> None:

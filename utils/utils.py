@@ -4,6 +4,7 @@ from pathlib import Path
 import platform
 import random
 import os
+import subprocess
 import numpy as np
 import torch
 import json
@@ -29,9 +30,22 @@ def seed_libs(seed, seed_torch=True):
 TZ_CENTRAL = ZoneInfo("America/Chicago")  # every wall-clock stamp the code writes is US Central time: CST / CDT as daylight saving has it
 
 def central_now():
-    """The Central-time stamp the metadata files carry as datetime_start / datetime_last_seen: ISO 8601 with the
-    offset in force (2026-11-29T16:05:00-06:00 under CST, -05:00 under CDT)."""
-    return datetime.now(TZ_CENTRAL).isoformat(timespec="seconds")
+    """The Central-time stamp the metadata files carry as datetime_start / datetime_last_seen: the wall clock, to
+    the second, marked CT (2026-11-29 16:05:00 CT) -- CST or CDT as daylight saving has it, which the stamp does
+    not say."""
+    return datetime.now(TZ_CENTRAL).strftime("%Y-%m-%d %H:%M:%S CT")
+
+def commit_hash() -> str:
+    """HEAD commit hash of the repo this code lives in: the commit each level of a campaign's tree records as the
+    one it last ran at (camp_metadata.json, study_metadata.json, phase_metadata.json, trial_metadata.json), and
+    a campaign is held to (campaign_runner._check_commit)."""
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=Path(__file__).parent,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
 
 def tmp_fpath(fpath):
     """The sibling temp path an atomic write of `fpath` goes through (atomic_write): named by node + pid, so no two

@@ -40,7 +40,7 @@ snapshot    use each study's frozen config snapshot (artifacts/CAMP/_study/STUDY
 from pathlib import Path
 import sys
 
-from utils.config import load_manifold_viz_config_dict
+from utils.config import load_manifold_viz_config_dict, load_snapshot
 from utils.manifold_viz import (compute_umap_eval, compute_umap_projections, compute_umap_pooled, render_eval,
                              render_evolution, render_test_eval, VizContext, _eval_marks, _ordered_eval_dirs)
 from utils.report import coord_complete, update_best_coord, update_test_best_coord
@@ -80,7 +80,7 @@ def render_test_trial(dpath_trial, cfg_manifold_viz=None):
     dpath_phase = dpath_trial.parents[7]
     # the split from the study's frozen config snapshot: the coord's config.json copy prunes split.split (an inert
     # param there, train.ArtifactManager.save_metadata_coord), and its chkpt_stop names the eval in the titles
-    split = load_json(dpath_phase.parents[1] / "study_baseline_config.json")["train"]["split"]["split"]  # STUDY/_phase/PHASE
+    split = load_snapshot(dpath_phase.parents[1] / "study_baseline_config.json")["train"]["split"]["split"]  # STUDY/_phase/PHASE
     chkpt_stop = load_json(dpath_trial.parents[1] / "config.json")["chkpt-stop"]
     viz_context = VizContext(
         arm=dpath_trial.parents[3].name,
@@ -228,7 +228,7 @@ def main():
     def cfg_manifold_viz(study_name):  # `snapshot`: the study's frozen manifold-viz config
         if "snapshot" not in flags:
             return None
-        return load_json(paths["artifacts"] / camp_name / "_study" / study_name / "study_baseline_config.json")["manifold_viz"]
+        return load_snapshot(paths["artifacts"] / camp_name / "_study" / study_name / "study_baseline_config.json")["manifold_viz"]
 
     if len(parts) == 1:  # a bare name: the whole campaign
         for study_name in _study_names(camp_name):

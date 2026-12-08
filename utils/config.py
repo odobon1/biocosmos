@@ -5,7 +5,7 @@ import math
 import yaml
 from decimal import Decimal
 
-from utils.utils import load_split
+from utils.utils import load_json, load_split
 from utils.paths import paths
 from utils.hardware import compute_dataloader_workers_prefetch
 
@@ -184,6 +184,12 @@ def inject_snapshots(cfg_dict: dict, cfg_snapshot: dict) -> None:
     # already, and carried along so that they are checked for inert ones with the arm's and the coord's
     # (get_config_train)
     cfg_dict["baseline-overrides"] = cfg_snapshot["baseline_overrides"]
+    # the snapshot's live params, laid out as the trial's config is -- `train`'s at the root, a sibling's under the
+    # key it is injected under above: the ones a coord's config.json is not held to (TrainConfig.live)
+    live = cfg_snapshot["live"]
+    cfg_dict["live"] = {**live.get("train", {}),
+                        **{key: live[stem] for stem, key in (("hardware", "hw"), ("htargs", "ht"), ("manifold_viz", "manifold-viz"))
+                           if stem in live}}
 
 
 # OpenCLIP's default train preprocessor (open_clip.transform.AugmentationCfg: scale (0.9, 1.0), every
@@ -256,10 +262,11 @@ class TrainConfig:
     # config the trial trains under -> self.aug_cfg
     split: dict  # split.yaml: {split, train-pt}
     model: dict  # model.yaml: {arch, dropout, freeze}
-    operational: dict  # operational.yaml: {dev, kill-thresh, del-base-eval-cache} -- dev {true, false}, (true) lay
+    operational: dict  # operational.yaml: {dev, kill-thresh, del-base-eval-cache, allow-commit-change} -- dev {true, false}, (true) lay
     # config/train/dev.yaml's overrides over the config and force the dev split; kill-thresh {null, (0.0, 1.0)}, the fraction of
     # the run at which a trial that has not beaten its base eval is killed; del-base-eval-cache {null, campaign, trial}, when the
-    # campaign runner deletes base_eval_cache/
+    # campaign runner deletes base_eval_cache/; allow-commit-change {true, false}, whether the runners resume a campaign
+    # under another commit than the one it runs at (campaign_runner._check_commit)
     opt: dict  # optimizer.yaml
     lr: dict  # lr_schedule.yaml
     loss: dict
@@ -277,6 +284,7 @@ class TrainConfig:
     # all and delivers the base weights (train.py's _deliver_base_model)
 
     hw: dict = field(default_factory=dict)  # hardware.yaml contents; study trials freeze it into the baseline, otherwise loaded live (converted to HardwareConfig in __post_init__)
+    live: dict = field(default_factory=dict)  # study trials: the params of this config that are LIVE -- the snapshot's `live` group, laid out as this config is (inject_snapshots) -- which may read differently from one trial of a coord to the next
 
     def __post_init__(self):
 
@@ -670,8 +678,8 @@ def apply_dev_overrides(cfg_dict: dict, dev_config: dict | None = None) -> dict:
     cfg_dict["split"]["split"] = "dev"  # forced after the overrides: a dev run always uses the dev split
     return cfg_dict
 
-def _set_by_dot_path(cfg_dict: dict, key_path: str, value) -> None:
-    """Overwrite an existing config field addressed by dot-path.
+def _field_path(cfg_dict: dict, key_path: str, what: str = "override key") -> list[str]:
+    """The declared config field a dot-path addresses, as the keys that lead to it from `cfg_dict`.
 
     Every segment must already be declared: overrides replace declared fields, never create them.
     A typo'd or stale key (a renamed param still swept in a study's `ablation-arms` / `hpo-coords`)
@@ -680,25 +688,34 @@ def _set_by_dot_path(cfg_dict: dict, key_path: str, value) -> None:
     (canonical_key_path), so a sibling file's fields are reachable under its stem or its alias alike.
     A field's own name may hold dots -- model_specific.yaml's and dev.yaml's keys are dot-paths themselves, so
     model_specific.clip.opt.wd names the field `opt.wd` under `clip` -- so each step takes the longest run of
-    segments that names a declared field.
+    segments that names a declared field. `what`: what the dot-path is, for the error (a live param's:
+    live_group).
     """
     keys = [key for key in canonical_key_path(key_path).split(".") if key]
     if not keys:
-        raise ValueError(f"Invalid dot-style override key: '{key_path}'")
+        raise ValueError(f"Invalid dot-style {what}: '{key_path}'")
 
-    cursor, depth = cfg_dict, 0
-    while True:
+    path, cursor, depth = [], cfg_dict, 0
+    while depth < len(keys):
         ends = [end for end in range(len(keys), depth, -1)
                 if isinstance(cursor, dict) and ".".join(keys[depth:end]) in cursor]
         if not ends:
             raise ValueError(
-                f"Unknown override key '{key_path}': '{'.'.join(keys[:depth + 1])}' is not a config field."
+                f"Unknown {what} '{key_path}': '{'.'.join(keys[:depth + 1])}' is not a config field."
             )
         key, depth = ".".join(keys[depth:ends[0]]), ends[0]
-        if depth == len(keys):
-            cursor[key] = deepcopy(value)
-            return
+        path.append(key)
         cursor = cursor[key]
+    return path
+
+def _set_by_dot_path(cfg_dict: dict, key_path: str, value) -> None:
+    """Overwrite an existing config field addressed by dot-path (_field_path: every segment must already be
+    declared)."""
+    *parents, key = _field_path(cfg_dict, key_path)
+    cursor = cfg_dict
+    for parent in parents:
+        cursor = cursor[parent]
+    cursor[key] = deepcopy(value)
 
 def apply_overrides(cfg_dict: dict, overrides: dict | None) -> dict:
     if not overrides:
@@ -723,12 +740,18 @@ def apply_baseline_overrides(cfg_snapshot: dict, overrides: dict) -> dict:
     dev.yaml's overrides are then folded into `train` afresh: every trial's config has them laid over it
     (get_config_train), so with `operational.dev` on they hold against a baseline override here as there. They
     can't be folded out again, so a set that switches `operational.dev` off over a snapshot that has it on is
-    refused."""
+    refused.
+    A LIVE param (the snapshot's `live` group: live_group) is no baseline override's to set -- it is whatever its
+    config file reads at each trial's launch, for every campaign alike -- so a key that addresses one is refused;
+    and the live params leave here as they came, dev.yaml's overrides not folded into them."""
     cfg_snapshot = deepcopy(cfg_snapshot)
     dev_folded = cfg_snapshot["train"]["operational"]["dev"]
-    siblings = {cfg_key(stem): stem for stem in cfg_snapshot if stem not in ("train", "baseline_overrides")}
+    siblings = {cfg_key(stem): stem for stem in cfg_snapshot if stem not in ("train", "baseline_overrides", "live")}
     cfg_dict = {**cfg_snapshot["train"], **{key: cfg_snapshot[stem] for key, stem in siblings.items()}}
     for key_path, value in overrides.items():
+        if _in_live(cfg_snapshot["live"], _snapshot_path(cfg_snapshot, key_path)):
+            raise ValueError(f"baseline override '{key_path}' sets a live param (config/harness/live.yaml): a live param "
+                             f"is read off its config file at every trial's launch, and takes no baseline override")
         _set_by_dot_path(cfg_dict, key_path, value)
     for key, stem in siblings.items():
         cfg_snapshot[stem] = cfg_dict.pop(key)
@@ -737,6 +760,119 @@ def apply_baseline_overrides(cfg_snapshot: dict, overrides: dict) -> dict:
                          "already folded into the config it is laid over")
     cfg_snapshot["train"] = apply_dev_overrides(cfg_dict, cfg_snapshot["dev"])
     cfg_snapshot["baseline_overrides"] = {**cfg_snapshot["baseline_overrides"], **overrides}
+    _lay(cfg_snapshot, cfg_snapshot["live"])
+    return cfg_snapshot
+
+
+# ---- frozen / live: the two groups of a config snapshot ----
+#
+# A campaign's config snapshot (artifacts/CAMP/camp_baseline_config.json; a study's, study_baseline_config.json, is
+# cut from it) holds every config param in ONE of two groups, each nested as the snapshot's sections are
+# ({train, hardware, manifold_viz, ...}: campaign_runner._load_or_build_campaign_config):
+#
+#     {"frozen": {"train": {...}, "hardware": {...}, ..., "aliases": {...}, "baseline_overrides": {...}},
+#      "live":   {"train": {"operational": {"allow-commit-change": false}}}}
+#
+# frozen: fixed at the campaign's first launch -- an edit of the config files never reaches it. live: the params
+# config/harness/live.yaml listed at that launch (load_live_params) -- re-read off the config files before every
+# trial (campaign_runner._refresh_live), the group on disk rewritten whenever one reads differently, so the file
+# always shows the config in force. Which params are live is itself fixed at the campaign's first launch: the
+# snapshot's own split, param by param (a listed section: every param it then held), is the campaign's, whatever
+# live.yaml reads later.
+# In memory a snapshot is ONE config -- the sections whole, live params in their places -- with the live group kept
+# beside them under `live` (load_snapshot); split_snapshot is its form on disk.
+
+def load_live_params() -> list[str]:
+    """config/harness/live.yaml's `live` list (a blank list parses to None -> []): the params a campaign launched
+    now reads live, as dot-paths written the way an override key is."""
+    with open(paths["config"] / "harness" / "live.yaml") as f:
+        return yaml.safe_load(f)["live"] or []
+
+def _snapshot_path(cfg_snapshot: dict, key_path: str, what: str = "override key") -> list[str]:
+    """Where the config field a dot-path addresses sits in a snapshot: the keys that lead to it, its section's stem
+    first -- `train` for a field of the training config's files, a sibling section for one addressed under that
+    section's cfg key (_field_path)."""
+    siblings = {cfg_key(stem): stem for stem in cfg_snapshot if stem not in ("train", "baseline_overrides", "live")}
+    path = _field_path({**cfg_snapshot["train"], **{key: cfg_snapshot[stem] for key, stem in siblings.items()}}, key_path, what)
+    return ["train", *path] if path[0] in cfg_snapshot["train"] else [siblings[path[0]], *path[1:]]
+
+def live_group(sections: dict, live_params: list[str]) -> dict:
+    """The `live` group of a snapshot built from `sections` -- the config files as read, each whole under its stem:
+    the params `live_params` names (load_live_params), each with its value there, nested as the sections are. A
+    dot-path that names a section rather than a param stands for every param under it."""
+    group = {}
+    for key_path in live_params:
+        *parents, key = _snapshot_path(sections, key_path, "live param")
+        cursor, section = group, sections
+        for parent in parents:
+            cursor, section = cursor.setdefault(parent, {}), section[parent]
+        cursor[key] = deepcopy(section[key])
+    return group
+
+def _in_live(live: dict, path: list[str]) -> bool:
+    """Whether the snapshot position `path` (_snapshot_path) is a live param, lies under one or holds one."""
+    for key in path:
+        if key not in live:
+            return False
+        live = live[key]
+        if not (isinstance(live, dict) and live):
+            return True
+    return True
+
+def _pick(tree: dict, shape: dict) -> dict:
+    """`tree`'s values at the positions `shape` -- a live group -- holds a param at."""
+    return {key: _pick(tree[key], sub) if isinstance(sub, dict) and sub else deepcopy(tree[key])
+            for key, sub in shape.items()}
+
+def _lay(tree: dict, group: dict) -> None:
+    """Put a live group's params in their places in `tree`, in place."""
+    for key, sub in group.items():
+        if isinstance(sub, dict) and sub:
+            if not isinstance(tree.get(key), dict):
+                tree[key] = {}
+            _lay(tree[key], sub)
+        else:
+            tree[key] = deepcopy(sub)
+
+def without_live(tree: dict, live: dict) -> dict:
+    """A copy of `tree` less the params the live group `live` holds (those of them `tree` has)."""
+    tree = deepcopy(tree)
+    def drop(tree, shape):
+        for key, sub in shape.items():
+            if key in tree:
+                if isinstance(sub, dict) and sub and isinstance(tree[key], dict):
+                    drop(tree[key], sub)
+                else:
+                    del tree[key]
+    drop(tree, live)
+    return tree
+
+def split_snapshot(cfg_snapshot: dict) -> dict:
+    """A config snapshot as it is held on disk: {frozen: its sections less the live params, live: its live group}."""
+    live = cfg_snapshot["live"]
+    return {"frozen": without_live({stem: section for stem, section in cfg_snapshot.items() if stem != "live"}, live),
+            "live": live}
+
+def load_snapshot(fpath) -> dict:
+    """A config snapshot off disk (a campaign's camp_baseline_config.json, a study's study_baseline_config.json) as
+    ONE config: its frozen group with its live group's params back in their places -- as they were last re-read
+    (campaign_runner._refresh_live): the config in force -- and the live group itself under `live`. The alias
+    tables are as on disk (thaw_aliases)."""
+    on_disk = load_json(fpath)
+    cfg_snapshot = on_disk["frozen"]
+    _lay(cfg_snapshot, on_disk["live"])
+    return {**cfg_snapshot, "live": on_disk["live"]}
+
+def reread_live(cfg_snapshot: dict, sections: dict) -> dict | None:
+    """`cfg_snapshot` with its live params as `sections` -- the config files holding them, as they read now -- have
+    them: a new snapshot, or None when none of them reads differently. A live param its file no longer declares
+    raises (KeyError)."""
+    live = _pick(sections, cfg_snapshot["live"])
+    if live == cfg_snapshot["live"]:
+        return None
+    cfg_snapshot = deepcopy(cfg_snapshot)
+    _lay(cfg_snapshot, live)
+    cfg_snapshot["live"] = live
     return cfg_snapshot
 
 def load_train_config_dict() -> dict:

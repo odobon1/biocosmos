@@ -33,7 +33,7 @@ import torch.distributed as dist
 
 from campaign_runner import _build_trial_cfg_dict
 from tools.regen_manifold_viz import render_test_trial
-from utils.config import eval_groups, get_config_stats, get_config_train, group_path
+from utils.config import eval_groups, get_config_stats, get_config_train, group_path, load_snapshot
 from utils.data import stage_img_cache
 from utils.ddp import setup_ddp, cleanup_ddp, rank0
 from utils.eval import EvaluationPipeline
@@ -64,7 +64,7 @@ def _plan(camp_name, study_name):
             f"{dpath_trainval} does not exist -- test evaluates the trainval phase's saved models; run the "
             f"study through its trainval phase first (study config trainval: true)."
         )
-    cfg_snapshot = load_json(_dpath_study(camp_name, study_name) / "study_baseline_config.json")
+    cfg_snapshot = load_snapshot(_dpath_study(camp_name, study_name) / "study_baseline_config.json")
     metadata = load_json(dpath_trainval / "phase_metadata.json")
     combos = [(dataset, arm, coord)
               for dataset, arms in metadata["matrix"].items()

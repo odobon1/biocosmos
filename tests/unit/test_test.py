@@ -8,7 +8,7 @@ from utils.config import group_path
 
 def _write_trainval(dpath_trainval, metadata) -> None:
     dpath_trainval.mkdir(parents=True)
-    (dpath_trainval.parents[1] / "study_baseline_config.json").write_text(json.dumps({"train": {}}))  # the study's: STUDY/_phase/trainval
+    (dpath_trainval.parents[1] / "study_baseline_config.json").write_text(json.dumps({"frozen": {"train": {"kept": 1}}, "live": {"train": {"re-read": 2}}}))  # the study's: STUDY/_phase/trainval
     (dpath_trainval / "phase_metadata.json").write_text(json.dumps(metadata))
 
 
@@ -31,7 +31,7 @@ def test_plan_combos_follow_the_matrix_in_study_order(tmp_path, monkeypatch) -> 
 
     cfg_snapshot, metadata_out, combos = test_script._plan("camp", "study")
 
-    assert cfg_snapshot == {"train": {}}
+    assert cfg_snapshot == {"train": {"kept": 1, "re-read": 2}, "live": {"train": {"re-read": 2}}}  # the study's snapshot as one config: its frozen params and its live ones, as last re-read
     assert metadata_out["seeds"] == [42, 43]
     assert combos == [("cub", "a1", "c1"), ("cub", "a2", "c2"),
                       ("leps", "a1", "c1"), ("leps", "a1", "c3"), ("leps", "a2", "c2")]

@@ -61,7 +61,12 @@ from utils.config import (
     load_hardware_config_dict, 
     load_reporting_config_dict, 
     load_dev_config_dict, 
-    load_htargs_config_dict
+    load_htargs_config_dict,
+    live_group,
+    load_live_params,
+    load_snapshot,
+    reread_live,
+    split_snapshot,
 )
 from utils.data import stage_img_cache
 from utils.hardware import get_slurm_alloc
@@ -75,7 +80,7 @@ from utils.report import (
     pick_best_coords,
 )
 from utils.train import ArtifactManager, ENV_SESSION, dpath_eval_seq, dpath_viz_cache
-from utils.utils import atomic_write, dir_lock, load_pickle, save_pickle, save_json, load_json, update_json, central_now, TZ_CENTRAL
+from utils.utils import atomic_write, dir_lock, load_pickle, save_pickle, save_json, load_json, update_json, central_now, commit_hash, TZ_CENTRAL
 from utils import chkpt, stop
 from utils.paths import paths
 from utils.log import PrintLog
@@ -251,27 +256,22 @@ def _dpath_trial(dpath_phase: Path, dataset: str, arm: str, coord: str, seed: in
     (SEED0 -> 1, SEED0 + 1 -> 2, ...)."""
     return _dpath_coord(dpath_phase, dataset, arm, coord) / "_trial" / str(seed - SEED0 + 1)
 
-def _get_commit_hash() -> str:
-    """HEAD commit hash of the repo this runner lives in: the commit a campaign is recorded at, and held to
-    (_study_metadata)."""
-    return subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=Path(__file__).parent,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-
 def _check_commit(camp_name: str) -> str:
     """The repo's HEAD commit, once a campaign already started has been held to it: a campaign is not resumed under
     other code than the commit its camp_metadata.json records (SystemExit) -- whichever of its studies is being
-    relaunched, launched for the first time or has been added since."""
-    commit = _get_commit_hash()
+    relaunched, launched for the first time or has been added since -- unless the campaign's
+    `operational.allow-commit-change` is on: the launch then goes ahead, and moves the campaign's record to this
+    commit (_study_metadata). The switch is read off the campaign's config (_load_or_build_campaign_config) like any
+    other param: as config/harness/operational.yaml reads now for a campaign that has it LIVE
+    (config/harness/live.yaml), as it read at the campaign's first launch for one that froze it."""
+    commit = commit_hash()
     fpath = _dpath_campaign(camp_name) / "camp_metadata.json"
-    if fpath.exists() and (started_at := load_json(fpath)["commit"]) != commit:
-        raise SystemExit(f"campaign '{camp_name}' was started at commit {started_at}, and the repo is now at {commit}: a "
-                         f"campaign is not resumed under a different commit. Check {started_at[:10]} out to resume it, or "
-                         f"run its studies under a new campaign name.")
+    if fpath.exists() and (recorded := load_json(fpath)["commit"]) != commit \
+            and not _load_or_build_campaign_config(camp_name)["train"]["operational"]["allow-commit-change"]:
+        raise SystemExit(f"campaign '{camp_name}' runs at commit {recorded}, and the repo is now at {commit}: a "
+                         f"campaign is not resumed under a different commit. Check {recorded[:10]} out to resume it, "
+                         f"run its studies under a new campaign name, or switch allow-commit-change on "
+                         f"(config/harness/operational.yaml) to move it to this one.")
     return commit
 
 def _is_dirty(camp_name: str, study_name: str) -> bool:
@@ -291,20 +291,60 @@ def _fpath_study_config(camp_name: str, study_name: str) -> Path:
     return _dpath_study(camp_name, study_name) / "study_baseline_config.json"
 
 def _load_snapshot(fpath: Path) -> dict:
-    """A frozen config snapshot (a campaign's, a study's) off disk, its alias tables rebuilt
-    (utils.config.thaw_aliases)."""
-    cfg_snapshot = load_json(fpath)
+    """A frozen config snapshot (a campaign's, a study's) off disk as one config (utils.config.load_snapshot: its
+    live params as they were last re-read), its alias tables rebuilt (utils.config.thaw_aliases)."""
+    cfg_snapshot = load_snapshot(fpath)
     cfg_snapshot["aliases"] = thaw_aliases(cfg_snapshot["aliases"])
     return cfg_snapshot
 
 def _freeze_snapshot(cfg_snapshot: dict, fpath: Path) -> None:
     """Freeze a config snapshot at `fpath`, unless one is frozen there already: a snapshot is written once -- at the
-    first launch whose validation it passed (_study_steps) -- and only ever read back from then on. The alias
-    tables ride as [value, alias] pairs on disk (utils.config.freeze_aliases), so their non-string keys survive the
-    json round trip."""
+    first launch whose validation it passed (_study_steps) -- in its two groups, {frozen, live}
+    (utils.config.split_snapshot). The frozen group is only ever read back from then on; the live one is rewritten
+    whenever a live param reads differently (_refresh_live). The alias tables ride as [value, alias] pairs on disk
+    (utils.config.freeze_aliases), so their non-string keys survive the json round trip."""
     if not fpath.exists():
         fpath.parent.mkdir(parents=True, exist_ok=True)
-        save_json({**cfg_snapshot, "aliases": freeze_aliases(cfg_snapshot["aliases"])}, fpath)
+        save_json(split_snapshot({**cfg_snapshot, "aliases": freeze_aliases(cfg_snapshot["aliases"])}), fpath)
+
+def _load_config_files(stems=None) -> dict:
+    """The config files a campaign's snapshot bundles, as they read NOW, each whole under its stem (`train`:
+    config/train/general.yaml and the files merged with it) -- all of them, or those of `stems` alone."""
+    loaders = {
+        "train": load_train_config_dict,
+        "hardware": load_hardware_config_dict,
+        "manifold_viz": load_manifold_viz_config_dict,
+        "model_specific": load_model_specific_config_dict,
+        "dataset_specific": load_dataset_specific_config_dict,
+        "reporting": load_reporting_config_dict,
+        "dev": load_dev_config_dict,
+        "htargs": load_htargs_config_dict,
+    }
+    return {stem: load() for stem, load in loaders.items() if stems is None or stem in stems}
+
+def _refresh_live(cfg_snapshot: dict, fpath: Path, check=None) -> dict:
+    """Bring a frozen snapshot's LIVE params (its `live` group: utils.config) up to the config files as they read
+    NOW -- at every launch of its campaign's studies, and before every trial (_phase_steps; utils.job_chain.plan.launch).
+    `cfg_snapshot` is updated IN PLACE, so whoever holds it reads the new values, and the live group of the file it
+    was loaded from (`fpath`) is rewritten -- the frozen group there is never touched -- so the file shows the config
+    in force. `check(candidate)`, where given, validates the snapshot the new values make before they are taken up.
+    A re-read that fails -- a config file caught mid-edit, a live param its file no longer declares, a value `check`
+    turns down -- is printed and the values in force kept: an edit never takes a running study down. Returns
+    `cfg_snapshot`."""
+    try:
+        fresh = reread_live(cfg_snapshot, _load_config_files(cfg_snapshot["live"]))
+        if fresh is not None and check is not None:
+            check(fresh)
+    except (OSError, yaml.YAMLError, KeyError, TypeError, ValueError) as e:
+        print(f"live config params ({fpath.parent.name}/{fpath.name}): not re-read -- keeping the values in force until "
+              f"it is fixed: {type(e).__name__}: {e}", flush=True)
+        return cfg_snapshot
+    if fresh is not None:
+        cfg_snapshot.clear()
+        cfg_snapshot.update(fresh)
+        save_json({**load_json(fpath), "live": fresh["live"]}, fpath)
+        print(f"live config params ({fpath.parent.name}/{fpath.name}): re-read -- now {json.dumps(fresh['live'])}", flush=True)
+    return cfg_snapshot
 
 def _load_or_build_campaign_config(camp_name: str) -> dict:
     """The campaign's config snapshot: loaded once it is frozen, built -- and not written -- until then.
@@ -335,24 +375,23 @@ def _load_or_build_campaign_config(camp_name: str) -> dict:
     campaign, a study added to it since -- reloads that
     snapshot rather than re-reading the YAML, so edits to any config file, or to the campaign's baseline overrides,
     after a campaign's first launch never alter that campaign -- all of its studies' trials, original or added
-    later, train against the same frozen config."""
+    later, train against the same frozen config.
+    The one exception is the campaign's LIVE params: those config/harness/live.yaml lists at its first launch
+    (`live`: utils.config.live_group). The snapshot holds them in a group of their own (utils.config: frozen / live),
+    no baseline override sets them (apply_baseline_overrides), and every load re-reads them off the config files
+    (_refresh_live) -- as does every trial's launch."""
     fpath = _fpath_camp_config(camp_name)
     if fpath.exists():
-        return _load_snapshot(fpath)
+        return _refresh_live(_load_snapshot(fpath), fpath)
 
-    cfg_dev = load_dev_config_dict()
+    files = _load_config_files()
     aliases = load_aliases_config_dict()
     return apply_baseline_overrides({
-        "train": apply_dev_overrides(load_train_config_dict(), cfg_dev),
-        "hardware": load_hardware_config_dict(),
-        "manifold_viz": load_manifold_viz_config_dict(),
-        "model_specific": load_model_specific_config_dict(),
-        "dataset_specific": load_dataset_specific_config_dict(),
-        "reporting": load_reporting_config_dict(),
-        "dev": cfg_dev,
-        "htargs": load_htargs_config_dict(),
+        **files,
+        "train": apply_dev_overrides(files["train"], files["dev"]),
         "aliases": aliases,
         "baseline_overrides": {},
+        "live": live_group(files, load_live_params()),
     }, load_camp_baseline_overrides(camp_name, aliases))
 
 def _load_or_build_study_config(camp_name: str, study_name: str, cfg_camp: dict, baseline_overrides: dict) -> dict:
@@ -364,10 +403,12 @@ def _load_or_build_study_config(camp_name: str, study_name: str, cfg_camp: dict,
     every phase, is built from (_build_trial_cfg_dict) -- its arm's and its coord's overrides laid over it in turn,
     the last word on any param they set -- and what the study's tables, renders and test run read their settings
     off. Every later launch reloads the file: as with the config files after the campaign's first launch, an edit
-    of the yaml's baseline-overrides after the study's never reaches the study."""
+    of the yaml's baseline-overrides after the study's never reaches the study. Its live params are its campaign's
+    (the snapshot is cut with the campaign's `live` group), re-read at every load as the campaign's are
+    (_refresh_live)."""
     fpath = _fpath_study_config(camp_name, study_name)
     if fpath.exists():
-        return _load_snapshot(fpath)
+        return _refresh_live(_load_snapshot(fpath), fpath)
     return apply_baseline_overrides(cfg_camp, baseline_overrides)
 
 def _alias_tables(aliases: dict | None):
@@ -946,11 +987,16 @@ def _study_metadata(camp_name: str, study_name: str, runner: str) -> None:
     """Put a study's launch on record -- its campaign's, then its own.
     artifacts/CAMP/camp_metadata.json is created on the first launch of any study of the campaign, stamping the
     campaign's datetime_start and the `commit` it runs at (the repo's HEAD). Every later launch of a study of it -- a
-    relaunch, another of its studies, one added since -- has to be at that commit (_check_commit). The commit is the
-    campaign's alone: no study or phase records one.
+    relaunch, another of its studies, one added since -- has to be at that commit (_check_commit); one that the
+    campaign's `operational.allow-commit-change` lets through at another moves the record to it, and says so: the
+    campaign runs at the new commit from there on. It is the campaign's commit that a launch is held to; every
+    level below records its own -- the commit IT last ran at: the study here, at each of its launches, a phase at
+    each application of its plan (_phase_metadata), a trial at each of its launches
+    (utils.train.ArtifactManager.save_metadata_trial) -- so a campaign that has moved on shows, level by level, what
+    ran under which.
     artifacts/CAMP/_study/STUDY/study_metadata.json is created on the study's first launch, stamping its
-    datetime_start and the `runner` launching it -- the command's module: 'campaign_runner', or 'job_chain_runner'
-    (utils.job_chain.plan). A relaunch has to be by the same runner: a study one of the two started is refused by the
+    datetime_start, the `runner` launching it -- the command's module: 'campaign_runner', or 'job_chain_runner'
+    (utils.job_chain.plan) -- and its `commit`. A relaunch has to be by the same runner: a study one of the two started is refused by the
     other (they hold a study to different rules -- a job chain's sessions need not have the same number of GPUs). The
     runner is the study's, not the campaign's: a campaign's studies need not all be run by the same one.
     Each file's datetime_last_seen is refreshed from there on by every trial's checkpoint write
@@ -965,15 +1011,23 @@ def _study_metadata(camp_name: str, study_name: str, runner: str) -> None:
     with dir_lock(dpath_campaign):  # the lock its updates hold (update_json): checked and created as one section
         if not fpath_camp.exists():
             save_json({"datetime_start": now, "datetime_last_seen": now, "commit": commit}, fpath_camp)
+        elif (metadata := load_json(fpath_camp))["commit"] != commit:  # let through (_check_commit: allow-commit-change)
+            print(f"campaign '{camp_name}' ran at commit {metadata['commit']}, and the repo is now at {commit}: it moves "
+                  f"to the new commit with the launch of '{camp_name}/{study_name}' (allow-commit-change)", flush=True)
+            save_json({**metadata, "commit": commit}, fpath_camp)
     dpath_study = _dpath_study(camp_name, study_name)
     dpath_study.mkdir(parents=True, exist_ok=True)
     fpath = dpath_study / "study_metadata.json"
     with dir_lock(dpath_study):  # likewise
         if not fpath.exists():
-            save_json({"datetime_start": now, "datetime_last_seen": now, "runner": runner}, fpath)
-        elif (started_with := load_json(fpath)["runner"]) != runner:
-            raise SystemExit(f"study '{camp_name}/{study_name}' was started with python -m {started_with}: "
-                             f"python -m {runner} can't pick it up.")
+            save_json({"datetime_start": now, "datetime_last_seen": now, "runner": runner, "commit": commit}, fpath)
+        else:
+            metadata = load_json(fpath)
+            if metadata["runner"] != runner:
+                raise SystemExit(f"study '{camp_name}/{study_name}' was started with python -m {metadata['runner']}: "
+                                 f"python -m {runner} can't pick it up.")
+            if metadata["commit"] != commit:
+                save_json({**metadata, "commit": commit}, fpath)
 
 def _phase_metadata(camp_name: str, study_name: str, phase: str, seeds: list[int], matrix: dict, coords: list,
                     groups: dict, same_gpus: bool = True) -> tuple[dict, Path]:
@@ -1010,6 +1064,7 @@ def _phase_metadata(camp_name: str, study_name: str, phase: str, seeds: list[int
         # NOW, under its lock (update_json), not over the copy read above: the pruning in between can take a while,
         # and whatever a trial process added to the file meanwhile (its duration, memory, a crash count) must survive
         with update_json(fpath_meta) as metadata:
+            metadata["commit"] = commit_hash()
             metadata["seeds"] = seeds
             metadata["matrix"] = matrix
             metadata["coords"] = dict(coords)
@@ -1019,6 +1074,7 @@ def _phase_metadata(camp_name: str, study_name: str, phase: str, seeds: list[int
             "datetime_start": now,  # the phase's first launch; kept by every relaunch
             "datetime_last_seen": now,  # refreshed by every trial's checkpoint write (utils.train.ArtifactManager.update_campaign_time)
             "duration": "0-00:00:00",
+            "commit": commit_hash(),  # the repo's HEAD when the phase's plan was last applied (a launch, a relaunch, a live edit of the study yaml): the commit the phase last ran at
             "dirty": _is_dirty(camp_name, study_name),  # (true) at this phase's first launch tracked files differed from the campaign's commit (camp_metadata.json), or the study yaml was untracked: the code run was not exactly the commit's
             "n_gpus": n_gpus,
             "n_cpus": slurm_alloc["n_cpus"],
@@ -1236,7 +1292,7 @@ def _phase_steps(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict
     a generator: after every trial it launched it hands control back (yielding the in-flight render, and taking it back
     as its caller has it by then), so the queue can turn to another study between any two trials (main); _run_phase
     runs it back to back. Each
-    round re-reads it (study.read), re-derives the phase's plan from it and the earlier phases' results (_plan_phases)
+    round re-reads the yaml (study.read) and the study's live config params (_refresh_live), re-derives the phase's plan from it and the earlier phases' results (_plan_phases)
     and, when that differs from the plan applied, applies it (_apply_plan: the tree pruned of what was removed,
     additions recorded and staged, the manifest rewritten -- the earlier phases' trees reconciled the same way), then
     launches the first planned trial that is neither complete nor in `done` -- run-wide, the trials this run has dealt
@@ -1258,8 +1314,6 @@ def _phase_steps(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict
     duration (~1.5 h on leps), past the cluster's 1-hour 0%-utilization cancellation, so the caller overlaps it
     with the next phase/study's trials instead."""
     dpath_phase = _dpath_phase(camp_name, study_name, phase)
-    max_retries = cfg_snapshot["hardware"]["max-retries"]  # consecutive no-progress trial retries before giving up
-    del_base_eval_cache = cfg_snapshot["train"]["operational"]["del-base-eval-cache"]  # null / 'campaign' / 'trial'
     # the eval groups every table/plot of the phase is rendered per -- off the FROZEN snapshot, the set
     # its trials actually scored, so a later reporting.yaml edit can't ask for a group never written
     groups = eval_groups(cfg_snapshot["reporting"])
@@ -1270,6 +1324,12 @@ def _phase_steps(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict
         if stop.stop_requested():  # opt-in (utils.stop): requested between trials -- none is running, none is launched
             _halt(stop.EXIT_STOPPED, "stop requested", render_proc)
         cfg, arms, coords = study.read()
+        # the study's live params, as the config files read now: the next trial is built over them, as are the
+        # runner's own knobs below -- once every arm x coord's config has been constructed under the new values
+        _refresh_live(cfg_snapshot, _fpath_study_config(camp_name, study_name),
+                      check=lambda fresh: _Study(camp_name, study_name, fresh)._check(*study.last))
+        max_retries = cfg_snapshot["hardware"]["max-retries"]  # consecutive no-progress trial retries before giving up
+        del_base_eval_cache = cfg_snapshot["train"]["operational"]["del-base-eval-cache"]  # null / 'campaign' / 'trial'
         if not cfg.active:
             print(f"Study: '{camp_name}/{study_name}' {phase}: switched off (active: false) -- no further trial of "
                   f"it is launched", flush=True)

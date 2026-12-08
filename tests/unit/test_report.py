@@ -680,7 +680,7 @@ def _campaign_phase(tmp_path, phase="screen", aliases=_ALIASES) -> Path:
     variables and values by those. `aliases` their `config` block."""
     dpath_study = tmp_path / "camp" / "_study" / "s"
     dpath_study.mkdir(parents=True, exist_ok=True)
-    (dpath_study / "study_baseline_config.json").write_text(json.dumps({"aliases": freeze_aliases({"config": aliases})}))
+    (dpath_study / "study_baseline_config.json").write_text(json.dumps({"frozen": {"aliases": freeze_aliases({"config": aliases})}, "live": {}}))
     return dpath_study / "_phase" / phase
 
 

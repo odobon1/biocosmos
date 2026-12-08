@@ -79,6 +79,7 @@ class _FakeCoordCfg:
     opt: dict = field(default_factory=lambda: {"wd": 0.0, "wd-excl": {"text-vocab": True, "siglip": {"pooling-query": True}}})
     lr: dict = field(default_factory=lambda: {"warmup": 0.04})
     hw: dict = field(default_factory=dict)
+    live: dict = field(default_factory=dict)
 
     def __post_init__(self):
         # derived in TrainConfig.__post_init__, not config fields
@@ -129,6 +130,25 @@ def test_save_metadata_coord_splits_config_and_crash_count(tmp_path, monkeypatch
     cfg.general["n-epochs"] = 2  # general.n-epochs is pruned from config.json, so a differing resolved duration still matches it
     ArtifactManager.save_metadata_coord(cfg)
     assert json.loads((tmp_path / "config.json").read_text()) == config
+
+
+def test_save_metadata_coord_holds_a_coord_to_its_params_less_the_live_ones(tmp_path, monkeypatch) -> None:
+    # a coord's trials all train under its config.json: a later trial whose config differs from it is refused. The
+    # study's live params (TrainConfig.live) are the exception -- re-read between trials, they may read differently
+    # by the next one: the file keeps them as the coord's first trial had them
+    monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
+    cfg = _FakeCoordCfg(live={"lr": {"warmup": 0.04}, "hw": {"n-workers": 2}}, hw={"n_workers": 2, "mixed_prec": True})
+    ArtifactManager.save_metadata_coord(cfg)
+    config = json.loads((tmp_path / "config.json").read_text())
+    assert (config["lr"]["warmup"], config["hw"]) == (0.04, {"n-workers": 2, "mixed-prec": True}) and "live" not in config
+
+    cfg.lr["warmup"], cfg.hw["n_workers"] = 0.5, 8  # the live params, re-read
+    ArtifactManager.save_metadata_coord(cfg)
+    assert json.loads((tmp_path / "config.json").read_text()) == config
+
+    cfg.hw["mixed_prec"] = False  # a frozen one
+    with pytest.raises(AssertionError, match="Coord params changed!"):
+        ArtifactManager.save_metadata_coord(cfg)
 
 
 def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
@@ -269,7 +289,7 @@ def test_update_campaign_time_stamps_phase_study_and_campaign_last_seen(tmp_path
     monkeypatch.setattr(ArtifactManager, "dpath_phase", dpath_phase)
     monkeypatch.setenv(ENV_SESSION, "me")
     save_pickle({"last_updated": {"me": time.time() - 3661.0}, "elapsed": 0.0}, dpath_phase / "time.pkl")
-    stale = {"datetime_start": "2020-01-01T00:00:00Z", "datetime_last_seen": "2020-01-01T00:00:00Z"}
+    stale = {"datetime_start": "2020-01-01 00:00:00 CT", "datetime_last_seen": "2020-01-01 00:00:00 CT"}
     (dpath_phase / "phase_metadata.json").write_text(json.dumps({**stale, "duration": "0-00:00:00"}))
     (tmp_path / "cmp" / "_study" / "study" / "study_metadata.json").write_text(json.dumps({**stale, "runner": "campaign_runner"}))
     (tmp_path / "cmp" / "camp_metadata.json").write_text(json.dumps(stale))
@@ -280,9 +300,9 @@ def test_update_campaign_time_stamps_phase_study_and_campaign_last_seen(tmp_path
     meta_study = json.loads((tmp_path / "cmp" / "_study" / "study" / "study_metadata.json").read_text())
     meta_camp = json.loads((tmp_path / "cmp" / "camp_metadata.json").read_text())
     assert meta_phase["duration"].startswith("0-01:01:")
-    assert meta_phase["datetime_start"] == meta_study["datetime_start"] == meta_camp["datetime_start"] == "2020-01-01T00:00:00Z"
+    assert meta_phase["datetime_start"] == meta_study["datetime_start"] == meta_camp["datetime_start"] == "2020-01-01 00:00:00 CT"
     assert (meta_phase["datetime_last_seen"] == meta_study["datetime_last_seen"] == meta_camp["datetime_last_seen"]
-            != "2020-01-01T00:00:00Z")
+            != "2020-01-01 00:00:00 CT")
     assert meta_study["runner"] == "campaign_runner"  # the rest of the file is left as it was
 
 def test_update_campaign_time_adds_the_time_since_its_own_sessions_last_stamp(tmp_path, monkeypatch) -> None:
@@ -292,7 +312,7 @@ def test_update_campaign_time_adds_the_time_since_its_own_sessions_last_stamp(tm
     dpath_phase = tmp_path / "cmp" / "_study" / "study" / "_phase" / "screen"
     dpath_phase.mkdir(parents=True)
     monkeypatch.setattr(ArtifactManager, "dpath_phase", dpath_phase)
-    stamps = {"datetime_start": "2020-01-01T00:00:00Z", "datetime_last_seen": "2020-01-01T00:00:00Z"}
+    stamps = {"datetime_start": "2020-01-01 00:00:00 CT", "datetime_last_seen": "2020-01-01 00:00:00 CT"}
     save_json({**stamps, "duration": "0-00:00:00"}, dpath_phase / "phase_metadata.json")
     save_json(stamps, tmp_path / "cmp" / "_study" / "study" / "study_metadata.json")
     save_json(stamps, tmp_path / "cmp" / "camp_metadata.json")
@@ -818,7 +838,7 @@ def trial(tmp_path, monkeypatch):
     plotting stubbed -- every patch undone at teardown. Returns (cfg, dpath_trial, plots): `plots` collects one
     entry per learning-curve render."""
     for name in ("dpath_phase", "dpath_coord", "dpath_trial", "fpath_metadata_trial", "dpath_eval_final",
-                 "dpath_model_checkpoint", "dpath_resume", "resume_gen", "resuming", "dataset", "split"):
+                 "dpath_model_checkpoint", "dpath_resume", "resume_gen", "resuming", "dataset", "split", "commit"):
         monkeypatch.setattr(ArtifactManager, name, getattr(ArtifactManager, name))
     monkeypatch.setattr("utils.train.paths", {"artifacts": tmp_path})
     monkeypatch.setattr(train, "snapshot_memory", lambda device: {"ram": (1 << 30, 2 << 30), "vram": (3 << 30, 4 << 30)})
@@ -830,7 +850,7 @@ def trial(tmp_path, monkeypatch):
 
     dpath_phase = tmp_path / "cmp" / "_study" / "study" / "_phase" / "screen"
     dpath_phase.mkdir(parents=True)
-    stamps = {"datetime_start": "2020-01-01T00:00:00Z", "datetime_last_seen": "2020-01-01T00:00:00Z"}
+    stamps = {"datetime_start": "2020-01-01 00:00:00 CT", "datetime_last_seen": "2020-01-01 00:00:00 CT"}
     save_json(stamps, tmp_path / "cmp" / "_study" / "study" / "study_metadata.json")
     save_json(stamps, tmp_path / "cmp" / "camp_metadata.json")
     save_json({**stamps, "duration": "0-00:00:00", "memory": {"ram": None, "vram": None}}, dpath_phase / "phase_metadata.json")
@@ -883,6 +903,27 @@ def _train_to(pipe, n_samps_seen):
 
 def _progress(dpath_trial):
     return json.loads((dpath_trial / "trial_metadata.json").read_text())["progress"]["n_samps_seen"]
+
+
+def test_a_trials_metadata_records_the_commit_of_its_last_launch(trial, monkeypatch) -> None:
+    # trial_metadata.json's `commit` is the repo's HEAD as the trial's process started: on record with the trial's
+    # first metadata, and moved to the commit of a launch that resumes it -- its campaign having been moved there
+    # (operational.allow-commit-change) -- by that launch's first checkpoint, not before the trial has run under it
+    cfg, dpath_trial, _ = trial
+    commit = lambda: json.loads((dpath_trial / "trial_metadata.json").read_text())["commit"]
+    monkeypatch.setattr("utils.train.commit_hash", lambda: "a" * 40)
+    pipe = _launch(cfg)
+    assert commit() == "a" * 40
+    _train_to(pipe, 1_000)
+    pipe._checkpoint(header="1/5", idx_batch=9)
+    assert commit() == "a" * 40
+
+    monkeypatch.setattr("utils.train.commit_hash", lambda: "b" * 40)  # the repo has moved on
+    pipe = _launch(cfg)
+    assert ArtifactManager.resuming and commit() == "a" * 40
+    _train_to(pipe, 2_000)
+    pipe._checkpoint(header="2/5", idx_batch=19)
+    assert commit() == "b" * 40
 
 
 def test_checkpoint_is_one_committed_generation_and_a_resume_loads_all_of_it(trial) -> None:

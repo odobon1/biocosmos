@@ -25,7 +25,7 @@ from utils.paths import paths
 from utils.utils import TZ_CENTRAL
 
 
-MANIF_VIZ_CACHE = ("embs.npz", "projections.npz", "projections_pooled.npz", "orient_ref.pkl")
+MANIF_VIZ_CACHE = ("embs.npz", "projections.npz", "orient_ref.pkl")
 
 DATASETS = ("cub",)
 
@@ -42,7 +42,7 @@ def _bulky_toggle(rel):
         return "weights"
     if sub[0] == "eval" and sub[-2:-1] == ("cache",) and sub[-1] in MANIF_VIZ_CACHE:  # eval/all/EVAL_IDX/viz/cache/, a test trial's eval/sel/viz/cache/ (the eval/{sel,best}/viz/ copies + mirrors carry no cache/)
         return "manifold-viz-cache"
-    if "viz" in sub[:-1] or sub[0] == "viz_dyn":  # per-eval plots (eval/all/EVAL_IDX/viz/{vanilla,pooled}/, a test trial's eval/sel/viz/vanilla/, their eval/{sel,best}/viz/ copies + best_coord/ mirrors of those) + evolving GIFs (TRIAL_IDX/viz_dyn/{vanilla,pooled}/)
+    if "viz" in sub[:-1] or sub[0] == "viz_dyn":  # per-eval plots (eval/all/EVAL_IDX/viz/, a test trial's eval/sel/viz/, their eval/{sel,best}/viz/ copies + best_coord/ mirrors of those) + evolving GIFs (TRIAL_IDX/viz_dyn/)
         return "manifold-viz"
     if sub[:2] == ("logs", "batch"):
         return "batch-logs"

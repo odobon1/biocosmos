@@ -309,29 +309,33 @@ def fpath_eval_scores(dpath_eval, group_key):
     return group_path(dpath_eval, group_key, "scores", ".json")
 
 def dpath_viz_cache(dpath_eval):
-    """An eval dir's manifold-viz cache (embs.npz, projections.npz, projections_pooled.npz, orient_ref.pkl): viz/cache/."""
+    """An eval dir's manifold-viz cache (embs.npz, projections.npz, orient_ref.pkl): viz/cache/."""
     return dpath_eval / "viz" / "cache"
 
-def dpath_viz_plots(dpath_eval, pooled):
-    """An eval dir's manifold-viz stills dir: viz/pooled/ for the pooled shared-frame plots, viz/vanilla/ for the
-    per-eval (oriented) ones."""
-    return dpath_eval / "viz" / ("pooled" if pooled else "vanilla")
+def dpath_viz_plots(dpath_eval):
+    """An eval dir's manifold-viz stills dir, viz/: one subdir per panel group drawn (2panel/, 6panel/, 7panel/),
+    beside cache/."""
+    return dpath_eval / "viz"
 
-def dpath_viz_dyn(dpath_trial, pooled):
-    """A trial dir's manifold-viz evolving-GIF dir: viz_dyn/pooled/ or viz_dyn/vanilla/, as dpath_viz_plots."""
-    return dpath_trial / "viz_dyn" / ("pooled" if pooled else "vanilla")
+def viz_plot_dirs(dpath_eval):
+    """The panel-group dirs of an eval dir's stills (dpath_viz_plots' subdirs but cache/): none until they are drawn."""
+    dpath = dpath_viz_plots(dpath_eval)
+    return [d for d in dpath.iterdir() if d.name != "cache"] if dpath.exists() else []
+
+def dpath_viz_dyn(dpath_trial):
+    """A trial dir's manifold-viz evolving-GIF dir: viz_dyn/, laid out by panel group as dpath_viz_plots."""
+    return dpath_trial / "viz_dyn"
 
 def copy_viz(dpath_eval, dpath_dest):
-    """Mirror an eval's manifold-viz stills (viz/vanilla/ + viz/pooled/, not viz/cache/: the bulky embs/projections
+    """Mirror an eval's manifold-viz stills (viz/'s panel-group dirs, not viz/cache/: the bulky embs/projections
     they are drawn from stay in eval/all/EVAL_IDX/ only) to dpath_dest/viz/ -- a trial's eval/sel/ or eval/best/. The old
     copy goes first, so a moved selection leaves nothing stale; nothing lands where the eval has no stills (a trial
     outside the manifold_viz seed window, or one whose detached render has not run yet -- tools.regen_manifold_viz
     re-copies then)."""
     if (dpath_dest / "viz").exists():
         shutil.rmtree(dpath_dest / "viz")
-    for pooled in (False, True):
-        if dpath_viz_plots(dpath_eval, pooled).exists():
-            shutil.copytree(dpath_viz_plots(dpath_eval, pooled), dpath_viz_plots(dpath_dest, pooled))
+    for dpath_group in viz_plot_dirs(dpath_eval):
+        shutil.copytree(dpath_group, dpath_viz_plots(dpath_dest) / dpath_group.name)
 
 def arm_lock(dpath_arm):
     """Exclusive flock on `dpath_arm` (_dataset/DATASET/_arm/ARM/), held by every writer of the arm's trials'

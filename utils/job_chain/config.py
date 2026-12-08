@@ -30,7 +30,7 @@ HEARTBEAT_STALE_S = 600
 # how long before its allocation's end a worker stops accepting work, asks its trial to checkpoint, and arranges its
 # continuation. A trial stops only at a batch boundary, so this must cover the longest stretch without one, plus a
 # checkpoint write: a trial's startup (model load + base eval: ~45 s for CUB on an H200) and, the longest, a
-# manifold-viz trial's work after its last batch (the pooled t-SNE: ~6 min) -- and leave a hung Slurm call time to
+# manifold-viz trial's work after its last batch (the final eval and its t-SNE) -- and leave a hung Slurm call time to
 # be retried (COMMAND_TIMEOUT_S + SNAPSHOT_MIN_INTERVAL_S). A job's walltime (slurm.time) must be well above it.
 WARNING_MARGIN_S = 480
 # a worker with nothing claimable (the rest is other workers') waits this long, then exits. Keep it above

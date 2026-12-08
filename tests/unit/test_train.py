@@ -21,7 +21,7 @@ from train import TrainPipeline, _deliver_base_model, kill_chkpt, pass_epoch_spa
 from tests.unit.test_chunked_loss_ddp import _free_port
 from utils import chkpt, stop
 from utils.timing import TimeTracker
-from utils.train import ENV_SESSION, ArtifactManager, TrialData, format_mem, merge_mem
+from utils.train import ENV_SESSION, ArtifactManager, TrialData, copy_viz, format_mem, merge_mem
 from utils.utils import save_json, save_pickle, load_pickle
 
 
@@ -368,7 +368,7 @@ def _cfg_eval_groups(**toggles):
 
 def test_load_base_eval_cache_misses_when_entry_lacks_needed_pieces(tmp_path, monkeypatch) -> None:
     # entries carry only what the caching trial computed -- a trial must read an entry missing a
-    # piece it needs (projections for viz, embs for pooled) as a miss (recompute + upgrade the
+    # piece it needs (a viz trial: projections and embs) as a miss (recompute + upgrade the
     # entry) rather than hit the missing piece downstream in _write_base_eval; leaner trials
     # still reuse the entry
     fpath = tmp_path / "combo.pkl"
@@ -385,11 +385,11 @@ def test_load_base_eval_cache_misses_when_entry_lacks_needed_pieces(tmp_path, mo
     entry_viz = {**entry, "projections": {"pca_id": [0.0]}}
     save_pickle(entry_viz, fpath)
     assert ArtifactManager.load_base_eval_cache(cfg, require_projections=True, require_embs=False) == entry_viz
-    assert ArtifactManager.load_base_eval_cache(cfg, require_projections=True, require_embs=True) is None  # no embs, pooled trial
+    assert ArtifactManager.load_base_eval_cache(cfg, require_projections=True, require_embs=True) is None  # no embs
 
-    entry_pooled = {**entry_viz, "embs": {"embs_id": [0.0]}}
-    save_pickle(entry_pooled, fpath)
-    assert ArtifactManager.load_base_eval_cache(cfg, require_projections=True, require_embs=True) == entry_pooled
+    entry_embs = {**entry_viz, "embs": {"embs_id": [0.0]}}
+    save_pickle(entry_embs, fpath)
+    assert ArtifactManager.load_base_eval_cache(cfg, require_projections=True, require_embs=True) == entry_embs
 
 
 def test_load_base_eval_cache_misses_when_entry_lacks_an_eval_group_in_play(tmp_path, monkeypatch) -> None:
@@ -440,6 +440,25 @@ def test_save_base_eval_cache_writes_per_combo_file(tmp_path, monkeypatch) -> No
 
     assert sorted(p.name for p in dpath_cache.iterdir()) == ["combo.pkl", "combo2.pkl"]
     assert load_pickle(dpath_cache / "combo2.pkl")["projections"] is None
+
+
+def test_copy_viz_takes_an_evals_stills_and_leaves_its_cache(tmp_path) -> None:
+    # an eval's viz/ holds its stills, one dir per panel group, beside cache/: the stills are mirrored, the cache is
+    # not, and the copy before them goes first -- so an eval whose stills are not drawn yet (its cache alone on
+    # disk) leaves the dest with no viz/ at all
+    dpath_drawn, dpath_undrawn, dpath_dest = tmp_path / "1", tmp_path / "2", tmp_path / "sel"
+    for dpath_eval, subs in ((dpath_drawn, ("6panel/joint.png", "2panel/pca/id.png", "cache/embs.npz")),
+                             (dpath_undrawn, ("cache/embs.npz",))):
+        for sub in subs:
+            (dpath_eval / "viz" / sub).parent.mkdir(parents=True, exist_ok=True)
+            (dpath_eval / "viz" / sub).write_text(sub)
+
+    copy_viz(dpath_drawn, dpath_dest)
+    assert sorted(str(f.relative_to(dpath_dest)) for f in dpath_dest.rglob("*.png")) == ["viz/2panel/pca/id.png", "viz/6panel/joint.png"]
+    assert not (dpath_dest / "viz" / "cache").exists()
+
+    copy_viz(dpath_undrawn, dpath_dest)
+    assert not (dpath_dest / "viz").exists()
 
 
 def test_base_eval_key_normalizes_family_inert_components() -> None:

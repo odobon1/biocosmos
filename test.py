@@ -14,7 +14,7 @@ artifacts/CAMP/_study/STUDY/_phase/test/_dataset/DATASET/_arm/ARM/_coord/COORD/_
 present are skipped, so a relaunch resumes (and a fully-scored study just re-renders the tables).
 Every trial also gets the test partitions' manifold viz (no seed window here, unlike train.py's gate): PCA + the
 sharded t-SNE in the eval loop (collective), cached with the raw embeddings under the trial's eval/sel/viz/cache/,
-then -- once every study's evals are done, on rank 0 -- the UMAP fits and the stills under eval/sel/viz/vanilla/
+then -- once every study's evals are done, on rank 0 -- the UMAP fits and the stills under eval/sel/viz/
 (tools.regen_manifold_viz.render_test_trial; a relaunch renders whichever trials still lack stills). The run ends with the test workbooks, one per eval group at artifacts/CAMP/_study/STUDY/_phase/test/
 phase_summary/arms/CAMP_STUDY_test-arms.xlsx (+ secondary/CAMP_STUDY_test-arms_GROUP.xlsx), plus per-dataset score tables at
 _dataset/DATASET/dataset_summary/performance/{scores,secondary/scores_GROUP}.png
@@ -40,7 +40,7 @@ from utils.eval import EvaluationPipeline
 from utils.hardware import apply_backend_flags
 from utils.manifold_viz import compute_projections
 from utils.report import update_test_best_coord, update_test_stats
-from utils.train import ArtifactManager, dpath_viz_cache, dpath_viz_plots, format_scores
+from utils.train import ArtifactManager, dpath_viz_cache, format_scores, viz_plot_dirs
 from utils.utils import load_json, save_json, TZ_CENTRAL
 from utils.paths import paths
 from utils.text import get_text_template
@@ -114,12 +114,12 @@ def _save_test_scores(dpath_scores, eval_metrics):
 @rank0
 def _render_manifold_viz(dpath_test, combos, seeds, cfg_manifold_viz):
     """The UMAP fits + stills of every trial (every one scored by now, its eval/sel/viz/cache/ on disk) not yet
-    rendered (no eval/sel/viz/vanilla/): CPU work, run once every study's evals are done rather than after each, so
+    rendered (no stills under its eval/sel/viz/): CPU work, run once every study's evals are done rather than after each, so
     no rank waits in a collective while rank 0 draws. A trial's render also rebuilds its arm's best_coord/ mirror."""
     for dataset, arm, coord in combos:
         for trial_num in range(1, len(seeds) + 1):
             dpath_trial = _dpath_coord(dpath_test, dataset, arm, coord) / "_trial" / str(trial_num)
-            if not dpath_viz_plots(dpath_trial / "eval" / "sel", pooled=False).exists():
+            if not viz_plot_dirs(dpath_trial / "eval" / "sel"):
                 print(f"manifold viz: {dataset}/{arm}/{coord}/{trial_num}", flush=True)
                 render_test_trial(dpath_trial, cfg_manifold_viz)
 

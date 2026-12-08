@@ -23,7 +23,7 @@ from utils.config import eval_groups, get_config_stats, load_learning_curves_con
 from utils.data import spawn_dataloader, spawn_partition_data
 from utils.loss import configure_phylo_targs, Criterion, sep_logit_scalars, sim_grad_entropies_actual
 from utils.eval import EvaluationPipeline
-from utils.manifold_viz import compute_projections, compute_pooled_projections
+from utils.manifold_viz import compute_projections
 from utils.train import TrialData, ArtifactManager, dpath_eval_seq, dpath_viz_cache, parse_scores, report_lock
 from utils.report import (
     plot_metrics,
@@ -160,13 +160,9 @@ class TrainPipeline:
         # manifold viz runs for a window of each arm/coord/dataset group's seed sweep: the manifold-viz.n-seeds
         # seeds starting at manifold-viz.n-seeds-offset. A window the sweep hasn't reached selects nothing (no
         # error, no warning) -- raising the study's seed count later pulls those trials into it.
-        # Viz is derived from eval embeddings, so the no-eval trainval phase never runs it (pooled included).
+        # Viz is derived from eval embeddings, so the no-eval trainval phase never runs it.
         seed_off = self.cfg.manifold_viz["n-seeds-offset"]
         self._manifold_viz = self.eval_enabled and seed_off <= self.cfg.idx_seed < seed_off + self.cfg.manifold_viz["n-seeds"]
-        # pooled shared-frame viz (manifold-viz.pooled.enabled): fit one pooled projection over all
-        # thresholds at end-of-trial (compute_pooled_projections). Every viz trial caches its per-eval
-        # embeddings regardless -- the post-trial UMAP fits read them too.
-        self._pooled_manifold_viz = self._manifold_viz and self.cfg.manifold_viz["pooled"]["enabled"]
         if self.eval_enabled:
             text_template_eval = get_text_template(self.cfg.general["text-template"]["eval"], dataset=self.cfg.dataset)
             self.eval_pipe = EvaluationPipeline(self.cfg, text_template_eval, self.modelw.img_pp_inf)
@@ -455,16 +451,6 @@ class TrainPipeline:
         worker (tools/regen_manifold_viz.py), so no rank blocks in a collective while rank 0 renders."""
         self._compute_projections_timed(eval_bundles, dpath_viz_cache(dpath_eval_seq(ArtifactManager.dpath_trial) / str(idx_eval)))
 
-    def _pooled_eval(self):
-        """Fit the pooled shared-frame projection over every threshold's cached embeddings (COLLECTIVE --
-        sharded t-SNE, every rank must enter) and cache the per-threshold masked blocks under eval/all/*/viz/cache/,
-        rendered post-trial off-process. Runs once at end-of-trial, after every per-eval cache is written."""
-        torch.cuda.empty_cache()  # release the training step's reserved pool before the pooled t-SNE buffers
-        budget = self.cfg.manifold_viz["pooled"]["budget"]
-        with self.time_tracker.measure("viz_compute"):
-            compute_pooled_projections(dpath_eval_seq(ArtifactManager.dpath_trial), self.cfg.manifold_viz, budget,
-                                       1 << self.cfg.hw.eval["tsne-chunk-log2"])
-
     def _save_mid_eval(self, threshold_hit, eval_bundles):
         # _viz_eval -> compute_projections runs the sharded t-SNE collectively, so every rank must
         # enter here; the metrics write (_save_eval_data) is @rank0.
@@ -650,7 +636,7 @@ class TrainPipeline:
                             collect_loss_inputs=True,
                         )
                         if self._manifold_viz:
-                            self._viz_eval(eval_bundles, 0)  # projections (+ embs if pooled) straight into the base eval dir
+                            self._viz_eval(eval_bundles, 0)  # projections + embs straight into the base eval dir
                         entry = ArtifactManager.save_base_eval_cache(self.cfg, eval_metrics, loss_inputs)  # rank0 gets the entry back; None elsewhere
                     self._write_base_eval(entry, eval_metrics)  # base -> eval/all/0 (uniform member of the eval sequence)
                 if time_eval is not None:
@@ -856,10 +842,7 @@ class TrainPipeline:
                     idx_batch=-1,
                     final=True,
                 )
-            dist.barrier()  # all per-eval caches (incl. final) now on disk -> safe to pool them
-
-            if self._pooled_manifold_viz:
-                self._pooled_eval()  # COLLECTIVE: pooled shared-frame projection over all cached embeddings
+            dist.barrier()
 
             PrintLog.trial_time(self.data)
 

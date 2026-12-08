@@ -159,7 +159,6 @@ def make_manifold_viz_config_dummy(**overrides):
         "plot-7panel": True,
         "plot-6panel": True,
         "stills": "marked",
-        "pooled": {"enabled": True, "budget": 1.0, "pca-bounds": None},
         "umap": {"n-neighbors": 15, "min-dist": 0.1, "n-iter": None},
         "orient": {"ema-tau": 0.5},
     }
@@ -177,21 +176,9 @@ def test_manifold_viz_config_rejects_negative_n_seeds_offset() -> None:
         ManifoldVizConfig(**field_kwargs(make_manifold_viz_config_dummy(n_seeds_offset=-1)))
 
 
-def test_manifold_viz_config_rejects_nonpositive_pooled_budget() -> None:
-    with pytest.raises(ValueError, match="pooled.budget must be > 0"):
-        ManifoldVizConfig(**field_kwargs(make_manifold_viz_config_dummy(
-            pooled={"enabled": True, "budget": 0.0, "pca-bounds": None})))
-
-
 def test_manifold_viz_config_rejects_invalid_stills() -> None:
     with pytest.raises(ValueError, match="stills must be 'all' or 'marked'"):
         ManifoldVizConfig(**field_kwargs(make_manifold_viz_config_dummy(stills="best")))
-
-
-def test_manifold_viz_config_rejects_invalid_pca_bounds() -> None:
-    with pytest.raises(ValueError, match="pooled.pca-bounds must be null or 'final'"):
-        ManifoldVizConfig(**field_kwargs(make_manifold_viz_config_dummy(
-            pooled={"enabled": True, "budget": 1.0, "pca-bounds": "first"})))
 
 
 def test_manifold_viz_config_rejects_too_few_umap_neighbors() -> None:

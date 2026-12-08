@@ -15,7 +15,7 @@ eval's embs.npz (a partial render -- evo_only/no_evo -- leaves them for the half
 projections stay, so such a trial can still be RE-RENDERED here -- only refit is off the table.
 
 A test trial (test.py's, under _phase/test/) has one eval, its eval/sel/, cached under eval/sel/viz/cache/: its UMAP
-is fit and its stills drawn there (render_test_trial) -- no evolving GIFs and no pooled frame, a single eval having
+is fit and its stills drawn there (render_test_trial) -- no evolving GIFs, a single eval having
 no sequence -- and the arm's test best_coord/ mirror, which copies the stills, is rebuilt. test.py runs this itself at
 the end of a run for the trials it scored; re-running it by hand re-renders under edited render settings.
 
@@ -41,10 +41,10 @@ from pathlib import Path
 import sys
 
 from utils.config import load_manifold_viz_config_dict, load_snapshot
-from utils.manifold_viz import (compute_umap_eval, compute_umap_projections, compute_umap_pooled, render_eval,
+from utils.manifold_viz import (compute_umap_eval, compute_umap_projections, render_eval,
                              render_evolution, render_test_eval, VizContext, _eval_marks, _ordered_eval_dirs)
 from utils.report import coord_complete, update_best_coord, update_test_best_coord
-from utils.train import ArtifactManager, arm_lock, copy_viz, dpath_eval_seq, dpath_viz_cache, dpath_viz_dyn, dpath_viz_plots
+from utils.train import ArtifactManager, arm_lock, copy_viz, dpath_eval_seq, dpath_viz_cache, dpath_viz_dyn
 from utils.utils import load_json, update_json
 from utils.paths import paths
 
@@ -71,8 +71,8 @@ def trial_viz_cached(dpath_trial):
 def render_test_trial(dpath_trial, cfg_manifold_viz=None):
     """A test trial (CAMP/_study/STUDY/_phase/test/_dataset/DATASET/_arm/ARM/_coord/COORD/_trial/TRIAL_IDX): fit the UMAP
     of its one eval (eval/sel/, from its cached embs.npz -- idempotent, as render_trial's fits) and draw its stills
-    under eval/sel/viz/vanilla/, titled by the trainval checkpoint the model was saved at (the coord's chkpt_stop).
-    No evolving GIFs or pooled frame: a single eval has no sequence. The arm's test best_coord/ mirror copies the
+    under eval/sel/viz/, titled by the trainval checkpoint the model was saved at (the coord's chkpt_stop).
+    No evolving GIFs: a single eval has no sequence. The arm's test best_coord/ mirror copies the
     stills, so it is rebuilt after."""
     if cfg_manifold_viz is None:
         cfg_manifold_viz = load_manifold_viz_config_dict()
@@ -119,8 +119,6 @@ def render_trial(dpath_trial, evo_only=False, skip_evo=False, cfg_manifold_viz=N
     # and this process is CUDA-free (detached, when the render worker spawns it). Idempotent, so a
     # re-render reuses the cached layouts instead of refitting.
     compute_umap_projections(dpath_evals, cfg_manifold_viz)
-    if cfg_manifold_viz["pooled"]["enabled"]:
-        compute_umap_pooled(dpath_evals, cfg_manifold_viz)
 
     # stills: marked draws only the marked evals (base / the trial's own best / the coord's selected once final --
     # _eval_marks); a pick that later lands on an unmarked eval is drawn on demand (report.update_chkpt_selection).
@@ -131,18 +129,7 @@ def render_trial(dpath_trial, evo_only=False, skip_evo=False, cfg_manifold_viz=N
             if stills_all or _eval_marks(d.name, chkpt):
                 render_eval(dpath_evals, d.name, cfg_manifold_viz, viz_context, chkpt)
     if not skip_evo:
-        render_evolution(dpath_evals, dpath_viz_dyn(dpath_trial, pooled=False), cfg_manifold_viz, viz_context, chkpt)
-
-    # pooled shared-frame plots: one t-SNE/PCA fit over all thresholds pooled, each threshold rendered as
-    # a masked subset of the single layout (no orientation), under viz/pooled/ (GIFs: viz_dyn/pooled/). Present only when the
-    # end-of-trial pooled compute wrote projections_pooled.npz (manifold-viz.pooled.enabled).
-    if cfg_manifold_viz["pooled"]["enabled"]:
-        if not evo_only:
-            for d in _ordered_eval_dirs(dpath_evals, "projections_pooled.npz"):
-                if stills_all or _eval_marks(d.name, chkpt):
-                    render_eval(dpath_evals, d.name, cfg_manifold_viz, viz_context, chkpt, orient=False, fname="projections_pooled.npz")
-        if not skip_evo:
-            render_evolution(dpath_evals, dpath_viz_dyn(dpath_trial, pooled=True), cfg_manifold_viz, viz_context, chkpt, orient=False, fname="projections_pooled.npz")
+        render_evolution(dpath_evals, dpath_viz_dyn(dpath_trial), cfg_manifold_viz, viz_context, chkpt)
 
     # the trial's selected / own-best evals carry copies of their eval's viz/ stills (eval/{sel,best}/viz/); the
     # selection is written at trial end, before this (detached) render has drawn them, so they're re-copied here, at

@@ -262,7 +262,7 @@ def test_update_chkpt_selection_scores_every_group_at_natives_pick(tmp_path, mon
 
 
 def test_update_chkpt_selection_copies_viz(tmp_path, monkeypatch) -> None:
-    # sel/viz/ and best/viz/ mirror the whole viz/ dir (cache/ + vanilla/ + pooled/) of the eval each
+    # sel/viz/ and best/viz/ mirror the viz/ stills (every panel-group dir, not cache/) of the eval each
     # one's metrics came from: trials 1 and 2 both select chkpt 2 (the mean's peak) while trial 1's own best is chkpt 1.
     # trial 2 has no viz/ (outside the viz seed window): no viz/ copy at all; and a stale copy from
     # an earlier selection is replaced, not merged
@@ -271,10 +271,10 @@ def test_update_chkpt_selection_copies_viz(tmp_path, monkeypatch) -> None:
     (tmp_path / "coord_metadata.json").write_text(json.dumps({"n_crashes": {}, "sel_chkpt": {}}))
     for idx in ("1", "2"):
         dpath_viz = tmp_path / "_trial" / "1" / "eval" / "all" / idx / "viz"
-        for sub in ("vanilla/6panel/joint.png", "pooled/6panel/joint.png", "cache/embs.npz"):
+        for sub in ("6panel/joint.png", "2panel/pca/joint.png", "cache/embs.npz"):
             (dpath_viz / sub).parent.mkdir(parents=True, exist_ok=True)
             (dpath_viz / sub).write_text(f"eval{idx}")
-    fpath_stale = tmp_path / "_trial" / "1" / "eval" / "sel" / "viz" / "vanilla" / "stale.png"
+    fpath_stale = tmp_path / "_trial" / "1" / "eval" / "sel" / "viz" / "7panel" / "stale.png"
     fpath_stale.parent.mkdir(parents=True)
     fpath_stale.write_text("stale")
 
@@ -285,7 +285,7 @@ def test_update_chkpt_selection_copies_viz(tmp_path, monkeypatch) -> None:
 
     dpath_evals = tmp_path / "_trial" / "1" / "eval"
     for name, idx in (("sel", "2"), ("best", "1")):
-        for sub in ("vanilla/6panel/joint.png", "pooled/6panel/joint.png"):
+        for sub in ("6panel/joint.png", "2panel/pca/joint.png"):
             assert (dpath_evals / name / "viz" / sub).read_text() == f"eval{idx}"
         assert not (dpath_evals / name / "viz" / "cache").exists()
     assert not fpath_stale.exists()
@@ -606,6 +606,17 @@ def test_stats_table_grid_marks_killed_rows() -> None:
     assert killed_rows == {1}
 
 
+def test_agg_label_names_the_spread_only_where_a_cell_shows_one() -> None:
+    # a table's title names what its cells carry: the mean ± the spread type, spelled as stats.yaml spells it, where
+    # some cell aggregates several trials -- plain 'mean' where every cell is a single trial's (or empty)
+    single = [["Coord", "All"], ["c0 (1)", "40.00"], ["c1 (0)", "-"]]
+    several = [["Coord", "All"], ["c0 (2)", "55.00 ± 7.07"], ["c1 (1)", "40.00"]]
+
+    assert report._agg_label("std", [single]) == "mean"
+    assert report._agg_label("std", [several]) == "mean ± std"
+    assert report._agg_label("ste", [single, several]) == "mean ± ste"
+
+
 def test_update_arm_metrics_writes_pngs(tmp_path, monkeypatch) -> None:
     # the arm's arm_summary/performance/ tables + convergence plots for one dataset, with one 'Coord' row per coord of
     # the arm with >= 1 completed trial there -- "c1" is planned in phase_metadata.json but has no
@@ -726,7 +737,7 @@ def test_update_arm_metrics_hpo2d_table(tmp_path, monkeypatch) -> None:
     fpath, title, grid, winners, killed = drawn["scores-hpo2d_LR_Scale0.png"]
     assert fpath.parent.parts[-2:] == ("arm_summary", "performance")
     assert drawn["scores-hpo2d_LR_Scale0_joint-macro.png"][0].parent.parts[-2:] == ("performance", "secondary")
-    assert title == "Composite mAP (Native; mean ± STD)\nhp\nCUB"  # two swept variables: nothing to take a maximum over
+    assert title == "Composite mAP (Native; mean)\nhp\nCUB"  # one trial a cell: no spread to name; two swept variables: nothing to take a maximum over
     assert grid == [
         ["LR \\ Scale0", "1", "4", "16"],  # the corner cell names the variables by their aliases
         ["2e-5", "40.00", "60.00", "50.00"],
@@ -760,7 +771,7 @@ def test_update_arm_metrics_hpo2d_tables_take_every_pair_at_the_best_of_the_rest
     stems = ["scores-hpo2d_LR_Scale0", f"scores-hpo2d_LR_{slf}", f"scores-hpo2d_Scale0_{slf}"]
     assert sorted(drawn) == sorted(f"{stem}{suffix}.png" for stem in stems for suffix in ("", "_joint", "_joint-macro", "_native-macro"))
     _, title, grid, winners, killed = drawn["scores-hpo2d_LR_Scale0.png"]
-    assert title == f"Composite mAP (Native; mean ± STD; max over {slf})\nhp\nCUB"
+    assert title == f"Composite mAP (Native; mean ± std; max over {slf})\nhp\nCUB"
     assert grid == [
         ["LR \\ Scale0", "1", "4"],
         ["2e-5", "20.00", "30.00"],          # c1 over c0, c2 over c3
@@ -768,7 +779,7 @@ def test_update_arm_metrics_hpo2d_tables_take_every_pair_at_the_best_of_the_rest
     ]
     assert winners == {(2, 2)} and killed == {(2, 1)}
     _, title, grid, winners, killed = drawn[f"scores-hpo2d_LR_{slf}.png"]
-    assert title == "Composite mAP (Native; mean ± STD; max over Scale0)\nhp\nCUB"
+    assert title == "Composite mAP (Native; mean ± std; max over Scale0)\nhp\nCUB"
     assert grid == [
         [f"LR \\ {slf}", "100", "1000"],
         ["2e-5", "30.00", "25.00"],          # c2 over c0, c3 over c1
@@ -776,7 +787,7 @@ def test_update_arm_metrics_hpo2d_tables_take_every_pair_at_the_best_of_the_rest
     ]
     assert winners == {(2, 1)} and killed == set()
     _, title, grid, _, killed = drawn[f"scores-hpo2d_Scale0_{slf}.png"]
-    assert title == "Composite mAP (Native; mean ± STD; max over LR)\nhp\nCUB"
+    assert title == "Composite mAP (Native; mean ± std; max over LR)\nhp\nCUB"
     assert grid == [
         [f"Scale0 \\ {slf}", "100", "1000"],
         ["1", "50.00", "45.00"],             # c4 over c0, c5 over c1
@@ -804,13 +815,13 @@ def test_update_arm_metrics_hpo2d_tables_spell_by_the_campaigns_frozen_aliases(t
     assert {name for name in drawn if "_joint" not in name and "_native" not in name} == {
         "scores-hpo2d_Rate_loss.logits.scalars.scale.init.png", f"scores-hpo2d_Rate_{slf}.png", f"scores-hpo2d_loss.logits.scalars.scale.init_{slf}.png"}
     _, title, grid, _, _ = drawn["scores-hpo2d_Rate_loss.logits.scalars.scale.init.png"]
-    assert title == f"Composite mAP (Native; mean ± STD; max over {slf})\nhp\nCUB"
+    assert title == f"Composite mAP (Native; mean; max over {slf})\nhp\nCUB"
     assert grid == [
         ["Rate \\ loss.logits.scalars.scale.init", "1", "4"],
         ["slow", "40.00", "-"],
         ["2.0e-4", "-", "-"],  # no alias frozen for it: formatted like any unaliased value
     ]
-    assert drawn[f"scores-hpo2d_loss.logits.scalars.scale.init_{slf}.png"][1] == "Composite mAP (Native; mean ± STD; max over Rate)\nhp\nCUB"
+    assert drawn[f"scores-hpo2d_loss.logits.scalars.scale.init_{slf}.png"][1] == "Composite mAP (Native; mean; max over Rate)\nhp\nCUB"
 
 
 def test_update_arm_metrics_hpo2d_tables_follow_the_plan(tmp_path, monkeypatch) -> None:
@@ -901,7 +912,7 @@ def test_scale_tables_split_the_rows_by_the_scales_they_record(tmp_path, monkeyp
     report.update_arm_metrics("cub", "hp", _EVAL_GROUPS, _stats())
     scale_tables = [(fpath.parent.name, title, grid) for fpath, title, grid in tables if fpath.name == "table.png"]
     assert [name for name, _, _ in scale_tables] == ["scale", "logscale", "scale1", "scale2", "logscale1", "logscale2"]
-    assert [title for _, title, _ in scale_tables] == [f"{heading} (mean ± STD)\nhp\nCUB" for heading in (
+    assert [title for _, title, _ in scale_tables] == [f"{heading} (mean)\nhp\nCUB" for heading in (
         "Logit Scale α", "Logit Log-Scale log α", "Logit Scale α₁", "Logit Scale α₂", "Logit Log-Scale log α₁", "Logit Log-Scale log α₂")]
     assert scale_tables[0][2][1:] == [["a (1)", "10.00", "12.00", "12.00", "12.00"]]  # scale: a alone
     assert scale_tables[2][2][1:] == [["b (1)", "10.00", "20.00", "20.00", "20.00"]]  # scale1: b alone
@@ -944,11 +955,12 @@ def test_update_arm_metrics_writes_scale_tables(tmp_path, monkeypatch) -> None:
     scale_tables = [t for t in tables if t[0].name == "table.png"]
     assert [fpath.parts[-3:] for fpath, *_ in scale_tables] == [("arm_summary", "scale", "table.png"), ("arm_summary", "logscale", "table.png")]
     fpath, title, grid, bold_high, heatmap = scale_tables[0]
-    assert title == "Logit Scale α (mean ± STD)\nhp\nCUB" and not bold_high and not heatmap
+    assert title == "Logit Scale α (mean ± std)\nhp\nCUB" and not bold_high and not heatmap
     assert grid == [["Coord", "Init", "Sel", "Best", "Final"],
                     ["a (2)", "10.00 ± 0.00", "13.00 ± 1.41", "13.00 ± 1.41", "13.00 ± 1.41"]]
-    assert scale_tables[1][1] == "Logit Log-Scale log α (mean ± STD)\nhp\nCUB"
+    assert scale_tables[1][1] == "Logit Log-Scale log α (mean ± std)\nhp\nCUB"
     assert scale_tables[1][2][1] == ["a (2)", "-10.00 ± 0.00", "-13.00 ± 1.41", "-13.00 ± 1.41", "-13.00 ± 1.41"]
+    assert next(t[1] for t in tables if t[0].name == "scores.png") == "mAP (Native; mean ± std)\nhp\nCUB"  # the score table's, alike
 
 
 def test_update_dataset_metrics_writes_scale_tables(tmp_path, monkeypatch) -> None:
@@ -969,7 +981,7 @@ def test_update_dataset_metrics_writes_scale_tables(tmp_path, monkeypatch) -> No
     report.update_dataset_metrics("cub", _EVAL_GROUPS, _stats())
     scale_tables = [(fpath, title, grid) for fpath, title, grid in tables if fpath.parent.name == "scale"]
     assert [fpath for fpath, _, _ in scale_tables] == [tmp_path / "_dataset" / "cub" / "dataset_summary" / "scale" / "table.png"]
-    assert scale_tables[0][1] == "Logit Scale α (mean ± STD)\nCUB"
+    assert scale_tables[0][1] == "Logit Scale α (mean)\nCUB"
     assert scale_tables[0][2] == [["Arm", "Coord", "Init", "Sel", "Best", "Final"],
                                   ["hp", "b (1)", "10.00", "20.00", "20.00", "20.00"]]
 
@@ -1000,9 +1012,9 @@ def test_update_arm_metrics_mirrors_the_best_coords_learning_curves(tmp_path, mo
             _write_complete_trial(dpath_phase, "cub", "hp", coord, trial, base)
     _write_meta(dpath_phase, ["hp"], ["a", "b"], ["cub"], seeds=[42, 43])
     dpath_trial = _dpath_coord(dpath_phase, "cub", "hp", "b") / "_trial" / "2"
-    fpath = dpath_trial / "eval" / "sel" / "viz" / "vanilla" / "6panel" / "joint.png"
+    fpath = dpath_trial / "eval" / "sel" / "viz" / "6panel" / "joint.png"
     fpath.parent.mkdir(parents=True)
-    fpath.write_text("hp/b/2 vanilla/6panel/joint.png")
+    fpath.write_text("hp/b/2 6panel/joint.png")
     dpath_stray = dpath_phase / "_dataset" / "cub" / "_arm" / "hp" / "arm_summary" / "best_coord.tmp" / "9"
     dpath_stray.mkdir(parents=True)
 
@@ -1018,7 +1030,7 @@ def test_update_arm_metrics_mirrors_the_best_coords_learning_curves(tmp_path, mo
     for name in ("best", "sel"):
         assert ((dpath_best / "2" / "eval" / name / "scores.json").read_text()
                 == (dpath_trial / "eval" / name / "scores.json").read_text())
-    assert (dpath_best / "2" / "eval" / "sel" / "viz" / "vanilla" / "6panel" / "joint.png").read_text() == "hp/b/2 vanilla/6panel/joint.png"
+    assert (dpath_best / "2" / "eval" / "sel" / "viz" / "6panel" / "joint.png").read_text() == "hp/b/2 6panel/joint.png"
     assert not dpath_stray.parent.exists()
 
 
@@ -1792,7 +1804,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     # blank "-" row. mean cells are point values (no spread), unlike the per-dataset "± spread".
     # (the banner names the campaign and the study off the phase dir's path, CAMP/_study/STUDY/_phase/PHASE --
     # here tmp_path stands in for the phase dir)
-    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± STD)"
+    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± std)"
     assert grid[1][:8] == [None] * 8  # blank row below the study banner
     assert grid[2][0] == "CUB"
     assert grid[3][:8] == ["Arm", "Coord", "All", "ID", "OOD", "I2T", "I2I", "T2I"]
@@ -1849,7 +1861,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     # 2nd sheet: the accuracy analog (single I2T column per table), same layout/row order.
     # hp's cub trials have acc i2t 56.00/66.00 -> mean 61.00 (± 7.07 in the per-dataset table).
     agrid = [[c.value for c in row] for row in wb["Acc"].iter_rows()]
-    assert agrid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± STD)"
+    assert agrid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± std)"
     assert agrid[2][0] == "CUB"
     assert agrid[3][:3] == ["Arm", "Coord", "I2T"]
     assert agrid[4][:3] == ["hp", "c0 (2)", "61.00 ± 7.07"]
@@ -1869,7 +1881,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     # like the scores (the Mean table's point means, the trial blocks' single-trial cells), with no shading
     assert wb.sheetnames == ["mAP", "Acc", "scale", "logscale", "HW"]
     sgrid = [[c.value for c in row] for row in wb["scale"].iter_rows()]
-    assert sgrid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± STD)"
+    assert sgrid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± std)"
     assert sgrid[2][0] == "CUB"
     assert sgrid[3][:6] == ["Arm", "Coord", "Init", "Sel", "Best", "Final"]
     assert sgrid[4][:6] == ["hp", "c0 (2)", "10.00 ± 0.00", "10.00 ± 0.00", "10.00 ± 0.00", "10.00 ± 0.00"]
@@ -1886,7 +1898,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     # 5th sheet: the hardware analog, same layout/row order with the hw readings as columns (the
     # Mean table appends the crash totals); values asserted in test_update_phase_metrics_hw_sheet
     hgrid = [[c.value for c in row] for row in wb["HW"].iter_rows()]
-    assert hgrid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± STD)"
+    assert hgrid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± std)"
     assert hgrid[2][0] == "CUB"
     assert hgrid[3][:7] == ["Arm", "Coord", "Time Trial", "Mean Time Train", "Mean Time Eval", "Peak RAM", "Peak VRAM"]
     assert hgrid[4][:2] == ["hp", "c0 (2)"]
@@ -2021,7 +2033,7 @@ def test_update_phase_metrics_per_group_files(tmp_path, monkeypatch) -> None:
             f"secondary/camp_study_screen-{kind}_joint.xlsx", f"secondary/camp_study_screen-{kind}_native-macro.xlsx",
         ]
     ws = load_workbook(dpath_stats / "arms" / "camp_study_screen-arms.xlsx").active
-    assert ws.cell(row=1, column=1).value == f"{paths['root'].parent.name} - camp/study (Native; mean ± STD)"
+    assert ws.cell(row=1, column=1).value == f"{paths['root'].parent.name} - camp/study (Native; mean)"
     assert ws.cell(row=4, column=3).value == "All"
     assert [ws.cell(row=5, column=c).value for c in (1, 2, 3)] == ["hp", "c0 (1)", "50.00"]
     ws_macro = load_workbook(dpath_stats / "arms" / "secondary" / "camp_study_screen-arms_native-macro.xlsx").active
@@ -2045,7 +2057,7 @@ def test_update_phase_metrics_accuracy_sheet_at_the_selected_checkpoint(tmp_path
     wb = load_workbook(_fpath_wb(tmp_path, "arms"))
     grid = [[c.value for c in r] for r in wb.active.iter_rows()]
     agrid = [[c.value for c in r] for r in wb["Acc"].iter_rows()]
-    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± STD)"
+    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean)"
     assert agrid[0][0] == grid[0][0]
     assert grid[4][:3] == ["hp", "c0 (1)", "50.00"]   # mAP at the selected checkpoint
     assert agrid[4][:3] == ["hp", "c0 (1)", "56.00"]  # acc at the selected checkpoint
@@ -2418,7 +2430,7 @@ def test_update_phase_metrics_overrides_bands(tmp_path, monkeypatch) -> None:
     merged = {str(m) for m in ws.merged_cells.ranges}
     # bands: Arm Overrides (2 params) at A..B + separator C, Coord Overrides (1 param) at D + separator E;
     # the score blocks start at F. 4 rows (hp/lo, hp/hi, mp/lo, mp/hi): CUB table rows 5..8, Mean banner row 10
-    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± STD)"  # study banner stays top-left
+    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean)"  # study banner stays top-left
     assert grid[2][5] == "CUB"
     assert grid[3][5:7] == ["Arm", "Coord"]
     assert grid[9][5] == "Mean"
@@ -2643,7 +2655,7 @@ def test_update_phase_metrics_hw_sheet(tmp_path, monkeypatch) -> None:
     # overrides band at A..B + separator C; aggregate block at D -- dataset tables 7 wide (D..J),
     # the Mean table 10 (D..M, crash columns appended), so the block spans D..M and trial 1 starts
     # one separator later at O
-    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± STD)"
+    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± std)"
     assert grid[12][0] == "Arm Overrides"
     assert "A13:B13" in merged
     assert grid[13][:2] == ["loss.blend.lambda", "loss.loss1.targ"]
@@ -2737,7 +2749,7 @@ def test_update_test_stats_writes_stacked_tables_with_chkpt_column(tmp_path, mon
     assert wb.sheetnames == ["mAP", "Acc"]  # no hardware sheet: test runs no training
     ws = wb.active
     grid = [[c.value for c in row] for row in ws.iter_rows()]
-    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; test; mean ± STD)"
+    assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; test; mean ± std)"
     assert grid[2][0] == "CUB"
     assert grid[3][:9] == ["Arm", "Coord", "Chkpt", "All", "ID", "OOD", "I2T", "I2I", "T2I"]
     assert grid[4][:4] == ["hp", "c0 (2)", "7", "55.00 ± 7.07"]
@@ -3493,7 +3505,7 @@ def test_update_test_best_coord_mirrors_the_picks_test_evals(tmp_path, monkeypat
     dpath_coord = _dpath_coord(dpath_phase, "cub", "hp", "c1")
     for trial in (1, 2):
         dpath_sel = dpath_coord / "_trial" / str(trial) / "eval" / "sel"
-        for sub in ("scores.json", "secondary/scores_joint-macro.json", "viz/vanilla/6panel/joint.png", "viz/cache/embs.npz"):
+        for sub in ("scores.json", "secondary/scores_joint-macro.json", "viz/6panel/joint.png", "viz/cache/embs.npz"):
             (dpath_sel / sub).parent.mkdir(parents=True, exist_ok=True)
             (dpath_sel / sub).write_text(f"hp/c1/{trial} {sub}")
     dpath_best = dpath_phase / "_dataset" / "cub" / "_arm" / "hp" / "arm_summary" / "best_coord"
@@ -3507,7 +3519,7 @@ def test_update_test_best_coord_mirrors_the_picks_test_evals(tmp_path, monkeypat
         dpath_mirror = dpath_best / str(trial) / "eval" / "sel"
         assert (dpath_mirror / "scores.json").read_text() == f"hp/c1/{trial} scores.json"
         assert (dpath_mirror / "secondary" / "scores_joint-macro.json").read_text() == f"hp/c1/{trial} secondary/scores_joint-macro.json"
-        assert (dpath_mirror / "viz" / "vanilla" / "6panel" / "joint.png").read_text() == f"hp/c1/{trial} viz/vanilla/6panel/joint.png"
+        assert (dpath_mirror / "viz" / "6panel" / "joint.png").read_text() == f"hp/c1/{trial} viz/6panel/joint.png"
         assert not (dpath_mirror / "viz" / "cache").exists()
 
 

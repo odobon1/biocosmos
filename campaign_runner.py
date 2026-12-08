@@ -917,8 +917,8 @@ def _spawn_render(camp_name: str, study_name: str, phase: str, trial: tuple) -> 
     and the worker is held to a quarter of the cores so it doesn't oversubscribe the next trial's
     dataloaders -- the render has the whole next trial to finish, so it can afford to go slow. That core
     budget is enforced twice over: RENDER_MAX_WORKERS caps the plot-job process fan-out, and the
-    numba/BLAS thread caps hold the UMAP stage (NN-descent + layout run numba-parallel, the pooled PCA
-    runs on BLAS), which runs single-process BEFORE that fan-out and would otherwise burst to every core.
+    numba/BLAS thread caps hold the UMAP stage (NN-descent + layout run numba-parallel), which runs
+    single-process BEFORE that fan-out and would otherwise burst to every core.
     The returned proc carries `camp_name` / `study_name` / `phase` / `trial` (the (dataset, arm, coord, seed) it renders)
     as attributes, which _reconcile_render reads to tell whether a plan about to be applied touches the
     render's tree."""
@@ -996,7 +996,7 @@ def _trial_has_manif_cache(dpath_trial: Path) -> bool:
     if not dpath_evals.exists():
         return False
     for d in dpath_evals.iterdir():
-        if any((dpath_viz_cache(d) / name).exists() for name in ("projections.npz", "projections_pooled.npz", "embs.npz")):
+        if any((dpath_viz_cache(d) / name).exists() for name in ("projections.npz", "embs.npz")):
             return True
     return False
 

@@ -124,7 +124,7 @@ def _phases(cfg: StudyConfig) -> list[str]:
 def _check(camp_name: str, study_name: str, text: str) -> None:
     """Validate a read of a started study's yaml as campaign_runner validates one (_Study.read): it parses, its
     matrix expands, and every arm x coord's effective config is constructed for every dataset -- on THIS session's
-    allocation: a session the chain runs on a different number of GPUs (config/job_chain.yaml: slurm.n-gpus) is not
+    allocation: a session the chain runs on a different number of GPUs (the job chain settings' slurm.n-gpus) is not
     checked for. Raises (_INVALID)."""
     cfg, arms, coords, cfg_snapshot = _defn(text, camp_name, study_name)
     cr._Study(camp_name, study_name, cfg_snapshot)._check(cfg, arms, coords)

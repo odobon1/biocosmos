@@ -144,8 +144,8 @@ class Worker:
     def _reload_cfg(self) -> None:
         try:
             self.cfg = config.load_pool_config()
-        except (OSError, yaml.YAMLError, TypeError) as e:
-            self.journal.write("config-invalid", error=repr(e))  # mid-edit: the last good read stands
+        except (OSError, yaml.YAMLError, TypeError, KeyError) as e:
+            self.journal.write("config-invalid", error=repr(e))  # mid-edit (the cluster's section gone included): the last good read stands
 
     def _beat(self) -> None:
         """Stamp every trial this worker owns, and verify the training trial's checkpoint progress: a commit

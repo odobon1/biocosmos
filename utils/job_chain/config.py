@@ -1,13 +1,18 @@
 """The job chain's settings and its MAGIC params.
 
-Settings: config/job_chain.yaml (PoolConfig; see the file for what each one means). Read live by the workers, never
-frozen into a study or a pool. Everything else the chain runs on is a MAGIC param: fixed below, not a setting."""
+Settings: config/harness/job_chain.yaml, one section per cluster (PoolConfig; see the file for what each one
+means). Read live by the workers, never frozen into a study or a pool. Everything else the chain runs on is a
+MAGIC param: fixed below, not a setting."""
 
 from dataclasses import dataclass
 import yaml
 
 from utils.config import field_kwargs
-from utils.paths import paths
+from utils.paths import cluster, paths
+
+
+# the settings file's top-level key per cluster: a chain reads the section of the cluster it runs on
+CLUSTER_KEY = {"ice-slurm": "pace", "hipergator": "hpg"}
 
 
 # ---- MAGIC params: timers (seconds) ----
@@ -57,7 +62,7 @@ class PoolConfig:
         # an invalid read here, not a failure wherever the value is first used (worker.Worker._reload_cfg keeps the
         # last good read)
         if not (isinstance(self.max_jobs, int) and isinstance(self.spawn_size, int) and isinstance(self.slurm, dict)):
-            raise TypeError(f"config/job_chain.yaml: max-jobs and spawn-size take an integer, slurm a mapping ({self})")
+            raise TypeError(f"job chain settings: max-jobs and spawn-size take an integer, slurm a mapping ({self})")
 
     @property
     def continuation_budget(self) -> int:
@@ -69,5 +74,5 @@ class PoolConfig:
 
 
 def load_pool_config() -> PoolConfig:
-    with open(paths["config"] / "job_chain.yaml") as f:
-        return PoolConfig(**field_kwargs(yaml.safe_load(f)))
+    with open(paths["config"] / "harness" / "job_chain.yaml") as f:
+        return PoolConfig(**field_kwargs(yaml.safe_load(f)[CLUSTER_KEY[cluster]]))

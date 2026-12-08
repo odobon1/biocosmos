@@ -24,7 +24,7 @@ if sys.platform == "win32":
 import campaign_runner as cr
 from tests.unit.job_chain_fakes import CAMP, FakeSlurm, Sandbox, events, ident, magic, make_cfg, make_pool, run_cluster
 from utils import chkpt
-from utils.job_chain import plan, queue
+from utils.job_chain import config as chain_config, plan, queue
 from utils.job_chain.queue import Trial
 from utils.job_chain.sched import Scheduler
 from utils.job_chain.spawn import Spawner
@@ -301,12 +301,12 @@ def test_a_chains_sessions_need_not_have_the_same_number_of_gpus(sandbox, slurm)
     assert sandbox.start(job_c, FAKE_N_GPUS="0").wait() != 0  # no GPU at all is no session
     assert "needs a GPU" in sandbox.output(job_c) and len(list((sandbox.dpath / "_job_chain").iterdir())) == 2
 
-def test_a_chain_is_not_started_off_pace_nor_a_second_time_by_a_requeued_job(sandbox, slurm) -> None:
+def test_a_chain_is_not_started_off_a_known_cluster_nor_a_second_time_by_a_requeued_job(sandbox, slurm) -> None:
     sandbox.queue(CAMP)
     job = slurm.add("camp-h200")
 
-    assert sandbox.start(job, SLURM_CLUSTER_NAME="hipergator").wait() != 0
-    assert "PACE ICE only" in sandbox.output(job)
+    assert sandbox.start(job, SLURM_CLUSTER_NAME="some-laptop").wait() != 0
+    assert "PACE ICE or HiPerGator only" in sandbox.output(job)
     # Slurm requeued the job the chain was started in (a node failure): its script must not start a second pool
     assert sandbox.start(job, restart=1).wait() != 0
     assert "has been requeued" in sandbox.output(job, 1)
@@ -488,21 +488,40 @@ def test_a_release_of_unknown_outcome_keeps_the_trial_until_it_is_known(worker, 
     assert worker.owned == {SP: token} and worker.current is None and queue.read_state(pool, SP)["status"] == "owned"
 
 def test_a_setting_of_the_wrong_type_is_a_bad_read_and_the_last_good_one_stands(worker, tmp_path, monkeypatch) -> None:
-    # config/job_chain.yaml is edited under a running chain. A value left blank or mistyped mid-edit still parses, and
+    # the job chain settings are edited under a running chain. A value left blank or mistyped mid-edit still parses, and
     # taken up it would fail where it is used -- max_jobs at the worker's next budget refill, in its main thread,
     # ending the session and, one by one, every other. It is refused at the read, like a file that doesn't parse
     good = worker.cfg
     monkeypatch.setitem(paths, "config", tmp_path)
-    for text in ("max-jobs:\nspawn-size: 2\nslurm: {gpu: h200}\n", "max-jobs: 4x\nspawn-size: 2\nslurm: {gpu: h200}\n",
-                 "max-jobs: 4\nspawn-size:\nslurm: {gpu: h200}\n", "max-jobs: 4\nspawn-size: 2\nslurm:\n"):
-        (tmp_path / "job_chain.yaml").write_text(text)
+    (tmp_path / "harness").mkdir()
+    fpath = tmp_path / "harness" / "job_chain.yaml"
+    for text in ("pace: {max-jobs: null, spawn-size: 2, slurm: {gpu: h200}}\n",
+                 "pace: {max-jobs: 4x, spawn-size: 2, slurm: {gpu: h200}}\n",
+                 "pace: {max-jobs: 4, spawn-size: null, slurm: {gpu: h200}}\n",
+                 "pace: {max-jobs: 4, spawn-size: 2, slurm: null}\n",
+                 "hpg: {max-jobs: 4, spawn-size: 2, slurm: {gpu: h200}}\n"):  # this cluster's section gone mid-edit
+        fpath.write_text(text)
         worker._reload_cfg()
         assert worker.cfg is good
 
-    assert len(events(worker.pool, event="config-invalid")) == 4
-    (tmp_path / "job_chain.yaml").write_text("max-jobs: 9\nspawn-size: 2\nslurm: {gpu: h200}\n")
+    assert len(events(worker.pool, event="config-invalid")) == 5
+    fpath.write_text("pace: {max-jobs: 9, spawn-size: 2, slurm: {gpu: h200}}\n")
     worker._reload_cfg()
     assert worker.cfg.continuation_budget == 9  # a good read is taken up
+
+def test_the_settings_are_read_from_the_clusters_own_section(worker, tmp_path, monkeypatch) -> None:
+    # config.CLUSTER_KEY maps each cluster to its section of config/harness/job_chain.yaml (pace / hpg): a worker
+    # reads the one of the cluster it runs on
+    monkeypatch.setitem(paths, "config", tmp_path)
+    (tmp_path / "harness").mkdir()
+    (tmp_path / "harness" / "job_chain.yaml").write_text(
+        "pace: {max-jobs: 1, spawn-size: 1, slurm: {gpu: pace-gpu}}\n"
+        "hpg: {max-jobs: 1, spawn-size: 1, slurm: {gpu: hpg-gpu}}\n")
+    worker._reload_cfg()  # the fakes pin the in-process cluster to ice-slurm
+    assert worker.cfg.slurm["gpu"] == "pace-gpu"
+    monkeypatch.setattr(chain_config, "cluster", "hipergator")
+    worker._reload_cfg()
+    assert worker.cfg.slurm["gpu"] == "hpg-gpu"
 
 @pytest.mark.parametrize("found_complete", [True, False])
 def test_only_a_trial_its_own_attempt_completes_refills_the_budget(worker, tmp_path, monkeypatch, found_complete) -> None:

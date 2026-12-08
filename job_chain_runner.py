@@ -1,5 +1,5 @@
 """
-The job chain (PACE ICE only): the studies of config/campaign_queue.yaml's campaigns run by a pool of Slurm sessions -- single- or
+The job chain (PACE ICE or HiPerGator): the studies of config/campaign_queue.yaml's campaigns run by a pool of Slurm sessions -- single- or
 multi-GPU, and not necessarily all on the same number of GPUs -- that share the work through files, add sessions up
 to the configured target, and replace themselves when their allocations end -- instead of by one
 `python -m campaign_runner` in one allocation (README: "Job chain"; utils/job_chain/). One command, run inside a GPU
@@ -19,7 +19,7 @@ There is nothing else to operate. A chain ends when its work does, or when it ca
 continuation budget); `scancel -u $USER` takes it down; and the next launch starts a new pool that picks up whatever
 the studies' artifacts show unfinished, as a relaunch of campaign_runner does with its own studies. The two do
 not share studies: one started by either is refused by the other. One chain at a time. Settings:
-config/job_chain.yaml.
+config/harness/job_chain.yaml, the section of the cluster the chain runs on (pace / hpg).
 """
 
 from argparse import ArgumentParser
@@ -65,8 +65,8 @@ def main() -> None:
     parser = ArgumentParser(prog="python -m job_chain_runner")
     parser.add_argument("--pool", help="(set by the chain on the jobs it submits) the pool this session joins")
     args = parser.parse_args()
-    if cluster != "ice-slurm":
-        raise SystemExit(f"python -m job_chain_runner runs on PACE ICE only (this cluster: {cluster}). Use python -m campaign_runner.")
+    if cluster not in ("ice-slurm", "hipergator"):
+        raise SystemExit(f"python -m job_chain_runner runs on PACE ICE or HiPerGator only (this cluster: {cluster}).")
     if torch.cuda.device_count() == 0:
         raise SystemExit("a job chain session needs a GPU; none is visible.")
     w = Worker(_start() if args.pool is None else _join(args.pool))

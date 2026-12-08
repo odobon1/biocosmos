@@ -28,11 +28,11 @@ def test_render_trial_copies_viz_to_selected_and_best(tmp_path, monkeypatch) -> 
     # already on disk; the stills come over, the cache stays in eval/all/ -- then rebuilds the arm's best_coord/
     # mirror, which copies them
     dpath_trial, rebuilt = _stub_render(tmp_path, monkeypatch)
-    cfg = {"pooled": {"enabled": False}, "store-cache": True, "stills": "all"}
+    cfg = {"store-cache": True, "stills": "all"}
 
     dpath_evals = dpath_trial / "eval" / "all"
     for idx in ("1", "2"):
-        for sub in ("vanilla/6panel/joint.png", "cache/projections.npz"):
+        for sub in ("6panel/joint.png", "cache/projections.npz"):
             fpath = dpath_evals / idx / "viz" / sub
             fpath.parent.mkdir(parents=True)
             fpath.write_text(f"eval{idx}")
@@ -40,8 +40,8 @@ def test_render_trial_copies_viz_to_selected_and_best(tmp_path, monkeypatch) -> 
 
     rmv.render_trial(dpath_trial, cfg_manifold_viz=cfg)
 
-    assert (dpath_trial / "eval" / "sel" / "viz" / "vanilla" / "6panel" / "joint.png").read_text() == "eval2"
-    assert (dpath_trial / "eval" / "best" / "viz" / "vanilla" / "6panel" / "joint.png").read_text() == "eval1"
+    assert (dpath_trial / "eval" / "sel" / "viz" / "6panel" / "joint.png").read_text() == "eval2"
+    assert (dpath_trial / "eval" / "best" / "viz" / "6panel" / "joint.png").read_text() == "eval1"
     assert not (dpath_trial / "eval" / "sel" / "viz" / "cache").exists()
     assert not (dpath_trial / "eval" / "best" / "viz" / "cache").exists()
     assert (dpath_evals / "1" / "viz" / "cache" / "projections.npz").exists()  # store-cache: the source cache stays
@@ -59,7 +59,7 @@ def test_render_trial_marks_selected_only_once_the_coord_is_complete(tmp_path, m
     fpath.parent.mkdir(parents=True)
     fpath.write_text("")
     (dpath_trial / "trial_metadata.json").write_text(json.dumps({"chkpt": {"sel": 1, "best": 1}}))
-    cfg = {"pooled": {"enabled": False}, "store-cache": True, "stills": "all"}
+    cfg = {"store-cache": True, "stills": "all"}
 
     rmv.render_trial(dpath_trial, cfg_manifold_viz=cfg)
     monkeypatch.setattr(rmv, "coord_complete", lambda dataset, arm, coord: (dataset, arm, coord) == ("cub", "hp", "c0"))
@@ -80,7 +80,7 @@ def test_render_trial_stills_marked_draws_only_the_marked_evals(tmp_path, monkey
         fpath.parent.mkdir(parents=True)
         fpath.write_text("")
     (dpath_trial / "trial_metadata.json").write_text(json.dumps({"chkpt": {"sel": 2, "best": 1}}))
-    cfg = {"pooled": {"enabled": False}, "store-cache": True, "stills": "marked"}
+    cfg = {"store-cache": True, "stills": "marked"}
 
     rmv.render_trial(dpath_trial, cfg_manifold_viz=cfg)
     assert calls == ["0", "1"]  # base + own best; sel masked while the coord is incomplete
@@ -95,12 +95,12 @@ def test_render_trial_leaves_unselected_trials_alone(tmp_path, monkeypatch) -> N
     # a trial not yet selected (trial_metadata.json's chkpt still unset -- e.g. rendered by hand mid-trial) gets no
     # viz copies
     dpath_trial, _ = _stub_render(tmp_path, monkeypatch)
-    fpath = dpath_trial / "eval" / "all" / "1" / "viz" / "vanilla" / "x.png"
+    fpath = dpath_trial / "eval" / "all" / "1" / "viz" / "6panel" / "x.png"
     fpath.parent.mkdir(parents=True)
     fpath.write_text("x")
     (dpath_trial / "trial_metadata.json").write_text(json.dumps({"chkpt": {"sel": None, "best": None}}))
 
-    rmv.render_trial(dpath_trial, cfg_manifold_viz={"pooled": {"enabled": False}, "store-cache": True, "stills": "all"})
+    rmv.render_trial(dpath_trial, cfg_manifold_viz={"store-cache": True, "stills": "all"})
 
     assert not (dpath_trial / "eval" / "sel").exists() and not (dpath_trial / "eval" / "best").exists()
 
@@ -112,12 +112,12 @@ def test_render_trial_full_render_drops_the_embeddings_when_not_stored(tmp_path,
     # The full render is also what a runner's post-trial render is: at its end the trial is owed one no longer
     # (render_owed, which a runner reads at its next launch to redo a render that was cut off)
     dpath_trial, _ = _stub_render(tmp_path, monkeypatch)
-    cfg = {"pooled": {"enabled": False}, "store-cache": False, "stills": "all"}
+    cfg = {"store-cache": False, "stills": "all"}
     render_owed = lambda: json.loads((dpath_trial / "trial_metadata.json").read_text())["render_owed"]
 
     dpath_evals = dpath_trial / "eval" / "all"
     for idx in ("1", "2"):
-        for sub in ("vanilla/6panel/joint.png", "cache/projections.npz", "cache/embs.npz"):
+        for sub in ("6panel/joint.png", "cache/projections.npz", "cache/embs.npz"):
             fpath = dpath_evals / idx / "viz" / sub
             fpath.parent.mkdir(parents=True, exist_ok=True)
             fpath.write_text(f"eval{idx}")
@@ -131,8 +131,8 @@ def test_render_trial_full_render_drops_the_embeddings_when_not_stored(tmp_path,
     for idx in ("1", "2"):
         assert not (dpath_evals / idx / "viz" / "cache" / "embs.npz").exists()
         assert (dpath_evals / idx / "viz" / "cache" / "projections.npz").exists()
-    assert (dpath_evals / "2" / "viz" / "vanilla" / "6panel" / "joint.png").exists()
-    assert (dpath_trial / "eval" / "sel" / "viz" / "vanilla" / "6panel" / "joint.png").read_text() == "eval2"
+    assert (dpath_evals / "2" / "viz" / "6panel" / "joint.png").exists()
+    assert (dpath_trial / "eval" / "sel" / "viz" / "6panel" / "joint.png").read_text() == "eval2"
 
 
 def test_render_test_trial_renders_the_lone_eval_and_rebuilds_the_mirror(tmp_path, monkeypatch) -> None:
@@ -150,7 +150,7 @@ def test_render_test_trial_renders_the_lone_eval_and_rebuilds_the_mirror(tmp_pat
     dpath_trial.mkdir(parents=True)
     (dpath_trial.parents[9] / "study_baseline_config.json").write_text(json.dumps({"frozen": {"train": {"split": {"split": "s1"}}}, "live": {}}))  # the study's
     (dpath_trial.parents[1] / "config.json").write_text(json.dumps({"split": {"train-pt": "trainval"}, "chkpt-stop": 3}))
-    cfg = {"umap": {"n-neighbors": 15}, "pooled": {"enabled": True}, "store-cache": True}
+    cfg = {"umap": {"n-neighbors": 15}, "store-cache": True}
 
     rmv.render_test_trial(dpath_trial, cfg)
 

@@ -1046,8 +1046,8 @@ DATASET2MARKER_SIZE = {
 class ManifoldVizConfig:
     """manifold_viz.yaml contents -- the whole manifold-viz subsystem: which trials run it (the
     n-seeds/n-seeds-offset seed window), whether the raw per-eval embeddings outlive the post-trial render
-    (store_cache), which panel groups are emitted and for which evals (stills), the pooled shared-frame fit,
-    the per-method params, and colors."""
+    (store_cache), which panel groups are emitted and for which evals (stills), the per-method params, and
+    colors."""
 
     n_seeds: int
     n_seeds_offset: int
@@ -1058,7 +1058,6 @@ class ManifoldVizConfig:
     plot_7panel: bool
     plot_6panel: bool
     stills: str
-    pooled: dict
     
     tsne: dict = field(default_factory=dict)
     umap: dict = field(default_factory=dict)
@@ -1077,12 +1076,6 @@ class ManifoldVizConfig:
 
         if self.stills not in ("all", "marked"):
             raise ValueError(f"stills must be 'all' or 'marked', got {self.stills!r}")
-
-        if self.pooled["budget"] <= 0:
-            raise ValueError(f"pooled.budget must be > 0, got {self.pooled['budget']}")
-
-        if self.pooled["pca-bounds"] not in (None, "final"):
-            raise ValueError(f"pooled.pca-bounds must be null or 'final', got {self.pooled['pca-bounds']!r}")
 
         if self.umap["n-neighbors"] < 2:
             raise ValueError(f"umap.n-neighbors must be >= 2, got {self.umap['n-neighbors']}")

@@ -8,7 +8,7 @@
 # (python -m tools.regen_manifold_viz CAMP).
 
 # ---- What gets COMPUTED and CACHED during/after a trial: the projection fits whose output lands in
-# projections.npz / projections_pooled.npz. Changing these invalidates those caches ----
+# projections.npz. Changing these invalidates that cache ----
 
 # Which seeds get manifold viz, as a window over each arm/coord/dataset group's seed sweep: a training trial is selected
 # iff n-seeds-offset <= idx_seed < n-seeds-offset + n-seeds (the sweep's length is the study config's n-trials-screen). A
@@ -25,20 +25,9 @@ store-cache: false  # {true, false}; (true) Keep each viz trial's raw per-eval e
 # embs.npz -- the bulk of a viz trial's footprint), the input a REFIT under new tsne.*/umap.* params
 # (tools.regen_manifold_viz) reads; (false) The post-trial render worker deletes each eval's embs.npz as the last
 # step of a trial's FULL render, once the UMAP fits have consumed it (a partial hand render -- evo_only/no_evo --
-# never deletes). The rest of the cache (projections.npz, projections_pooled.npz, orient_ref.pkl -- the fitted 2D
-# coords) is kept either way, so stills and GIFs can always be RE-RENDERED under edited render settings; only
-# refits need the embeddings. Test trials' eval/sel/viz/cache/ follows the same rule after their stills render
-
-pooled:  # Shared-frame manifold viz: one fit per method on all eval thresholds' embeddings pooled, then each
-# threshold plotted as a masked subset of the shared layout (the plot-* flags select the same groups, rendered
-# under viz/pooled/, GIFs under viz_dyn/pooled/); Note: (all 3 plot-* flags: false) --> projections still computed + saved
-  enabled: true  # {true, false}; (true) Compute the pooled PCA/t-SNE at end-of-trial + the pooled UMAP post-trial,
-  # and render the pooled plots; per-eval embeddings are cached either way (the per-eval UMAP fits read them too)
-  budget: 100_000  # Pooled point budget as a total sample volume across all thresholds;
-  # ((N_id + N_ood) * n_evals <= budget) --> all samples used, otherwise the pool is class-stratified subsampled to
-  # ~budget points total; a larger budget costs proportionally more compute -- most sharply for the pooled UMAP,
-  # which is a single CPU fit over the whole pool in the render worker
-  pca-bounds: final  # {null, final}
+# never deletes). The rest of the cache (projections.npz, orient_ref.pkl -- the fitted 2D coords) is kept either way,
+# so stills and GIFs can always be RE-RENDERED under edited render settings; only refits need the embeddings. Test
+# trials' eval/sel/viz/cache/ follows the same rule after their stills render
 
 tsne:
   perplexity: 30
@@ -58,7 +47,7 @@ plot-2panel: false   # {true, false}; (true) Plot the per-method leaf/penult pai
 plot-7panel: false   # {true, false}; (true) Plot the per-method 2x4 composites
 plot-6panel: true  # {true, false}; (true) Plot the cross-method grids (methods across, colorings down)
 
-stills: marked  # {all, marked}; Which evals get per-eval stills (viz/{vanilla,pooled}/): (all) every eval;
+stills: marked  # {all, marked}; Which evals get per-eval stills (viz/): (all) every eval;
 # (marked) only base (eval 0), the trial's own-best, and the coord's selected eval once the pick is final
 # (a pick landing on an unmarked eval later draws it on demand from its cached projections,
 # report.update_chkpt_selection). The evolving GIFs cover every eval either way, as do test trials' lone eval

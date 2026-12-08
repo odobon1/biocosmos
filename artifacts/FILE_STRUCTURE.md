@@ -97,39 +97,21 @@ Rendering and maintenance:
                                                                                                   </li>
                                                                                                   <li>
                                                                                                     <details open>
-                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>viz/</code> <strong>(manifold viz trials only)</strong></summary>
+                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>viz/</code> <strong>(manifold viz trials only; stills per manifold-viz.stills: all for every eval; marked for eval 0, the trial's best and the coord's selected only)</strong></summary>
                                                                                                       <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                                         <li>
                                                                                                           <details open>
                                                                                                             <summary style="cursor:pointer;line-height:1.6;"><code>cache/</code></summary>
                                                                                                             <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                                               <li style="line-height:1.6;">🟩 <code style="color:#218739;">embs.npz</code> <strong>(manifold-viz.store-cache: true)</strong></li>
-                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">orient_ref.pkl</code> <strong>(evals with vanilla/ stills)</strong></li>
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">orient_ref.pkl</code> <strong>(evals with stills)</strong></li>
                                                                                                               <li style="line-height:1.6;">🟩 <code style="color:#218739;">projections.npz</code></li>
-                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">projections_pooled.npz</code> <strong>(manifold-viz.pooled.enabled: true)</strong></li>
                                                                                                             </ul>
                                                                                                           </details>
                                                                                                         </li>
-                                                                                                        <li>
-                                                                                                          <details open>
-                                                                                                            <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold-viz.pooled.enabled: true; same evals as vanilla/)</strong></summary>
-                                                                                                            <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
-                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
-                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
-                                                                                                            </ul>
-                                                                                                          </details>
-                                                                                                        </li>
-                                                                                                        <li>
-                                                                                                          <details open>
-                                                                                                            <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code> <strong>(manifold-viz.stills: all for every eval; marked for eval 0, the trial's best and the coord's selected only)</strong></summary>
-                                                                                                            <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
-                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
-                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
-                                                                                                            </ul>
-                                                                                                          </details>
-                                                                                                        </li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                                       </ul>
                                                                                                     </details>
                                                                                                   </li>
@@ -156,26 +138,9 @@ Rendering and maintenance:
                                                                                               <details open>
                                                                                                 <summary style="cursor:pointer;line-height:1.6;"><code>viz/</code> <strong>(manifold viz trials only)</strong></summary>
                                                                                                 <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                  <li>
-                                                                                                    <details open>
-                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold-viz.pooled.enabled: true)</strong></summary>
-                                                                                                      <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
-                                                                                                      </ul>
-                                                                                                    </details>
-                                                                                                  </li>
-                                                                                                  <li>
-                                                                                                    <details open>
-                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
-                                                                                                      <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
-                                                                                                      </ul>
-                                                                                                    </details>
-                                                                                                  </li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                                 </ul>
                                                                                               </details>
                                                                                             </li>
@@ -209,26 +174,9 @@ Rendering and maintenance:
                                                                                                       </ul>
                                                                                                     </details>
                                                                                                   </li>
-                                                                                                  <li>
-                                                                                                    <details open>
-                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(manifold-viz.pooled.enabled: true)</strong></summary>
-                                                                                                      <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
-                                                                                                      </ul>
-                                                                                                    </details>
-                                                                                                  </li>
-                                                                                                  <li>
-                                                                                                    <details open>
-                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
-                                                                                                      <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
-                                                                                                      </ul>
-                                                                                                    </details>
-                                                                                                  </li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                                 </ul>
                                                                                               </details>
                                                                                             </li>
@@ -293,26 +241,9 @@ Rendering and maintenance:
                                                                                   <details open>
                                                                                     <summary style="cursor:pointer;line-height:1.6;"><code>viz_dyn/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(manifold viz trials only)</strong></summary>
                                                                                     <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                      <li>
-                                                                                        <details open>
-                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold-viz.pooled.enabled: true)</strong></summary>
-                                                                                          <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.gif</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
-                                                                                          </ul>
-                                                                                        </details>
-                                                                                      </li>
-                                                                                      <li>
-                                                                                        <details open>
-                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
-                                                                                          <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.gif</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
-                                                                                          </ul>
-                                                                                        </details>
-                                                                                      </li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.gif</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.gif</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                     </ul>
                                                                                   </details>
                                                                                 </li>
@@ -390,26 +321,9 @@ Rendering and maintenance:
                                                                                         <details open>
                                                                                           <summary style="cursor:pointer;line-height:1.6;"><code>viz/</code> <strong>(manifold viz trials only)</strong></summary>
                                                                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                            <li>
-                                                                                              <details open>
-                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <strong>(manifold-viz.pooled.enabled: true)</strong></summary>
-                                                                                                <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
-                                                                                                </ul>
-                                                                                              </details>
-                                                                                            </li>
-                                                                                            <li>
-                                                                                              <details open>
-                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
-                                                                                                <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
-                                                                                                </ul>
-                                                                                              </details>
-                                                                                            </li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                           </ul>
                                                                                         </details>
                                                                                       </li>
@@ -433,26 +347,9 @@ Rendering and maintenance:
                                                                                         <details open>
                                                                                           <summary style="cursor:pointer;line-height:1.6;"><code>viz/</code> <strong>(manifold viz trials only)</strong></summary>
                                                                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                            <li>
-                                                                                              <details open>
-                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>pooled/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(manifold-viz.pooled.enabled: true)</strong></summary>
-                                                                                                <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
-                                                                                                </ul>
-                                                                                              </details>
-                                                                                            </li>
-                                                                                            <li>
-                                                                                              <details open>
-                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>vanilla/</code></summary>
-                                                                                                <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
-                                                                                                </ul>
-                                                                                              </details>
-                                                                                            </li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">2panel/{pca, tsne, umap}/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-2panel: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">6panel/{id, joint_id, joint_ood, joint, ood}.png</code> <strong>(manifold-viz.plot-6panel: true)</strong></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">7panel/{pca, tsne, umap}/joint.png</code> <strong>(manifold-viz.plot-7panel: true)</strong></li>
                                                                                           </ul>
                                                                                         </details>
                                                                                       </li>

@@ -335,18 +335,12 @@ def compute_tsne(embeddings, perplexity, init, chunk_elems, n_iter=1000):
     _log(f"Running GPU t-SNE on {embeddings.shape[0]} samples (dim={embeddings.shape[1]}) at perplexity {perplexity}...")
     return _tsne_torch(embeddings, np.asarray(init), perplexity=perplexity, chunk_elems=chunk_elems, n_iter=n_iter)
 
-def _pca_2d(embeddings):
-    """Reduce embedding dimensionality to 2D via PCA, silently. Uses the same solver/seed t-SNE uses for
+def compute_pca(embeddings):
+    """Reduce embedding dimensionality to 2D via PCA. Uses the same solver/seed t-SNE uses for
     its internal `init="pca"`, so this projection can be fed straight back as the t-SNE init (see
     `_pca_init`) instead of computing the same PCA twice."""
-    return PCA(n_components=2, svd_solver="randomized", random_state=42).fit_transform(embeddings)
-
-def compute_pca(embeddings):
-    """`_pca_2d`, announced -- for the in-loop compute, whose progress prints are wanted. The post-trial
-    UMAP stage calls `_pca_2d` instead: it runs in the detached render worker, which shares a terminal
-    with the next trial's progress bar, so it stays silent."""
     _log(f"Running PCA on {embeddings.shape[0]} samples (dim={embeddings.shape[1]})...")
-    return _pca_2d(embeddings)
+    return PCA(n_components=2, svd_solver="randomized", random_state=42).fit_transform(embeddings)
 
 def _pca_init(pca_2d):
     """Scale a 2D PCA projection to t-SNE's PCA-init convention (PC1 std -> 1e-4) so it can be reused
@@ -380,8 +374,7 @@ def compute_umap(embeddings, cfg_umap, init):
         min_dist=cfg_umap["min-dist"],
         n_epochs=cfg_umap["n-iter"],  # None -> UMAP's own default schedule
         init=np.ascontiguousarray(init, dtype=np.float32),
-        # low_memory=False: the faster NN-descent mode -- RAM is not the constraint on these nodes, and the
-        # pooled fits (up to pooled.budget points) are where the slow low-memory path actually costs minutes
+        # low_memory=False: the faster NN-descent mode -- RAM is not the constraint on these nodes
         low_memory=False,
         verbose=False,
     )
@@ -798,13 +791,11 @@ def _composite_frame(sc_by, data, marker_size):
         sc.set_facecolors(rgba[order])
         sc.set_sizes(np.full(len(order), marker_size))
 
-def composite_plot(grid, comp, fpath_png, suptitle, style, limits=None):
-    """Static flush-grid PNG (single frame at the given marker size). `comp` maps stem -> (proj, rgba).
-    `limits` (stem -> (xlim, ylim)) overrides the per-panel auto-fit -- the pooled pca-bounds='final'
-    frame; None auto-fits each panel to its own points."""
+def composite_plot(grid, comp, fpath_png, suptitle, style):
+    """Static flush-grid PNG (single frame at the given marker size). `comp` maps stem -> (proj, rgba);
+    each panel's axes are fit to its own points."""
     stems = _stems_of(grid)
-    if limits is None:
-        limits = {s: _limits_for(style.method, [comp[s][0]]) for s in stems}
+    limits = {s: _limits_for(style.method, [comp[s][0]]) for s in stems}
     data = {s: (comp[s][0], comp[s][1]) for s in stems}
     fig, sc_by = _composite_canvas(grid, limits, suptitle, _DPI, style)
     _composite_frame(sc_by, data, style.marker_size)
@@ -817,29 +808,26 @@ def _cids_by(cids_id, cids_ood):
     """{proj key: class-id list} for the three projection subjects (joint = ID followed by OOD)."""
     return {"id": cids_id, "ood": cids_ood, "joint": cids_id + cids_ood}
 
-def _resolved_evals(evals, names, stems, methods, cmaps, ema_tau, orient=True, fname="projections.npz"):
+def _resolved_evals(evals, names, stems, methods, cmaps, ema_tau):
     """Yield (name, {(method, stem): (proj, point_colors, alpha)}) one eval at a time, loading each cache
     ONCE and resolving it for every method in `methods` -- so a cross-method caller never re-reads a cache
-    per method, and no caller holds more than one eval's data. When `orient`, every method's cached
-    projection is aligned against the orientation reference carried across evals in order (the same sweep
+    per method, and no caller holds more than one eval's data. Every method's cached projection is aligned
+    against the orientation reference carried across evals in order (the same sweep
     render_evolution/render_eval reproduce) -- rigid for t-SNE/UMAP, sign-only for PCA (`_orient`).
-    `orient=False` (pooled mode) skips orientation entirely -- the pooled projections already share one
-    frame across thresholds. `fname` selects the per-eval or pooled cache. Only the panels in `stems` are
-    resolved (rest of grid blank)."""
+    Only the panels in `stems` are resolved (rest of grid blank)."""
     color_leaf, color_penult, color_nshot, cid_2_penult, cid_2_nshot = cmaps
     ref = {}  # running per-class CoM orientation reference per (method, proj key), carried across evals
     for d, name in zip(evals, names):
-        projs_by_method, cids_id, cids_ood = _load_projections(d, fname)
+        projs_by_method, cids_id, cids_ood = _load_projections(d)
         penults_id = [cid_2_penult[c] for c in cids_id]
         penults_ood = [cid_2_penult[c] for c in cids_ood]
         nshot_id = [cid_2_nshot[c] for c in cids_id]
+        cids_by = _cids_by(cids_id, cids_ood)
         resolved = {}
         for method in methods:
             projs = dict(projs_by_method[method])
-            if orient:  # align this eval to the running reference (rigid for t-SNE/UMAP, sign-only for PCA)
-                cids_by = _cids_by(cids_id, cids_ood)
-                for k in projs:
-                    projs[k], ref[(method, k)] = _orient(method, projs[k], cids_by[k], ref.get((method, k)), ema_tau)
+            for k in projs:  # align this eval to the running reference (rigid for t-SNE/UMAP, sign-only for PCA)
+                projs[k], ref[(method, k)] = _orient(method, projs[k], cids_by[k], ref.get((method, k)), ema_tau)
             for proj, labels, color_map, alpha, stem in _resolve_panels(
                     projs, cids_id, cids_ood, penults_id, penults_ood, color_leaf, color_penult, nshot_id, color_nshot):
                 if stem in stems:
@@ -847,17 +835,16 @@ def _resolved_evals(evals, names, stems, methods, cmaps, ema_tau, orient=True, f
         yield name, resolved
 
 def composite_evolving_gif(grid, subject, viz_context, evals, names, frame_ms, cmaps, ema_tau, limits, fpath_gif,
-                            style, orient=True, fname="projections.npz"):
+                            style):
     """Training-evolving GIF of a flush grid: one frame per eval (shown for its `frame_ms` entry), axes
     frozen to the cross-eval union (`limits`, precomputed by render_evolution). Loads + renders one eval's
     cache at a time and streams the frames to disk, so peak memory is independent of the number of
-    evals/checkpoints. The suptitle carries the manifold subject (from `_GRIDS`) and the eval name.
-    `orient`/`fname` select per-eval (oriented) vs pooled (shared-frame, `orient=False`) sources."""
+    evals/checkpoints. The suptitle carries the manifold subject (from `_GRIDS`) and the eval name."""
     stems = _stems_of(grid)
     supt = lambda name: _manifold_title(style.method, viz_context, subject, name)
     fig, sc_by = _composite_canvas(grid, limits, supt(names[0]), _DPI, style)
     def _frames():  # generator: render frames lazily (one eval loaded at a time) so they stream to disk
-        for name, resolved in _resolved_evals(evals, names, stems, (style.method,), cmaps, ema_tau, orient, fname):
+        for name, resolved in _resolved_evals(evals, names, stems, (style.method,), cmaps, ema_tau):
             _set_suptitle(fig, supt(name), fig.subplotpars.left)
             data = {s: (resolved[(style.method, s)][0], _rgba(resolved[(style.method, s)][1], resolved[(style.method, s)][2])) for s in stems}
             _composite_frame(sc_by, data, style.marker_size)
@@ -911,30 +898,27 @@ def _6panel_canvas(leaf_stem, penult_stem, limits, suptitle, dpi, style):
                         wspace=0, hspace=0)
     return fig, sc_by
 
-def _6panel_render(leaf_stem, penult_stem, data, fpath, suptitle, style, limits=None):
+def _6panel_render(leaf_stem, penult_stem, data, fpath, suptitle, style):
     """Static PNG of the cross-method grid.
-    `data` maps (method, stem) -> (proj, rgba). Per-cell axis limits come from each cell's own method,
-    except cells whose (method, stem) is in `limits` -- the pooled pca-bounds='final' frame overriding the
-    PCA row; the _RIGID methods' cells always auto-fit."""
-    limits = {**{k: _limits_for(k[0], [data[k][0]]) for k in data}, **(limits or {})}  # k = (method, stem)
+    `data` maps (method, stem) -> (proj, rgba). Per-cell axis limits come from each cell's own method."""
+    limits = {k: _limits_for(k[0], [data[k][0]]) for k in data}  # k = (method, stem)
     fig, sc_by = _6panel_canvas(leaf_stem, penult_stem, limits, suptitle, _DPI, style)
     _composite_frame(sc_by, data, style.marker_size)
     fig.savefig(fpath, dpi=_DPI)  # no bbox_inches="tight" -- double-rasterizes; margins already exact
     plt.close(fig)
 
 def _6panel_evolving_gif(leaf_stem, penult_stem, subject, viz_context, evals, names, frame_ms, cmaps, ema_tau,
-                         limits, fpath_gif, style, orient=True, fname="projections.npz"):
+                         limits, fpath_gif, style):
     """Cross-method (one column per method) training-evolving GIF for one subject's leaf/penult pair, one frame
     per eval (shown for its `frame_ms` entry).
     Sweeps every method's caches in lockstep (one eval loaded at a time, resolved for all methods) and
     streams the frames to disk, so peak memory is independent of the eval count; axes frozen to the
-    precomputed cross-eval union (`limits`, keyed (method, stem)). `orient`/`fname` select per-eval
-    (oriented) vs pooled (shared-frame, `orient=False`) sources."""
+    precomputed cross-eval union (`limits`, keyed (method, stem))."""
     stems = {leaf_stem, penult_stem}
     supt = lambda name: _manifold_title(None, viz_context, subject, name)
     fig, sc_by = _6panel_canvas(leaf_stem, penult_stem, limits, supt(names[0]), _DPI, style)
     def _frames():  # generator: one cache load per eval, resolved for every method, streamed to disk
-        for name, resolved in _resolved_evals(evals, names, stems, _METHODS, cmaps, ema_tau, orient, fname):
+        for name, resolved in _resolved_evals(evals, names, stems, _METHODS, cmaps, ema_tau):
             _set_suptitle(fig, supt(name), fig.subplotpars.left)
             data = {k: (resolved[k][0], _rgba(resolved[k][1], resolved[k][2]))
                     for k in ((m, s) for m in _METHODS for s in stems)}
@@ -946,16 +930,14 @@ def _6panel_evolving_gif(leaf_stem, penult_stem, subject, viz_context, evals, na
 
 def _render_grids(projs_by_method, cids_id, cids_ood, penults_id, penults_ood,
                   color_leaf, color_penult, nshot_id, color_nshot, legend_by_role,
-                  dpath_vis, cfg_manifold_viz, viz_context, tag, pca_limits=None):
+                  dpath_vis, cfg_manifold_viz, viz_context, tag):
     """Rank-0 render for one eval from ALREADY-ORIENTED projections ({method: {proj key: (N,2)}}), into
     dpath_vis/: the per-method stacked leaf(top)/penult(bottom) pairs (ID-only, OOD-only, the combined
     ID+OOD projection and its two partition-masked variants) under 2panel/<method>/, the 2x4 joint
     composite under 7panel/<method>/, and the cross-method grids (one column per method, one output per
     2panel subject) under 6panel/. `cfg_manifold_viz`'s plot-2panel/plot-7panel/plot-6panel flags gate
-    which groups are emitted. Each output is a static PNG.
-    `pca_limits` (proj key -> (xlim, ylim)) freezes every PCA panel to that box instead of auto-fitting to
-    this eval's points -- the pooled pca-bounds='final' frame (the _RIGID methods always auto-fit). Pure
-    renderer -- orientation/coloring/cache are the caller's job (render_eval)."""
+    which groups are emitted. Each output is a static PNG. Pure renderer -- orientation/coloring/cache are
+    the caller's job (render_eval)."""
     marker_size = DATASET2MARKER_SIZE[viz_context.dataset]
     bg_color = cfg_manifold_viz["bg-color"]
     def bake(projs):  # every panel's (proj, rgba); the grids below tile them into the pairs/composite/stacks
@@ -974,20 +956,18 @@ def _render_grids(projs_by_method, cids_id, cids_ood, penults_id, penults_ood,
             col_titles = _COMPOSITE_COL_TITLES if out_name == "joint_panel" else None
             style = RenderStyle(method, marker_size, legend_by_role, bg_color, col_titles)
             sub = {s: comp[method][s] for s in _stems_of(grid)}  # only this grid's panels (smaller to ship to a worker)
-            limits = {s: pca_limits[_STEM_PROJKEY[s]] for s in sub} if method == "PCA" and pca_limits else None
             fpath = dpath_vis / group / _METHOD_DIR[method] / f"{stem}.png"
             fpath.parent.mkdir(parents=True, exist_ok=True)
-            jobs.append((composite_plot, (grid, sub, fpath, suptitle, style, limits)))
+            jobs.append((composite_plot, (grid, sub, fpath, suptitle, style)))
     # cross-method grids (one column per method, _METHODS order left -> right): under viz/6panel/
     if cfg_manifold_viz["plot-6panel"]:
         style_6panel = RenderStyle(None, marker_size, legend_by_role, bg_color)
         for out_name, subject, leaf_stem, penult_stem in _6PANEL_SUBJECTS:
             suptitle = _manifold_title(None, viz_context, subject, tag)
             data = {(m, s): comp[m][s] for m in _METHODS for s in (leaf_stem, penult_stem)}
-            limits = {("PCA", s): pca_limits[_STEM_PROJKEY[s]] for s in (leaf_stem, penult_stem)} if pca_limits else None
             fpath = dpath_vis / "6panel" / f"{out_name}.png"
             fpath.parent.mkdir(parents=True, exist_ok=True)
-            jobs.append((_6panel_render, (leaf_stem, penult_stem, data, fpath, suptitle, style_6panel, limits)))
+            jobs.append((_6panel_render, (leaf_stem, penult_stem, data, fpath, suptitle, style_6panel)))
     _parallel_render(jobs)
 
 def _compute_projections(embs_id, embs_ood, cfg_tsne, chunk_elems):
@@ -1023,9 +1003,8 @@ def compute_projections(eval_bundle_id, eval_bundle_ood, dpath_cache, cfg_manifo
     training pipeline's ONLY in-loop viz work; orientation, coloring, and rendering are a separate pass
     over the cache (render_eval / render_evolution), kept off the collective path. Returns None.
 
-    The raw eval embeddings are also persisted to dpath_cache/embs.npz (float16 + cids): they feed the
-    post-trial UMAP fits (`compute_umap_projections`, `compute_umap_pooled`) and the end-of-trial pooled
-    t-SNE/PCA (`compute_pooled_projections`), all of which run after the in-loop compute is done."""
+    The raw eval embeddings are also persisted to dpath_cache/embs.npz (float16): they feed the
+    post-trial UMAP fits (`compute_umap_projections`), which run after the in-loop compute is done."""
     _log("computing projections")
     # ALL RANKS: sharded t-SNE + PCA projections (collective ops inside)
     tsne_projs, pca_projs = _compute_projections(
@@ -1039,59 +1018,11 @@ def compute_projections(eval_bundle_id, eval_bundle_ood, dpath_cache, cfg_manifo
     for k in tsne_projs:
         cache[f"tsne_{k}"] = tsne_projs[k]
     save_npz(dpath_cache / "projections.npz", **cache)
-    # raw embeddings (float16) for the post-trial UMAP fits + the end-of-trial pooled projection
+    # raw embeddings (float16) for the post-trial UMAP fits
     save_npz(dpath_cache / "embs.npz",
              embs_id=eval_bundle_id["embs_img"].detach().cpu().to(torch.float16).numpy(),
-             embs_ood=eval_bundle_ood["embs_img"].detach().cpu().to(torch.float16).numpy(),
-             cids_id=np.asarray(eval_bundle_id["cids_img"]),
-             cids_ood=np.asarray(eval_bundle_ood["cids_img"]))
+             embs_ood=eval_bundle_ood["embs_img"].detach().cpu().to(torch.float16).numpy())
     _log("projections complete")
-
-_POOLED_SEED = 42  # fixed seed for the pooled subsample: every rank must draw the SAME points so the
-                   # pool (and thus the collective sharded t-SNE input) is identical across ranks
-
-def _stratified_subsample(cids, m, seed):
-    """~m row indices class-stratified over `cids` (each class contributes ~proportionally to its size),
-    deterministic given (cids, seed); returns sorted indices, or all indices when m >= len(cids). Reused
-    across thresholds -- the eval set is in identical per-sample order at every threshold, so the same
-    indices select the SAME physical samples in every frame, and the pooled plots track those samples
-    migrating through the one shared layout."""
-    cids = np.asarray(cids)
-    n = len(cids)
-    if m >= n:
-        return np.arange(n)
-    rng = np.random.default_rng(seed)
-    picks = []
-    for c in np.unique(cids):  # sorted -> deterministic class order
-        idx_c = np.where(cids == c)[0]
-        k = min(len(idx_c), int(round(m * len(idx_c) / n)))
-        if k > 0:
-            picks.append(rng.choice(idx_c, size=k, replace=False))
-    return np.sort(np.concatenate(picks)) if picks else np.arange(0)
-
-def _pooled_block_sizes(m_id, m_ood):
-    """(proj key, per-threshold row count) for the pooled layout -- the block each threshold occupies in
-    the pooled fit's rows, in `_PROJ_KEYS` order (joint holds its ID rows then its OOD rows)."""
-    return (("id", m_id), ("ood", m_ood), ("joint", m_id + m_ood))
-
-def _pooled_pools(dirs, idx_id, idx_ood):
-    """Per-threshold subsample blocks (float16 on disk -> float32 for compute), pooled into id / ood /
-    joint. Reading e["embs_*"] materializes one threshold's full embeddings transiently, then indexes down
-    to the subsample, so peak memory is ~one threshold's embeddings plus the (small) subsample pool. Rows
-    are laid out in per-threshold contiguous blocks ([threshold0, threshold1, ...]) so a threshold's block
-    is a single contiguous slice (`_pooled_block_sizes`)."""
-    id_blocks, ood_blocks = [], []
-    for d in dirs:
-        with np.load(dpath_viz_cache(d) / "embs.npz") as e:
-            id_blocks.append(e["embs_id"][idx_id].astype(np.float32))
-            ood_blocks.append(e["embs_ood"][idx_ood].astype(np.float32))
-    pools = {
-        "id": np.concatenate(id_blocks, axis=0),
-        "ood": np.concatenate(ood_blocks, axis=0),
-        "joint": np.concatenate([np.concatenate([i, o], axis=0) for i, o in zip(id_blocks, ood_blocks)], axis=0),
-    }
-    del id_blocks, ood_blocks  # free the (duplicated in joint) block lists before the fit's buffers allocate
-    return pools
 
 def compute_umap_projections(dpath_evals, cfg_manifold_viz):
     """CPU, single process. Fit each eval's UMAP from its cached embs.npz and append umap_{id,ood,joint}
@@ -1129,106 +1060,17 @@ def compute_umap_eval(dpath_eval, cfg_umap, prev=None):
     save_npz(dpath_viz_cache(dpath_eval) / "projections.npz", **cache)
     return projs
 
-def compute_umap_pooled(dpath_evals, cfg_manifold_viz):
-    """CPU, single process. Fit ONE shared UMAP over all eval thresholds' pooled embeddings and append the
-    per-threshold blocks as umap_{id,ood,joint} to each <eval>/viz/cache/projections_pooled.npz -- the UMAP
-    counterpart of `compute_pooled_projections`, run by the post-trial render worker. Reuses the subsample
-    that compute_pooled_projections recorded in the pooled cache (idx_id/idx_ood), so the pooled UMAP
-    covers exactly the same points in the same row order as the pooled PCA/t-SNE. One fit spans the whole
-    sequence, so there is no init chain and no orientation here -- the frame is shared by construction.
-    Idempotent (returns immediately when the blocks are already cached in EVERY threshold; a sweep
-    killed mid-write refits from scratch rather than resuming half-done)."""
-    dirs = _ordered_eval_dirs(dpath_evals, "projections_pooled.npz")
-    if not dirs:
-        return
-    # completion probe on the LAST cache: the write loop below sweeps dirs in order, so the last dir
-    # carrying the UMAP blocks means every dir does. Probing the first would misread a sweep killed
-    # mid-write (threshold 0 written, the rest not) as complete and strand the tail without UMAP blocks;
-    # probing before loading also makes the already-done path free.
-    with np.load(dpath_viz_cache(dirs[-1]) / "projections_pooled.npz") as npz:
-        if "umap_joint" in npz:
-            return
-    caches = []
-    for d in dirs:
-        with np.load(dpath_viz_cache(d) / "projections_pooled.npz") as npz:
-            caches.append(dict(npz))  # materialize: the same paths are rewritten below with UMAP appended
-    idx_id, idx_ood = caches[0]["idx_id"], caches[0]["idx_ood"]
-    m_id, m_ood = len(idx_id), len(idx_ood)
-    pools = _pooled_pools(dirs, idx_id, idx_ood)
-    cfg_umap = cfg_manifold_viz["umap"]
-    # PCA over the same pool seeds the fit, mirroring the pooled t-SNE's init
-    projs = {k: compute_umap(pools[k], cfg_umap, _pca_2d(pools[k])) for k in _PROJ_KEYS}
-    del pools
-    for t, (d, cache) in enumerate(zip(dirs, caches)):
-        for k, blk in _pooled_block_sizes(m_id, m_ood):
-            cache[f"umap_{k}"] = projs[k][t * blk:(t + 1) * blk]
-        save_npz(dpath_viz_cache(d) / "projections_pooled.npz", **cache)
-
-def compute_pooled_projections(dpath_evals, cfg_manifold_viz, budget, chunk_elems):
-    """COLLECTIVE -- every rank must enter. Fit ONE shared PCA + t-SNE over ALL eval thresholds'
-    embeddings pooled (read from each eval's embs.npz) and, on rank 0, write per-threshold masked blocks
-    to <eval>/viz/cache/projections_pooled.npz. The pooled UMAP is fit off this path, post-trial, by
-    `compute_umap_pooled`, which reuses the subsample recorded here. The geometry is shared, so each threshold is a masked subset of the
-    single layout (no orientation needed) and the plots show the eval set migrating through a fixed frame
-    as training progresses.
-
-    The t-SNE's per-iteration repulsion compute is O(N^2) (memory is linear and not a constraint), so to
-    bound the pooled fit's runtime the pool is class-stratified subsampled to ~budget total points across
-    all thresholds (all samples used when the full pool (N_id+N_ood)*n_thresholds <= budget). The subsample
-    indices are fixed across thresholds (identical eval order), so a point is the SAME sample in every
-    frame. id/ood/joint are fit independently (mirroring the per-eval compute). Rows are laid out in
-    per-threshold contiguous blocks ([threshold0, threshold1, ...]; each joint block is its ID rows then
-    its OOD rows) so a threshold's block is a single contiguous slice.
-
-    Deterministic subsample + deterministic PCA init => the pool and init are identical on every rank, as
-    the collective sharded t-SNE requires."""
-    dirs = _ordered_eval_dirs(dpath_evals, "embs.npz")
-    if not dirs:
-        return
-    T = len(dirs)
-    with np.load(dpath_viz_cache(dirs[0]) / "embs.npz") as e0:  # eval set is fixed across thresholds -> any threshold's cids
-        cids_id, cids_ood = np.asarray(e0["cids_id"]), np.asarray(e0["cids_ood"])
-    n_id, n_ood, n_full = len(cids_id), len(cids_ood), len(cids_id) + len(cids_ood)
-    per_thresh = min(n_full * T, budget) / T  # target pooled ID + OOD points per threshold (all samples used when the full pool <= budget)
-    idx_id = _stratified_subsample(cids_id, min(n_id, int(round(per_thresh * n_id / n_full))), _POOLED_SEED)
-    idx_ood = _stratified_subsample(cids_ood, min(n_ood, int(round(per_thresh * n_ood / n_full))), _POOLED_SEED)
-    m_id, m_ood = len(idx_id), len(idx_ood)  # actual per-threshold counts (uniform across thresholds)
-    _log(f"pooling {T} thresholds -> t-SNE on {T * (m_id + m_ood)} pts (id {T * m_id}, ood {T * m_ood}) at budget {budget}")
-
-    pools = _pooled_pools(dirs, idx_id, idx_ood)
-    cfg_tsne = cfg_manifold_viz["tsne"]
-    tsne_projs, pca_projs = {}, {}
-    for k, pool in pools.items():  # collective sharded t-SNE per subject (id/ood/joint), one at a time
-        pca_projs[k] = compute_pca(pool)
-        tsne_projs[k] = compute_tsne(pool, perplexity=cfg_tsne["perplexity"], init=_pca_init(pca_projs[k]), chunk_elems=chunk_elems, n_iter=cfg_tsne["n-iter"])
-    if dist.is_initialized() and dist.get_rank() != 0:
-        return  # non-rank-0 ranks only participate in the collective compute
-    # split each pooled projection into per-threshold blocks; cache them (projections.npz schema) per eval
-    sub_cids_id, sub_cids_ood = cids_id[idx_id], cids_ood[idx_ood]
-    for t, d in enumerate(dirs):
-        # idx_* record which rows of embs.npz this subsample took, so the post-trial pooled UMAP
-        # (compute_umap_pooled) fits the exact same points in the same row order instead of re-deriving them
-        cache = {"cids_id": sub_cids_id, "cids_ood": sub_cids_ood, "idx_id": idx_id, "idx_ood": idx_ood}
-        for k, blk in _pooled_block_sizes(m_id, m_ood):
-            sl = slice(t * blk, (t + 1) * blk)
-            cache[f"pca_{k}"] = pca_projs[k][sl]
-            cache[f"tsne_{k}"] = tsne_projs[k][sl]
-        save_npz(dpath_viz_cache(d) / "projections_pooled.npz", **cache)
-    _log("pooled projections complete")
-
-def _load_projections(dpath_eval, fname="projections.npz"):
-    """Load an eval's cached raw projections from its viz cache (dpath_viz_cache(dpath_eval)/<fname>):
-    ({method: {proj key: (N,2)}}, cids_id, cids_ood) -- one entry per `_METHODS`, each keyed id/ood/joint.
-    `fname` selects the per-eval independent cache (projections.npz) or the pooled shared-frame cache
-    (projections_pooled.npz), which share this schema."""
-    npz = np.load(dpath_viz_cache(dpath_eval) / fname)
+def _load_projections(dpath_eval):
+    """Load an eval's cached raw projections from its viz cache (dpath_viz_cache(dpath_eval)/projections.npz):
+    ({method: {proj key: (N,2)}}, cids_id, cids_ood) -- one entry per `_METHODS`, each keyed id/ood/joint."""
+    npz = np.load(dpath_viz_cache(dpath_eval) / "projections.npz")
     return ({m: {k: npz[f"{_METHOD_DIR[m]}_{k}"] for k in _PROJ_KEYS} for m in _METHODS},
             list(npz["cids_id"]), list(npz["cids_ood"]))
 
 def _ordered_eval_dirs(dpath_evals, fname="projections.npz"):
     """Eval dirs that hold a cached <fname>, in chronological order (0 = base, 1..N). `fname`
-    selects the per-eval cache (projections.npz), the pooled cache (projections_pooled.npz), or the raw
-    embedding cache (embs.npz, swept by the pooled compute)."""
+    selects the projection cache (projections.npz) or the raw embedding cache (embs.npz, swept by the
+    UMAP fits)."""
     return sorted((d for d in dpath_evals.iterdir() if (dpath_viz_cache(d) / fname).exists()),
                   key=lambda d: _eval_sort_key(d.name))
 
@@ -1286,78 +1128,52 @@ def _no_panels_enabled(cfg_manifold_viz):
     viz dirs."""
     return not (cfg_manifold_viz["plot-2panel"] or cfg_manifold_viz["plot-7panel"] or cfg_manifold_viz["plot-6panel"])
 
-def _final_pca_limits(dpath_final, fname):
-    """PCA axis limits per proj key frozen to the FINAL eval's pooled projection (id/ood/joint each its
-    own bounding box) -- the manifold-viz.pooled.pca-bounds='final' frame shared by every pooled PCA
-    plot, so the per-threshold plots and the evolving GIF all sit in the converged final layout's box
-    (earlier thresholds' points can fall outside it)."""
-    projs_by_method, _, _ = _load_projections(dpath_final, fname)
-    return {k: _common_limits([projs_by_method["PCA"][k]]) for k in _PROJ_KEYS}
-
 @rank0
-def render_eval(dpath_evals, eval_name, cfg_manifold_viz, viz_context, chkpt, orient=True, fname="projections.npz"):
-    """Rank-0. Render one eval's plots from its cached projections into <eval_name>/viz/{vanilla,pooled}/,
+def render_eval(dpath_evals, eval_name, cfg_manifold_viz, viz_context, chkpt):
+    """Rank-0. Render one eval's plots from its cached projections into <eval_name>/viz/,
     titled by its eval label (`chkpt`: the trial's {'sel', 'best'} eval indices, marking those evals -- _eval_label).
 
-    Default (per-eval, `orient=True`, projections.npz): every method's independently-fit projection is
-    aligned against the reference accumulated over the prior evals on disk (rigid for t-SNE/UMAP, sign-only
-    for PCA), so it matches that eval's frame in the evolving GIF -- and needs no live state.
-
-    Pooled (`orient=False`, fname=projections_pooled.npz): the projection already shares one frame across
-    thresholds, so it is plotted as-is (no orientation, no ref cache) into <eval_name>/viz/pooled/. The
-    cache holds only this threshold's subsample, so colors are still built from the FULL eval set
-    (projections.npz) -- coloring by the subsample would reorder the count-ranked hues and break color
-    correspondence with the other plots. `cfg_manifold_viz`'s plot_2/4/7panel flags gate which panel groups."""
+    Every method's independently-fit projection is aligned against the reference accumulated over the prior
+    evals on disk (rigid for t-SNE/UMAP, sign-only for PCA), so it matches that eval's frame in the evolving
+    GIF -- and needs no live state. `cfg_manifold_viz`'s plot_2/4/7panel flags gate which panel groups."""
     if _no_panels_enabled(cfg_manifold_viz):
         return
-    # the incoming orientation reference through the prior evals (O(1) cache read); none for pooled
-    ref = _incoming_ref(dpath_evals, eval_name, cfg_manifold_viz["orient"]["ema-tau"]) if orient else None
-    pca_limits = (_final_pca_limits(_ordered_eval_dirs(dpath_evals, fname)[-1], fname)
-                  if not orient and cfg_manifold_viz["pooled"]["pca-bounds"] == "final" else None)
-    _render_cached_eval(dpath_evals / eval_name, cfg_manifold_viz, viz_context, _eval_label(eval_name, chkpt), ref, fname, pca_limits)
+    # the incoming orientation reference through the prior evals (O(1) cache read)
+    ref = _incoming_ref(dpath_evals, eval_name, cfg_manifold_viz["orient"]["ema-tau"])
+    _render_cached_eval(dpath_evals / eval_name, cfg_manifold_viz, viz_context, _eval_label(eval_name, chkpt), ref)
 
 @rank0
 def render_test_eval(dpath_eval, cfg_manifold_viz, viz_context, tag):
-    """Rank-0. Render a test trial's one eval (its eval/sel/) from its cached projections into its viz/vanilla/:
-    with no prior eval to align to, every method is oriented from scratch (the bootstrap frame). No pooled
-    variant -- a single threshold has nothing to share a frame with. `tag` is the title's eval label."""
+    """Rank-0. Render a test trial's one eval (its eval/sel/) from its cached projections into its viz/:
+    with no prior eval to align to, every method is oriented from scratch (the bootstrap frame). `tag` is the
+    title's eval label."""
     if _no_panels_enabled(cfg_manifold_viz):
         return
     _render_cached_eval(dpath_eval, cfg_manifold_viz, viz_context, tag, {})
 
-def _render_cached_eval(dpath_eval, cfg_manifold_viz, viz_context, tag, ref, fname="projections.npz", pca_limits=None):
-    """render_eval / render_test_eval's shared body: one eval's cached <fname> drawn into its viz/{vanilla,pooled}/.
+def _render_cached_eval(dpath_eval, cfg_manifold_viz, viz_context, tag, ref):
+    """render_eval / render_test_eval's shared body: one eval's cached projections drawn into its viz/.
     `ref` is the incoming orientation reference ({} for an eval with no prior: everything aligns to its own
-    bootstrap frame), applied to every method with the outgoing reference cached beside the projections;
-    None plots the projections as-is (the pooled shared frame) under viz/pooled/."""
-    projs_by_method, cids_id, cids_ood = _load_projections(dpath_eval, fname)
+    bootstrap frame), applied to every method with the outgoing reference cached beside the projections."""
+    projs_by_method, cids_id, cids_ood = _load_projections(dpath_eval)
     # color maps span the whole dataset so a class is colored identically in every plot; colors are
-    # assigned in order of how many plotted (ID+OOD) samples each class/penult-group has -> always the
-    # FULL eval set (projections.npz), so pooled's subsample keeps each class's per-eval-plot color
-    if fname == "projections.npz":
-        cids_id_full, cids_ood_full = cids_id, cids_ood
-    else:
-        _, cids_id_full, cids_ood_full = _load_projections(dpath_eval)
+    # assigned in order of how many plotted (ID+OOD) samples each class/penult-group has
     color_leaf, color_penult, color_nshot, cid_2_penult, cid_2_nshot, nst_names = \
-        _build_color_maps(viz_context, list(cids_id_full) + list(cids_ood_full), cfg_manifold_viz["color"])
+        _build_color_maps(viz_context, cids_id + cids_ood, cfg_manifold_viz["color"])
     penults_id = [cid_2_penult[c] for c in cids_id]
     penults_ood = [cid_2_penult[c] for c in cids_ood]
     nshot_id = [cid_2_nshot[c] for c in cids_id]  # OOD samples are drawn black, not bucketed
-    if ref is not None:
-        ema_tau = cfg_manifold_viz["orient"]["ema-tau"]
-        cids_by = _cids_by(cids_id, cids_ood)
-        render_projs = {}
-        for m in _METHODS:
-            render_projs[m] = {}
-            for k, proj in projs_by_method[m].items():
-                render_projs[m][k], ref[(m, k)] = _orient(m, proj, cids_by[k], ref.get((m, k)), ema_tau)
-        _save_orient_ref(dpath_eval, ref, ema_tau)  # cache outgoing ref (before plotting) so the next eval reads it in O(1)
-    else:  # pooled: shared frame across thresholds -> no orientation
-        render_projs = projs_by_method
+    ema_tau = cfg_manifold_viz["orient"]["ema-tau"]
+    cids_by = _cids_by(cids_id, cids_ood)
+    render_projs = {}
+    for m in _METHODS:
+        render_projs[m] = {}
+        for k, proj in projs_by_method[m].items():
+            render_projs[m][k], ref[(m, k)] = _orient(m, proj, cids_by[k], ref.get((m, k)), ema_tau)
+    _save_orient_ref(dpath_eval, ref, ema_tau)  # cache outgoing ref (before plotting) so the next eval reads it in O(1)
     _render_grids(render_projs, cids_id, cids_ood, penults_id, penults_ood,
                   color_leaf, color_penult, nshot_id, color_nshot, _legend_specs(color_nshot, nst_names),
-                  dpath_viz_plots(dpath_eval, pooled=ref is None), cfg_manifold_viz, viz_context, tag,
-                  pca_limits)
+                  dpath_viz_plots(dpath_eval), cfg_manifold_viz, viz_context, tag)
 
 def _eval_sort_key(name):
     """Chronological order of eval dirs: named by checkpoint index, 0 (the base eval) first."""
@@ -1376,14 +1192,13 @@ def _eval_marks(name, chkpt):
     return [m for m, hit in (("base", idx == 0), ("best", chkpt["best"] == idx), ("selected", chkpt["sel"] == idx)) if hit]
 
 @rank0
-def _evolution_limits(evals, ema_tau, orient=True, fname="projections.npz"):
+def _evolution_limits(evals, ema_tau):
     """One streaming pass over the caches accumulating the cross-eval axis bounds per (method, proj key)
     while holding only one eval at a time: a bounding box (running min/max) for the bbox methods and a
     square bound (running max |coord|) for the _RIGID ones. The accumulated bounds are taken over ORIENTED
     projections -- orientation moves points (rigidly about the origin for t-SNE/UMAP, a sign flip for PCA),
     so the bound must follow the same orientation sweep as the render. Reuses _common_limits/_square_limits on the
-    accumulated extremes so the frozen axes are identical to materializing every eval. `orient=False`/
-    `fname` (pooled mode) take the bound over the raw pooled projections (already one shared frame).
+    accumulated extremes so the frozen axes are identical to materializing every eval.
     Returns {(method, proj key): (xlim, ylim)} for every method x id/ood/joint."""
     pairs = [(m, k) for m in _METHODS for k in _PROJ_KEYS]
     lo = {p: None for p in pairs}       # bbox methods: running per-axis min/max
@@ -1391,12 +1206,10 @@ def _evolution_limits(evals, ema_tau, orient=True, fname="projections.npz"):
     absmax = {p: 0.0 for p in pairs}    # _RIGID methods: running max |coord| over oriented projections
     ref = {}                            # (method, proj key) -> running orientation reference (per-class CoM)
     for d in evals:
-        projs_by_method, cids_id, cids_ood = _load_projections(d, fname)
+        projs_by_method, cids_id, cids_ood = _load_projections(d)
         cids_by = _cids_by(cids_id, cids_ood)
         for m, k in pairs:
-            proj = projs_by_method[m][k]
-            if orient:  # pooled projections already share one frame -> bound the raw projection
-                proj, ref[(m, k)] = _orient(m, proj, cids_by[k], ref.get((m, k)), ema_tau)
+            proj, ref[(m, k)] = _orient(m, projs_by_method[m][k], cids_by[k], ref.get((m, k)), ema_tau)
             if m in _RIGID:
                 absmax[(m, k)] = max(absmax[(m, k)], float(np.abs(proj).max()))
             else:
@@ -1411,23 +1224,20 @@ def _evolution_limits(evals, ema_tau, orient=True, fname="projections.npz"):
 
     return {p: _bound(p) for p in pairs}
 
-def render_evolution(dpath_evals, dpath_out, cfg_manifold_viz, viz_context, chkpt, orient=True, fname="projections.npz"):
+def render_evolution(dpath_evals, dpath_out, cfg_manifold_viz, viz_context, chkpt):
     """Rank-0. Assemble one GIF per grid (`_GRIDS`) showing the training evolution
     (Eval 0 (base) -> Eval 1 -> ... -> Eval N, each frame titled by its eval label -- _eval_label, `chkpt` marking
     the trial's sel/best evals): each eval contributes one frame, then the GIF hard-cuts
     to the next eval, axes/gridlines frozen across evals so only the points move. Reads each eval's
-    cached <fname> and writes the per-method grids under dpath_out/{2panel,7panel}/<method>/ plus
+    cached projections and writes the per-method grids under dpath_out/{2panel,7panel}/<method>/ plus
     the cross-method grids (one column per method) under dpath_out/6panel/.
 
-    Default (per-eval, projections.npz) orients every method by aligning each eval to a running reference
-    swept across evals -- the same orientation `render_eval` reproduces per eval. Pooled (`orient=False`,
-    projections_pooled.npz, dpath_out=viz_dyn/pooled) skips orientation: the pooled projections already share
-    one frame, so the GIF just masks the single layout to each threshold's subsample. Colors always come
-    from the FULL eval set (projections.npz) so class colors match the other plots. Caches are streamed one
-    eval at a time (frozen limits precomputed in a single pass), so peak memory doesn't scale with the number of checkpoints."""
+    Every method is oriented by aligning each eval to a running reference swept across evals -- the same
+    orientation `render_eval` reproduces per eval. Caches are streamed one eval at a time (frozen limits
+    precomputed in a single pass), so peak memory doesn't scale with the number of checkpoints."""
     if _no_panels_enabled(cfg_manifold_viz):
         return
-    evals = _ordered_eval_dirs(dpath_evals, fname)
+    evals = _ordered_eval_dirs(dpath_evals)
     if not evals:
         return
     names = [_eval_label(d.name, chkpt) for d in evals]
@@ -1439,17 +1249,13 @@ def render_evolution(dpath_evals, dpath_out, cfg_manifold_viz, viz_context, chkp
     marker_size = DATASET2MARKER_SIZE[viz_context.dataset]
     bg_color = cfg_manifold_viz["bg-color"]
     ema_tau = cfg_manifold_viz["orient"]["ema-tau"]
-    # eval set is fixed across checkpoints, so any eval's cids give the same (count-ordered) colors; always
-    # the FULL eval set (projections.npz, explicit -- NOT the pooled subsample) so a class keeps its color
-    _, cids_id, cids_ood = _load_projections(evals[-1], "projections.npz")
+    # eval set is fixed across checkpoints, so any eval's cids give the same (count-ordered) colors
+    _, cids_id, cids_ood = _load_projections(evals[-1])
     color_leaf, color_penult, color_nshot, cid_2_penult, cid_2_nshot, nst_names = \
         _build_color_maps(viz_context, cids_id + cids_ood, cfg_color)
     cmaps = (color_leaf, color_penult, color_nshot, cid_2_penult, cid_2_nshot)  # shipped to workers (O(classes))
     legends = _legend_specs(color_nshot, nst_names)  # per-color-role coloring legend for every panel
-    limits_by = _evolution_limits(evals, ema_tau, orient, fname)  # frozen axes per (method, proj key), single streaming pass
-    if not orient and cfg_manifold_viz["pooled"]["pca-bounds"] == "final":  # freeze pooled PCA to the final threshold's box
-        for k, lim in _final_pca_limits(evals[-1], fname).items():
-            limits_by[("PCA", k)] = lim
+    limits_by = _evolution_limits(evals, ema_tau)  # frozen axes per (method, proj key), single streaming pass
 
     jobs = []  # one evolving-GIF job per (render target, grid); fanned out across cores below
     # per-method grids, under <dpath_out>/<group>/<method_dir>/
@@ -1465,7 +1271,7 @@ def render_evolution(dpath_evals, dpath_out, cfg_manifold_viz, viz_context, chkp
             fpath = dpath_out / group / _METHOD_DIR[method] / f"{stem}.gif"
             fpath.parent.mkdir(parents=True, exist_ok=True)
             jobs.append((composite_evolving_gif, (grid, subject, viz_context, evals, names, frame_ms, cmaps,
-                                                   ema_tau, limits, fpath, style, orient, fname)))
+                                                   ema_tau, limits, fpath, style)))
     # cross-method evolving GIFs (one column per method): under <dpath_out>/6panel/
     if cfg_manifold_viz["plot-6panel"]:
         style_6panel = RenderStyle(None, marker_size, legends, bg_color)
@@ -1474,5 +1280,5 @@ def render_evolution(dpath_evals, dpath_out, cfg_manifold_viz, viz_context, chkp
             fpath = dpath_out / "6panel" / f"{out_name}.gif"
             fpath.parent.mkdir(parents=True, exist_ok=True)
             jobs.append((_6panel_evolving_gif, (leaf_stem, penult_stem, subject, viz_context, evals, names,
-                                                frame_ms, cmaps, ema_tau, limits, fpath, style_6panel, orient, fname)))
+                                                frame_ms, cmaps, ema_tau, limits, fpath, style_6panel)))
     _parallel_render(jobs)

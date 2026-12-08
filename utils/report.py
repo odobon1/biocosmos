@@ -56,7 +56,7 @@ from openpyxl.utils import get_column_letter
 from utils.config import fmt_name_value, group_path, load_snapshot, name_value, thaw_aliases
 from utils.ddp import rank0
 from utils.manifold_viz import VizContext, render_eval
-from utils.train import ArtifactManager, arm_lock, copy_viz, dpath_eval_seq, dpath_viz_cache, dpath_viz_plots, fpath_eval_scores
+from utils.train import ArtifactManager, arm_lock, copy_viz, dpath_eval_seq, dpath_viz_cache, fpath_eval_scores, viz_plot_dirs
 from utils.utils import (
     save_json,
     save_json_listview,
@@ -209,10 +209,13 @@ def _band_label(spread_type):
     """A spread band's legend entry, the spread type in caps: '± STD' / '± STE'."""
     return f"± {spread_type.upper()}"
 
-def _agg_label(spread_type):
-    """The aggregation a table's cells carry, named in its title and in the workbook banners: 'mean ± STD' /
-    'mean ± STE'."""
-    return f"mean ± {spread_type.upper()}"
+def _agg_label(spread_type, grids):
+    """The aggregation a table's cells carry, named in its title and in the workbook banners: 'mean ± std' /
+    'mean ± ste' where a cell of `grids` (the cell grids it heads) shows a spread -- one aggregating several trials --
+    and plain 'mean' where none does, every cell being a single trial's."""
+    if any(" ± " in cell for grid in grids for row in grid for cell in row):
+        return f"mean ± {spread_type}"
+    return "mean"
 
 def _spread(nums, spread_type):
     spread = nums.std(ddof=1)
@@ -421,7 +424,7 @@ def _render_missing_stills(dpath_eval, chkpt, metadata):
     nothing, the transient state this resolves on the coord's last trial's completion. Skipped when the eval's
     UMAP isn't fit yet (the trial that just finished: its own detached render draws + re-copies,
     tools.regen_manifold_viz) or when the trial has no viz cache at all (outside the manifold_viz seed window)."""
-    if dpath_viz_plots(dpath_eval, pooled=False).exists():
+    if viz_plot_dirs(dpath_eval):
         return
     fpath_projs = dpath_viz_cache(dpath_eval) / "projections.npz"
     if not fpath_projs.exists():
@@ -439,13 +442,6 @@ def _render_missing_stills(dpath_eval, chkpt, metadata):
                              eval_pt="val")
     dpath_evals = dpath_eval.parent
     render_eval(dpath_evals, dpath_eval.name, cfg_manifold_viz, viz_context, chkpt)
-    fpath_pooled = dpath_viz_cache(dpath_eval) / "projections_pooled.npz"
-    if cfg_manifold_viz["pooled"]["enabled"] and fpath_pooled.exists():
-        with np.load(fpath_pooled) as npz:
-            pooled_fit = "umap_joint" in npz
-        if pooled_fit:
-            render_eval(dpath_evals, dpath_eval.name, cfg_manifold_viz, viz_context, chkpt, orient=False,
-                        fname="projections_pooled.npz")
 
 @rank0
 def update_chkpt_selection(eval_groups, cfg_stats):
@@ -464,7 +460,7 @@ def update_chkpt_selection(eval_groups, cfg_stats):
       - eval/sel/ in each trial: every group's metrics file of ITS eval/all/<idx_best>/ (a killed
         trial's eval at its own argmax), copied as-is into an eval dir's layout (scores.json,
         secondary/scores_GROUP.json: fpath_eval_scores); and that eval's manifold-viz dir
-        stills under viz/ (copy_viz: vanilla/ + pooled/, not cache/), drawn on demand first when
+        stills under viz/ (copy_viz: the panel-group dirs, not cache/), drawn on demand first when
         stills: marked left that eval unrendered and the pick is final (_render_missing_stills)
       - eval/best/ in each trial: the same, at the trial's OWN native argmax (same base and tie
         rules) -- per-trial reference; nothing aggregates it
@@ -948,9 +944,9 @@ def _render_stats_pngs(dpath_stats, headers, rowset_of, dataset, subject, eval_g
     epochs, means, idx_best)] their across-trial mean curves (_curve) for the convergence plot.
 
     Tables: one '<key cells> (n_trials)' row per row key, stats aggregated across its completed
-    trials, titled 'mAP (<group name>; mean ± <SPREAD>)' -- the spread type in caps -- over `subject`'s lines (the
-    arm and the dataset, or the dataset alone), the convergence plot 'Composite mAP (<group name>) Log-Compute' over
-    the same. cfg_stats (StatsConfig, stats.yaml's) styles them: bold_high bolds each score column's
+    trials, titled 'mAP (<group name>; mean ± <spread>)' -- _agg_label: plain 'mean' over single-trial cells -- over
+    `subject`'s lines (the arm and the dataset, or the dataset alone), the convergence plot 'Composite mAP (<group name>)
+    Log-Compute' over the same. cfg_stats (StatsConfig, stats.yaml's) styles them: bold_high bolds each score column's
     highest-mean cell (ties included; '-' cells ignored), ordered orders the rows by their mean mAP
     'All' over THIS dataset's completed trials -- localized per dataset and per group, independent of the cross-dataset
     order used in the workbooks -- heatmap shades score cells white->#ff5533 over a fixed
@@ -975,7 +971,7 @@ def _render_stats_pngs(dpath_stats, headers, rowset_of, dataset, subject, eval_g
             "map",
             cfg_stats.spread_type,
         )
-        _render_stats_table(grid, len(headers), f"mAP ({group_name}; {_agg_label(cfg_stats.spread_type)})\n{subject}",
+        _render_stats_table(grid, len(headers), f"mAP ({group_name}; {_agg_label(cfg_stats.spread_type, [grid])})\n{subject}",
                             fpath_scores, cfg_stats.bold_high, cfg_stats.heatmap, killed_rows, cfg_stats.dpi)
         if curves:
             idx_win = max(range(len(curves)), key=lambda i: curves[i][2][curves[i][3]])
@@ -993,7 +989,7 @@ def _render_scale_tables(dpath, headers, rows, comps_native, scales_by, dataset,
     cells (mean ± spread). One figure, not one per eval group: the readings are the trials', every group being
     scored at native's pick, so the rows are native's -- ordered as native's scores.png orders them (comps_native
     its score maps) under cfg_stats.ordered, so the two read row for row. No winner bold and no heatmap: a scale is not a
-    score. Titled '<heading> (mean ± <SPREAD>)' -- the table's _SCALE_TABLES entry ('Logit Scale α', 'Logit Log-Scale
+    score. Titled '<heading> (mean ± <spread>)' -- the table's _SCALE_TABLES entry ('Logit Scale α', 'Logit Log-Scale
     log α', the 2-loss ones subscripted) -- over `subject`'s lines (the arm and the dataset, or the dataset alone)."""
     if cfg_stats.ordered:
         rows = _order_rows(rows, _cross_dataset_means(rows, (dataset,), comps_native, "map", ("All",)), "All")
@@ -1002,7 +998,7 @@ def _render_scale_tables(dpath, headers, rows, comps_native, scales_by, dataset,
         for key, name, heading in tables:
             grid, killed_rows = _stats_table_grid(headers, _SCALE_LABELS, entries, key, cfg_stats.spread_type, mult=1.0)
             (dpath / name).mkdir(parents=True, exist_ok=True)
-            _render_stats_table(grid, len(headers), f"{heading} ({_agg_label(cfg_stats.spread_type)})\n{subject}",
+            _render_stats_table(grid, len(headers), f"{heading} ({_agg_label(cfg_stats.spread_type, [grid])})\n{subject}",
                                 dpath / name / "table.png", False, False, killed_rows, cfg_stats.dpi)
 
 def _render_hpo2d_tables(dpath_stats, dataset, arm, coords, comps_all, eval_groups, subject, cfg_stats):
@@ -1047,7 +1043,6 @@ def _render_hpo2d_tables(dpath_stats, dataset, arm, coords, comps_all, eval_grou
     spell = lambda key, val: name_value(key, val, tables["param-value"], tables["universal-value"])
     for key_v, key_h in itertools.combinations(swept, 2):
         others = [aliases[key] for key in swept if key not in (key_v, key_h)]
-        heading = f"{_agg_label(cfg_stats.spread_type)}; max over {', '.join(others)}" if others else _agg_label(cfg_stats.spread_type)
         for group_key, group_name in eval_groups.items():
             grid, killed = [[f"{aliases[key_v]} \\ {aliases[key_h]}", *(spell(key_h, val_h) for val_h in values[key_h])]], set()
             for r, val_v in enumerate(values[key_v], 1):
@@ -1063,6 +1058,7 @@ def _render_hpo2d_tables(dpath_stats, dataset, arm, coords, comps_all, eval_grou
             means = {(r, c): mean for c, (col_means, _) in _col_styles(grid, False, 1).items() for r, mean in col_means.items()}
             top = max(means.values(), default=None)
             winners = {rc for rc, mean in means.items() if cfg_stats.bold_high and mean == top}
+            heading = _agg_label(cfg_stats.spread_type, [grid]) + (f"; max over {', '.join(others)}" if others else "")
             fpath = group_path(dpath_stats, group_key, f"scores-hpo2d_{aliases[key_v]}_{aliases[key_h]}", ".png")
             fpath.parent.mkdir(parents=True, exist_ok=True)
             _draw_table(grid, 1, f"Composite mAP ({group_name}; {heading})\n{subject}", fpath, means, winners, killed,
@@ -1074,7 +1070,7 @@ def update_arm_metrics(dataset, arm, eval_groups, cfg_stats):
     _dataset/DATASET/_arm/ARM/arm_summary/performance/{scores,convergence}.png (+ secondary/, see
     _render_stats_pngs) -- one 'Coord' row per planned coord of the arm (the phase's matrix) with >= 1
     completed trial in this dataset (coords without local trials are omitted: no blank rows in the pngs), titled
-    'mAP (GROUP; mean ± <SPREAD>)' / ARM / DATASET, a line each -- in the screening phase the coords' composite mAP All gridded over
+    'mAP (GROUP; mean ± <spread>)' / ARM / DATASET, a line each -- in the screening phase the coords' composite mAP All gridded over
     each pair of the variables hpo-coords sweeps as well, performance/scores-hpo2d_VAR1_VAR2.png (+ secondary/, _render_hpo2d_tables) -- and, over
     the same rows, the logit-scale tables
     arm_summary/{scale,logscale}/table.png (_render_scale_tables). An arm with no dir on this dataset (no trial of it
@@ -1722,8 +1718,8 @@ def update_phase_metrics(eval_groups, cfg_stats):
     bucket) to the right of both sheets' tables, and splits each mAP-sheet table banner into the
     title (over the key columns) plus grey merged 'Composite Scores' / 'Primitive Scores' / 'N-Shot
     Scores' group headers over their column groups (the accuracy sheet keeps full-width merged title
-    banners). Each sheet opens with a bold '<repo-parent-dir> - CAMP/STUDY (<eval group name>; mean ± <SPREAD>)'
-    title cell (e.g. 'bc_dev - dev/dev (Standard; mean ± STD)') and a blank row, then
+    banners). Each sheet opens with a bold '<repo-parent-dir> - CAMP/STUDY (<eval group name>; mean ± <spread>)'
+    title cell (e.g. 'bc_dev - dev/dev (Standard; mean ± std)'; _agg_label over the mAP sheet's cells) and a blank row, then
     stacks one table per study dataset vertically -- a bold left-aligned title banner, then a
     table of header row (key columns + one column per score label) and one '<key cells> (n_trials)'
     row per row key, then a blank spacer row before the next dataset -- with the always-shown 'Mean'
@@ -1923,11 +1919,12 @@ def update_phase_metrics(eval_groups, cfg_stats):
     map_groups = _map_groups(supp_scores, nshot_names)
 
     def write_workbook(fpath, headers, rows, key_cells, comps_by, hw_by, scales_by, crash_totals, band_specs, config_by,
-                       banner):
+                       group_name):
         wb = Workbook()
         ws_map = wb.active
         ws_map.title = "mAP"
         map_blocks, map_rows = build_blocks(headers, rows, key_cells, comps_by, "map", map_labels)
+        banner = f"{group_name}; {_agg_label(spread_type, [grid for _, tables in map_blocks for _, grid, _ in tables])}"
         _write_sheet(ws_map, map_blocks, map_groups, _band_grids(band_specs, map_rows, config_by), banner, len(headers),
                      bold_high, heatmap)
         acc_blocks, acc_rows = build_blocks(headers, rows, key_cells, comps_by, "acc", acc_labels)
@@ -1957,7 +1954,7 @@ def update_phase_metrics(eval_groups, cfg_stats):
         if ArtifactManager.dpath_phase.name != "refine":
             write_workbook(fpath_workbook(ArtifactManager.dpath_phase, "armcoords", group_key),
                            ("Arm", "Coord"), rows_ac, lambda row, dataset: row, comps_by, hw_by, scales_by,
-                           crash_totals_ac, band_specs_ac, config_ac, f"{group_name}; {_agg_label(spread_type)}")
+                           crash_totals_ac, band_specs_ac, config_ac, group_name)
         # arms: each arm at its best coord per dataset under this group, the pick
         # named in the row's Coord cell -- '-' where the arm has no trials in that dataset, and in the
         # Mean table (dataset None: no single pick there)
@@ -1991,7 +1988,7 @@ def update_phase_metrics(eval_groups, cfg_stats):
                 band_specs_arms.append(("Coord Overrides", _band_keys("coord", rows, declared_arms, config_arms)))
         write_workbook(fpath_workbook(ArtifactManager.dpath_phase, "arms", group_key),
                        ("Arm", "Coord"), rows, key_cells_arms, comps_arms, hw_arms, scales_arms, crash_totals_arms,
-                       band_specs_arms, config_arms, f"{group_name}; {_agg_label(spread_type)}")
+                       band_specs_arms, config_arms, group_name)
 
 
 def _collect_test_scores(group_keys, arm_coords, datasets):
@@ -2110,12 +2107,12 @@ def update_test_stats(eval_groups, cfg_stats):
 
     for group_key, group_name in eval_groups.items():
         comps_by = comps_all[group_key]
-        banner = f"{group_name}; test; {_agg_label(spread_type)}"
         wb = Workbook()
         ws_map = wb.active
         ws_map.title = "mAP"
         map_blocks, map_rows = _build_test_blocks(rows, datasets, trial_nums, comps_by, chkpts, "map", map_labels,
                                                   spread_type, ordered)
+        banner = f"{group_name}; test; {_agg_label(spread_type, [grid for _, tables in map_blocks for _, grid, _ in tables])}"
         _write_sheet(ws_map, map_blocks, map_groups, _band_grids(band_specs, map_rows, config_by), banner, 3,
                      bold_high, heatmap)
         acc_blocks, acc_rows = _build_test_blocks(rows, datasets, trial_nums, comps_by, chkpts, "acc", acc_labels,

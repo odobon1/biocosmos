@@ -1,0 +1,20 @@
+# The config params a campaign reads LIVE. Every other param of config/train/ and config/harness/ is FROZEN at the
+# campaign's first launch, into the `frozen` group of artifacts/CAMP/camp_baseline_config.json; the params listed
+# here go into its `live` group instead and are re-read off their config files before every trial -- the group
+# rewritten whenever one reads differently, so the snapshot always shows the config in force.
+#
+# One dot-path per entry, written as an override key is: the config file's stem (or its config.file alias: hw, ht,
+# opt, lr), then the field -- operational.allow-commit-change, hw.max-retries. A path that names a section rather
+# than a param (hw.eval) stands for every param under it.
+#
+# - A live param takes no baseline override (a campaign's _baseline_overrides.yaml, a study's baseline-overrides):
+#   it is its config file's value, for every campaign alike. An arm's or a coord's override of one still holds.
+# - This list is read ONCE per campaign, at its first launch: which params are live is fixed with the rest, so an
+#   edit here reaches the campaigns launched after it, never one already started.
+# - A live param may read differently from one trial of a coord to the next (the coord's config.json keeps the
+#   first trial's value, and is not held to it), and under a trial that is resumed: list only what a campaign's
+#   results don't depend on.
+# - config/harness/aliases.yaml's own live entries (config.file, eval-groups) are not this list's: see there.
+
+live:
+  - operational.allow-commit-change

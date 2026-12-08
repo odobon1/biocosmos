@@ -107,7 +107,8 @@ def _read_camp(camp_name: str) -> str | None:
 @lru_cache(maxsize=None)
 def _defn(text: str, camp_name: str, study_name: str) -> tuple:
     """(StudyConfig, arms, coords, cfg_snapshot) of a started study under one read of its yaml (`text`): the read
-    expanded over the study's frozen config snapshot (frozen at its kickoff), which never changes."""
+    expanded over the study's frozen config snapshot (frozen at its kickoff), whose frozen group never changes --
+    its live params are brought up to date, in place, at every trial's launch (launch)."""
     cfg_snapshot = cr._load_snapshot(cr._fpath_study_config(camp_name, study_name))
     cfg = StudyConfig(**field_kwargs(yaml.safe_load(text)), aliases=cfg_snapshot["aliases"])
     arms, coords = cr._expand_matrix(cfg.ablation_arms, cfg.hpo_coords, cfg_snapshot["aliases"], cfg.baseline_overrides)
@@ -427,12 +428,16 @@ class Launch(NamedTuple):
 
 def launch(pool: Pool, trial: Trial) -> Launch:
     """Build a claimed trial's launch, exactly as campaign_runner._run_phase does for the same trial of the same
-    plan: the coord's overrides.json written, and the config dict laid over its study's frozen snapshot. A
-    claimed trial is in the published plan: a plan that drops it waits for its owner (_replan)."""
+    plan: the coord's overrides.json written, and the config dict laid over its study's frozen snapshot -- its
+    live params re-read off the config files first, as campaign_runner re-reads them before every trial
+    (campaign_runner._refresh_live). A claimed trial is in the published plan: a plan that drops it waits for its
+    owner (_replan)."""
     camp_name, study_name, phase, dataset, arm, coord, n = trial
     entry = _entry(load_json(pool.fpath_queue), camp_name, study_name)
     plan = _plan(entry["phases"][phase])
-    cfg_snapshot = _defn(entry["text"], camp_name, study_name)[3]
+    cfg, arms, coords, cfg_snapshot = _defn(entry["text"], camp_name, study_name)
+    cr._refresh_live(cfg_snapshot, cr._fpath_study_config(camp_name, study_name),
+                     check=lambda fresh: cr._Study(camp_name, study_name, fresh)._check(cfg, arms, coords))
     seed = plan.seeds[n - 1]
     trials = plan.trials()
     arm_payload, coord_payload = dict(plan.arms)[arm], dict(plan.coords)[coord]

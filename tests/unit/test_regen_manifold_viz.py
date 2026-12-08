@@ -148,7 +148,7 @@ def test_render_test_trial_renders_the_lone_eval_and_rebuilds_the_mirror(tmp_pat
     dpath_trial = (tmp_path / "camp" / "_study" / "study" / "_phase" / "test" / "_dataset" / "cub" / "_arm" / "hp" / "_coord" / "c0"
                    / "_trial" / "1")
     dpath_trial.mkdir(parents=True)
-    (dpath_trial.parents[9] / "study_baseline_config.json").write_text(json.dumps({"train": {"split": {"split": "s1"}}}))  # the study's
+    (dpath_trial.parents[9] / "study_baseline_config.json").write_text(json.dumps({"frozen": {"train": {"split": {"split": "s1"}}}, "live": {}}))  # the study's
     (dpath_trial.parents[1] / "config.json").write_text(json.dumps({"split": {"train-pt": "trainval"}, "chkpt-stop": 3}))
     cfg = {"umap": {"n-neighbors": 15}, "pooled": {"enabled": True}, "store-cache": True}
 
@@ -173,7 +173,7 @@ def test_render_test_trial_drops_the_embeddings_when_not_stored(tmp_path, monkey
     dpath_cache.mkdir(parents=True)
     for name in ("projections.npz", "embs.npz"):
         (dpath_cache / name).write_text("x")
-    (dpath_trial.parents[9] / "study_baseline_config.json").write_text(json.dumps({"train": {"split": {"split": "s1"}}}))  # the study's
+    (dpath_trial.parents[9] / "study_baseline_config.json").write_text(json.dumps({"frozen": {"train": {"split": {"split": "s1"}}}, "live": {}}))  # the study's
     (dpath_trial.parents[1] / "config.json").write_text(json.dumps({"chkpt-stop": 3}))
 
     rmv.render_test_trial(dpath_trial, {"umap": {}, "store-cache": False})
@@ -224,7 +224,7 @@ def _stub_main(tmp_path, monkeypatch) -> list:
     monkeypatch.setattr(rmv, "render_test_trial", lambda dpath_trial, cfg: calls.append(("test", dpath_trial, cfg)))
     for study_name in ("study", "study2"):  # each with a frozen manifold-viz config of its own
         (tmp_path / "camp" / "_study" / study_name).mkdir(parents=True)
-        (tmp_path / "camp" / "_study" / study_name / "study_baseline_config.json").write_text(json.dumps({"manifold_viz": {"stills": study_name}}))
+        (tmp_path / "camp" / "_study" / study_name / "study_baseline_config.json").write_text(json.dumps({"frozen": {"manifold_viz": {"stills": study_name}}, "live": {}}))
     return calls
 
 

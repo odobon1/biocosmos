@@ -16,11 +16,12 @@ from utils.utils import (
     load_json,
     update_json,
     central_now,
+    commit_hash,
 )
 from utils import chkpt
 from utils.paths import paths
 from utils.timing import TimeTracker, Timer
-from utils.config import cls_imb_on, eval_groups, group_path, targ_dependent_loss, yaml_keys
+from utils.config import cls_imb_on, eval_groups, group_path, targ_dependent_loss, without_live, yaml_keys
 from utils.ddp import rank0
 
 import pdb
@@ -363,6 +364,7 @@ class ArtifactManager:
     resuming = False
     dataset = None
     split = None
+    commit = None
 
     @staticmethod
     def set_paths(cfg_train):
@@ -373,6 +375,7 @@ class ArtifactManager:
                                        / "_coord" / cfg_train.coord)
         ArtifactManager.dataset = cfg_train.dataset
         ArtifactManager.split = cfg_train.split["split"]
+        ArtifactManager.commit = commit_hash()  # the repo's HEAD as this trial process starts: what trial_metadata.json records
 
         trial_name = cfg_train.idx_seed + 1
         ArtifactManager.dpath_trial = ArtifactManager.dpath_coord / "_trial" / str(trial_name)
@@ -512,6 +515,7 @@ class ArtifactManager:
             del metadata["general"]["n-chkpts"]
 
             del metadata["reporting"]
+            del metadata["live"]  # which params are live (TrainConfig.live), not a param
             # the dev switch and the campaign/run-management knobs (when the runner kills a hopeless trial, and
             # when it clears base_eval_cache/), not arm/coord params
             del metadata["operational"]
@@ -614,7 +618,9 @@ class ArtifactManager:
         # share a file.
         fpath_config = ArtifactManager.dpath_coord / "config.json"
         if fpath_config.exists():
-            assert metadata == load_json(fpath_config), "Coord params changed!"
+            # the study's live params (config/harness/live.yaml) may read differently from one trial of the coord
+            # to the next: the file keeps them as its first trial had them, and is held to the rest
+            assert without_live(metadata, cfg_train.live) == without_live(load_json(fpath_config), cfg_train.live), "Coord params changed!"
         else:
             save_json(metadata, fpath_config)
 
@@ -697,6 +703,7 @@ class ArtifactManager:
                 "memory": format_mem(mem),
                 "datetime_start": now,
                 "datetime_last_seen": now,
+                "commit": ArtifactManager.commit,  # the commit the trial last ran at: this launch's, replaced by that of a launch that resumes it
                 "complete": False,
                 "render_owed": False,  # the trial is complete and its post-trial render still to be done: set with `complete` (campaign_runner._mark_trial_complete), cleared by the render at its end (tools.regen_manifold_viz.render_trial)
                 "n_chkpts": n_chkpts,  # the final eval's index: the trial's evals are all in once eval/all/<n_chkpts> is (report._chkpt_dpaths)
@@ -712,6 +719,7 @@ class ArtifactManager:
                 metadata_trial["progress"] = progress_data
                 metadata_trial["memory"] = merge_mem(metadata_trial["memory"], format_mem(mem))
                 metadata_trial["datetime_last_seen"] = now
+                metadata_trial["commit"] = ArtifactManager.commit
                 metadata_trial["killed"] = killed
 
     @staticmethod

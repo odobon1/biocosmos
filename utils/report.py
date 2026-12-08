@@ -53,7 +53,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from utils.config import fmt_name_value, group_path, name_value, thaw_aliases
+from utils.config import fmt_name_value, group_path, load_snapshot, name_value, thaw_aliases
 from utils.ddp import rank0
 from utils.manifold_viz import VizContext, render_eval
 from utils.train import ArtifactManager, arm_lock, copy_viz, dpath_eval_seq, dpath_viz_cache, dpath_viz_plots, fpath_eval_scores
@@ -434,7 +434,7 @@ def _render_missing_stills(dpath_eval, chkpt, metadata):
     if not coord_complete(ArtifactManager.dataset, arm, coord):
         return
     # the render worker's config: the study's frozen one (tools.regen_manifold_viz's snapshot mode)
-    cfg_manifold_viz = load_json(ArtifactManager.dpath_phase.parents[1] / "study_baseline_config.json")["manifold_viz"]
+    cfg_manifold_viz = load_snapshot(ArtifactManager.dpath_phase.parents[1] / "study_baseline_config.json")["manifold_viz"]
     viz_context = VizContext(arm=arm, coord=coord, dataset=metadata["dataset"], split=metadata["split"],
                              eval_pt="val")
     dpath_evals = dpath_eval.parent
@@ -1042,7 +1042,7 @@ def _render_hpo2d_tables(dpath_stats, dataset, arm, coords, comps_all, eval_grou
     swept = [key for key in values if len(values[key]) > 1]
     if len(swept) < 2:
         return
-    tables = thaw_aliases(load_json(ArtifactManager.dpath_phase.parents[1] / "study_baseline_config.json")["aliases"])["config"]
+    tables = thaw_aliases(load_snapshot(ArtifactManager.dpath_phase.parents[1] / "study_baseline_config.json")["aliases"])["config"]
     aliases = {key: tables["param"].get(key, key) for key in swept}
     spell = lambda key, val: name_value(key, val, tables["param-value"], tables["universal-value"])
     for key_v, key_h in itertools.combinations(swept, 2):

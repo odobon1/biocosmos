@@ -1,5 +1,6 @@
 # FROZEN at campaign launch, into artifacts/CAMP/camp_baseline_config.json --
 # edits never reach an existing campaign; every trial of it, original or added later, reads this snapshot.
+# Except the params config/harness/live.yaml lists: those a campaign re-reads from here before every trial.
 
 dev: false  # {true, false}
 
@@ -12,3 +13,8 @@ del-base-eval-cache: campaign  # {null, campaign, trial}; (campaign) Delete base
 # is first created -- the first launch of any of its studies (relaunches, and its other studies, keep the cache the
 # campaign's own trials built); (trial) Delete it before each trial
 # launch, so every trial re-runs its base eval (apples-to-apples wall-clock comparisons); (null) Never delete it
+
+allow-commit-change: true  # {true, false}; LIVE (config/harness/live.yaml lists it); (false) A campaign already
+# started is refused once the repo's HEAD is no longer the commit it runs at (artifacts/CAMP/camp_metadata.json's
+# `commit`); (true) It is resumed under the new commit, and that record moved to it -- the launch says so. Under
+# python -m campaign_runner and python -m job_chain_runner alike

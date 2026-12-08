@@ -12,7 +12,6 @@ import yaml
 
 import campaign_runner as cr
 from utils import chkpt, stop
-from utils.config import load_aliases_config_dict
 from utils.config import StudyConfig
 from utils.config import fmt_name_value, group_path, yaml_keys
 from utils.report import fpath_workbook
@@ -27,6 +26,19 @@ _CAMP = "grp"
 # no sweep variable: the degenerate no-HPO case -- the one no-override coord 'base' -- so a study's matrix is its
 # arms alone
 _BASE_COORD = []
+
+# The alias tables every arm / coord of these tests is named under (config/harness/aliases.yaml's `config` tables, as
+# utils.config.load_aliases_config_dict hands them out: override key -> name component, and per key or key-independent
+# value -> name component). The tests' own -- the file is retuned freely, and no name asserted here may move with it:
+# the stand-in snapshots carry them, and the runner falls back on them wherever it would read the file's
+# (_own_alias_tables). A key or a value with no entry here (loss.sim, cos, 7.0e-6) is spelled as it is.
+_ALIASES = {"config": {
+    "param": {"general.batch-size": "BS", "loss.blend.lambda": "Lambda", "loss.loss1.targ": "Targ", "loss.loss2.targ": "Targ2", "lr.init": "LR"},
+    "param-value": {"general.batch-size": {1_024: "1k", 2_048: "2k"},
+                    "loss.loss1.targ": {"mp": "MP", "phylo": "hp"}, "loss.loss2.targ": {"mp": "MP", "phylo": "hp"},
+                    "lr.init": {2.0e-6: "2e-6", 2.0e-5: "2e-5", 2.0e-4: "2e-4"}},
+    "universal-value": {True: "T", False: "F", None: "N"},
+}}
 
 # the stub snapshots' reporting.eval, and the eval groups it puts in play: native (always) + joint-macro.
 # native-macro / joint are off, so no artifact of theirs may be written anywhere.
@@ -51,6 +63,29 @@ def _stub_kickoff_config_validation(monkeypatch):
     test env), so stub the constructor. The kickoff loop itself still runs --
     test_run_study_invalid_config_fails_at_kickoff re-patches it to raise."""
     monkeypatch.setattr(cr, "get_config_train", lambda cfg_dict: None)
+
+
+@pytest.fixture(autouse=True)
+def _own_alias_tables(monkeypatch):
+    """Point the runner at the tests' alias tables (_ALIASES) wherever it reads config/harness/aliases.yaml's: the
+    tables it names an arm / coord under when it is handed none (cr._alias_tables: the file's, as loaded at import),
+    and the file as a campaign that has not launched reads it (cr._camp_aliases, cr._load_or_build_campaign_config)."""
+    monkeypatch.setattr(cr, "CFG_PARAM_ALIASES", _ALIASES["config"]["param"])
+    monkeypatch.setattr(cr, "CFG_PARAM_VALUE_ALIASES", _ALIASES["config"]["param-value"])
+    monkeypatch.setattr(cr, "CFG_UNIVERSAL_VALUE_ALIASES", _ALIASES["config"]["universal-value"])
+    monkeypatch.setattr(cr, "load_aliases_config_dict", lambda: _ALIASES)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_params(monkeypatch):
+    """A campaign whose config is built here has no live params (config/harness/live.yaml lists whatever it lists):
+    a test about live params lists its own (_set_live_params)."""
+    monkeypatch.setattr(cr, "load_live_params", lambda: [])
+
+
+def _set_live_params(monkeypatch, *key_paths: str) -> None:
+    """What config/harness/live.yaml lists, for the campaigns launched from here on."""
+    monkeypatch.setattr(cr, "load_live_params", lambda: list(key_paths))
 
 
 def _dpath_trial(tmp_path, cfg_dict) -> Path:
@@ -92,7 +127,7 @@ def _setup_completing_study(tmp_path, monkeypatch) -> list:
         "dataset": "cub",
         "split": {"split": "main7", "train-pt": "train"},
         "loss": {"crit": "bce", "sim": "cos", "loss1": {"targ": "sp"}},
-        "operational": {"dev": False, "del-base-eval-cache": None},
+        "operational": {"dev": False, "del-base-eval-cache": None, "allow-commit-change": False},
     }
     monkeypatch.setattr(cr, "_load_or_build_campaign_config", lambda camp_name: {
         "train": baseline,
@@ -102,9 +137,10 @@ def _setup_completing_study(tmp_path, monkeypatch) -> list:
         "reporting": {"eval": _EVAL_TOGGLES},
         "dev": {},
         "htargs": {"kernel": "bm", "exp": {"beta": 1.0}, "shuffle": False},
-        "aliases": load_aliases_config_dict(),
+        "aliases": _ALIASES,
         "dataset_specific": {},
         "baseline_overrides": {},
+        "live": {},
     })
     monkeypatch.setattr(cr, "_spawn_render", lambda *a, **k: None)
 
@@ -176,7 +212,7 @@ def test_load_or_build_campaign_config_reads_the_frozen_file_once_there_is_one(t
     # the eight sources are bundled into one snapshot: read back from disk once it is frozen, whatever the files hold by then
     expected = {"train": train_a, "hardware": hw_a, "manifold_viz": mviz_a, "model_specific": ms_a, "dataset_specific": ds_a,
                 "reporting": rep_a, "dev": dev_a,
-                "htargs": ht_a, "aliases": al_a, "baseline_overrides": {}}
+                "htargs": ht_a, "aliases": al_a, "baseline_overrides": {}, "live": {}}
     assert out_first == expected
     assert out_second == expected
     assert (tmp_path / _CAMP / "camp_baseline_config.json").exists()  # the campaign's snapshot, at its root: its studies' are cut from it
@@ -190,7 +226,7 @@ def _stub_config_files(monkeypatch, train: dict, hardware: dict, htargs: dict, m
                              ("load_htargs_config_dict", htargs), ("load_dev_config_dict", {}),
                              ("load_manifold_viz_config_dict", manifold_viz or {}), ("load_model_specific_config_dict", {}),
                              ("load_dataset_specific_config_dict", {}), ("load_reporting_config_dict", {"eval": _EVAL_TOGGLES}),
-                             ("load_aliases_config_dict", load_aliases_config_dict())):
+                             ("load_aliases_config_dict", _ALIASES)):
         monkeypatch.setattr(cr, loader, lambda contents=contents: contents)
 
 
@@ -269,6 +305,93 @@ def test_load_or_build_campaign_config_keeps_unresolved_nulls(tmp_path, monkeypa
     assert snapshot["train"]["general"]["n-chkpts"] is None
 
 
+def _edit_config_files(monkeypatch, n_epochs: int, batch_size: int, mixed_prec: bool = True, act_chkpt: bool = True) -> None:
+    """The config files as they read from here on, for the live-param tests: two params of general.yaml, two of
+    hardware.yaml."""
+    _stub_config_files(monkeypatch, train={"general": {"n-epochs": n_epochs, "batch-size": batch_size}, "operational": {"dev": False}},
+                       hardware={"mixed-prec": mixed_prec, "act-chkpt": act_chkpt}, htargs={"kernel": "k0"})
+
+
+def test_a_campaigns_live_params_are_re_read_off_the_config_files_and_the_rest_stay_frozen(tmp_path, monkeypatch, capsys) -> None:
+    # config/harness/live.yaml lists the params a campaign launched now reads live: its snapshot holds them apart
+    # ({frozen, live} on disk), and every load of it re-reads them off the config files -- the config in force is
+    # the frozen params with the live ones as they read now, and the file's live group is rewritten to show it, its
+    # frozen group left alone. Which params are live is the campaign's from its first launch on: an edit of the list
+    # reaches the campaigns launched after it
+    monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache"})
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name, aliases: {})
+    _set_live_params(monkeypatch, "general.n-epochs", "hw.mixed-prec")
+    _edit_config_files(monkeypatch, n_epochs=1, batch_size=2, mixed_prec=True, act_chkpt=True)
+    fpath = cr._fpath_camp_config(_CAMP)
+
+    snapshot = cr._load_or_build_campaign_config(_CAMP)
+    assert snapshot["live"] == {"train": {"general": {"n-epochs": 1}}, "hardware": {"mixed-prec": True}}
+    cr._freeze_snapshot(snapshot, fpath)
+    on_disk = json.loads(fpath.read_text())
+    assert list(on_disk) == ["frozen", "live"] and on_disk["live"] == snapshot["live"]
+    assert (on_disk["frozen"]["train"]["general"], on_disk["frozen"]["hardware"]) == ({"batch-size": 2}, {"act-chkpt": True})
+    assert cr._load_or_build_campaign_config(_CAMP) == snapshot and capsys.readouterr().out == ""  # nothing reads differently
+
+    _edit_config_files(monkeypatch, n_epochs=7, batch_size=64, mixed_prec=False, act_chkpt=False)  # every param moves on
+    _set_live_params(monkeypatch, "general.batch-size")  # ...and the list
+    reread = cr._load_or_build_campaign_config(_CAMP)
+    assert (reread["train"]["general"], reread["hardware"]) == ({"n-epochs": 7, "batch-size": 2}, {"mixed-prec": False, "act-chkpt": True})
+    assert reread["live"] == {"train": {"general": {"n-epochs": 7}}, "hardware": {"mixed-prec": False}}
+    assert json.loads(fpath.read_text()) == {"frozen": on_disk["frozen"], "live": reread["live"]}
+    assert capsys.readouterr().out.count(f"live config params ({_CAMP}/camp_baseline_config.json): re-read") == 1
+    assert cr._load_or_build_campaign_config(_CAMP) == reread and capsys.readouterr().out == ""  # said once per change
+
+    assert cr._load_or_build_campaign_config("grp_other")["live"] == {"train": {"general": {"batch-size": 64}}}
+
+
+def test_load_or_build_campaign_config_refuses_a_baseline_override_of_a_live_param(tmp_path, monkeypatch) -> None:
+    # a live param is its config file's to set: the campaign's _baseline_overrides.yaml can't hold it too
+    monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache"})
+    _set_live_params(monkeypatch, "general.n-epochs")
+    _edit_config_files(monkeypatch, n_epochs=1, batch_size=2)
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name, aliases: {"general.n-epochs": 9})
+
+    with pytest.raises(ValueError, match="baseline override 'general.n-epochs' sets a live param"):
+        cr._load_or_build_campaign_config(_CAMP)
+
+
+@pytest.mark.parametrize("breakage", ["a file caught mid-edit", "a live param its file no longer has", "a value the check turns down"])
+def test_live_params_that_cant_be_re_read_stay_as_they_are_in_force(tmp_path, monkeypatch, capsys, breakage) -> None:
+    # a re-read that fails -- the file doesn't parse, the param is gone from it, the config with the new value in
+    # doesn't pass the caller's check -- changes nothing, in memory or on disk, and says so: the values in force
+    # stay in force until the file is fixed, and the fixed file is taken up by the next re-read, into the very
+    # snapshot the caller holds
+    monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache"})
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name, aliases: {})
+    _set_live_params(monkeypatch, "general.n-epochs")
+    _edit_config_files(monkeypatch, n_epochs=1, batch_size=2)
+    fpath = cr._fpath_camp_config(_CAMP)
+    cr._freeze_snapshot(cr._load_or_build_campaign_config(_CAMP), fpath)
+    snapshot, on_disk = cr._load_snapshot(fpath), fpath.read_text()
+
+    def _turn_down(fresh: dict) -> None:
+        raise ValueError(f"n-epochs: {fresh['train']['general']['n-epochs']}")
+
+    check = None
+    if breakage == "a file caught mid-edit":
+        def _mid_edit():
+            raise yaml.YAMLError("mid-edit")
+        monkeypatch.setattr(cr, "load_train_config_dict", _mid_edit)
+    elif breakage == "a live param its file no longer has":
+        monkeypatch.setattr(cr, "load_train_config_dict", lambda: {"general": {"batch-size": 2}, "operational": {"dev": False}})
+    else:
+        _edit_config_files(monkeypatch, n_epochs=7, batch_size=2)
+        check = _turn_down
+
+    assert cr._refresh_live(snapshot, fpath, check=check) is snapshot
+    assert snapshot == cr._load_snapshot(fpath) and fpath.read_text() == on_disk
+    assert capsys.readouterr().out.count(f"live config params ({_CAMP}/camp_baseline_config.json): not re-read -- keeping the values in force") == 1
+
+    _edit_config_files(monkeypatch, n_epochs=9, batch_size=2)  # fixed
+    assert cr._refresh_live(snapshot, fpath, check=lambda fresh: None) is snapshot
+    assert snapshot["train"]["general"]["n-epochs"] == 9 and json.loads(fpath.read_text())["live"] == {"train": {"general": {"n-epochs": 9}}}
+
+
 def _stub_campaign_config(monkeypatch, hardware=None, manifold_viz=None, train_extra=None) -> dict:
     """Inject a minimal frozen campaign snapshot; returns its train baseline."""
     baseline = {
@@ -280,7 +403,7 @@ def _stub_campaign_config(monkeypatch, hardware=None, manifold_viz=None, train_e
         "dataset": "cub",
         "split": {"split": "main7", "train-pt": "train"},
         "loss": {"crit": "bce", "sim": "cos", "loss1": {"targ": "sp"}},
-        "operational": {"dev": False, "del-base-eval-cache": None},
+        "operational": {"dev": False, "del-base-eval-cache": None, "allow-commit-change": False},
         **(train_extra or {}),
     }
     monkeypatch.setattr(cr, "_load_or_build_campaign_config", lambda camp_name: {
@@ -291,9 +414,10 @@ def _stub_campaign_config(monkeypatch, hardware=None, manifold_viz=None, train_e
         "reporting": {"eval": _EVAL_TOGGLES},
         "dev": {},
         "htargs": {"kernel": "bm", "exp": {"beta": 1.0}, "shuffle": False},
-        "aliases": load_aliases_config_dict(),
+        "aliases": _ALIASES,
         "dataset_specific": {},
         "baseline_overrides": {},
+        "live": {},
     })
     monkeypatch.setattr(cr, "_spawn_render", lambda *a, **k: None)
     return baseline
@@ -878,10 +1002,10 @@ def test_run_study_freezes_the_config_once_per_campaign(tmp_path, monkeypatch) -
     cr.run_study("grp_other", "cmp_frozen_one", None)
 
     assert trained_under == [(_CAMP, "cmp_frozen_one", 5), (_CAMP, "cmp_frozen_two", 5), ("grp_other", "cmp_frozen_one", 9)]
-    assert json.loads((tmp_path / _CAMP / "camp_baseline_config.json").read_text())["train"]["general"]["n-epochs"] == 5
-    assert json.loads((tmp_path / "grp_other" / "camp_baseline_config.json").read_text())["train"]["general"]["n-epochs"] == 9
+    assert json.loads((tmp_path / _CAMP / "camp_baseline_config.json").read_text())["frozen"]["train"]["general"]["n-epochs"] == 5
+    assert json.loads((tmp_path / "grp_other" / "camp_baseline_config.json").read_text())["frozen"]["train"]["general"]["n-epochs"] == 9
     # each study's own snapshot is its campaign's, whatever the live yamls read when it was launched
-    study_snapshots = {fpath.relative_to(tmp_path).parts[::2]: json.loads(fpath.read_text())["train"]["general"]["n-epochs"]
+    study_snapshots = {fpath.relative_to(tmp_path).parts[::2]: json.loads(fpath.read_text())["frozen"]["train"]["general"]["n-epochs"]
                        for fpath in tmp_path.glob("*/_study/*/study_baseline_config.json")}
     assert study_snapshots == {(_CAMP, "cmp_frozen_one"): 5, (_CAMP, "cmp_frozen_two"): 5, ("grp_other", "cmp_frozen_one"): 9}
 
@@ -914,11 +1038,11 @@ def test_run_study_study_level_overrides_take_priority_over_the_campaigns(tmp_pa
     cr.run_study(_CAMP, "cmp_priority", None)
 
     assert trained_under == [{"camp": "camp", "base": "base", "arm": "arm", "coord": "coord"}]
-    frozen = lambda fpath: {level: get(json.loads(fpath.read_text())["train"], param) for level, param in levels.items()}
+    frozen = lambda fpath: {level: get(json.loads(fpath.read_text())["frozen"]["train"], param) for level, param in levels.items()}
     assert frozen(tmp_path / _CAMP / "camp_baseline_config.json") == {level: "camp" for level in levels}
     dpath_study = tmp_path / _CAMP / "_study" / "cmp_priority"
     assert frozen(dpath_study / "study_baseline_config.json") == {"camp": "camp", "base": "base", "arm": "camp", "coord": "camp"}
-    record = lambda fpath: json.loads(fpath.read_text())["baseline_overrides"]  # the campaign's, the study's laid over them
+    record = lambda fpath: json.loads(fpath.read_text())["frozen"]["baseline_overrides"]  # the campaign's, the study's laid over them
     assert record(tmp_path / _CAMP / "camp_baseline_config.json") == {param: "camp" for param in levels.values()}
     assert record(dpath_study / "study_baseline_config.json") == {**{param: "camp" for param in levels.values()}, levels["base"]: "base"}
     (fpath_overrides,) = dpath_study.glob("_phase/screen/_dataset/cub/_arm/a/_coord/*/overrides.json")
@@ -947,7 +1071,7 @@ def test_run_study_freezes_the_studys_baseline_overrides_at_its_first_launch(tmp
 
     assert trained_under == [("cmp_base_one", 42, "first"), ("cmp_base_one", 43, "first"),
                              ("cmp_base_two", 42, "edited"), ("cmp_base_two", 43, "edited")]
-    frozen = lambda study_name: json.loads((tmp_path / _CAMP / "_study" / study_name / "study_baseline_config.json").read_text())["train"]["loss"]["sim"]
+    frozen = lambda study_name: json.loads((tmp_path / _CAMP / "_study" / study_name / "study_baseline_config.json").read_text())["frozen"]["train"]["loss"]["sim"]
     assert (frozen("cmp_base_one"), frozen("cmp_base_two")) == ("first", "edited")
 
 
@@ -1471,7 +1595,7 @@ def test_shared_metadata_loses_no_update_to_concurrent_writers(tmp_path) -> None
     dpath_trial = dpath_phase / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "base" / "_trial" / "1"
     dpath_trial.mkdir(parents=True)
     zeros = {"ram": 0, "vram": 0, "other": 0}
-    stamps = {"datetime_start": "2020-01-01T00:00:00Z", "datetime_last_seen": "2020-01-01T00:00:00Z"}
+    stamps = {"datetime_start": "2020-01-01 00:00:00 CT", "datetime_last_seen": "2020-01-01 00:00:00 CT"}
     save_json(stamps, tmp_path / _CAMP / "camp_metadata.json")
     save_json({**stamps, "runner": "campaign_runner"}, dpath_phase.parents[1] / "study_metadata.json")
     save_json({**stamps, "duration": "0-00:00:00", "memory": {"ram": None, "vram": None}, "n_crashes": dict(zeros),
@@ -1536,13 +1660,18 @@ def test_expand_hpo_coords_crosses_the_variables_into_a_full_grid() -> None:
     # hpo-coords is a flat list of sweep variables, each one key assigned its list of values: the coords are their
     # Cartesian product, the first-listed variable varying slowest, each named by its (aliased) 'key--value' pairs in
     # the yaml's order -- floats reading like the YAML that declared them (7e-06 -> '7.0e-6') -- and carrying its
-    # overrides in that order too. A one-value variable is pinned: in every coord's name and overrides
-    coords = cr._expand_hpo_coords([{"lr.init": [7.0e-6, 2.0e-4]}, {"loss.logits.scalars.scale.init": [10.0, 100.0]}, {"general.batch-size": [2048]}])
+    # overrides in that order too. A one-value variable is pinned: in every coord's name and overrides. The alias
+    # tables are the test's own (config/harness/aliases.yaml is retuned freely): a key and a value with an entry go
+    # by it, one without passes through verbatim
+    aliases = {"config": {"param": {"lr.init": "Rate", "loss.logits.scalars.scale.init": "Gain", "general.batch-size": "Batch"},
+                          "param-value": {"lr.init": {2.0e-4: "fast"}, "general.batch-size": {2048: "big"}},
+                          "universal-value": {}}}
+    coords = cr._expand_hpo_coords([{"lr.init": [7.0e-6, 2.0e-4]}, {"loss.logits.scalars.scale.init": [10.0, 100.0]}, {"general.batch-size": [2048]}], aliases)
     assert [name for name, _ in coords] == [
-        "LR--7.0e-6_Scale0--10.0_BS--2k", "LR--7.0e-6_Scale0--100.0_BS--2k", "LR--2e-4_Scale0--10.0_BS--2k", "LR--2e-4_Scale0--100.0_BS--2k",
+        "Rate--7.0e-6_Gain--10.0_Batch--big", "Rate--7.0e-6_Gain--100.0_Batch--big", "Rate--fast_Gain--10.0_Batch--big", "Rate--fast_Gain--100.0_Batch--big",
     ]
-    assert list(dict(coords)["LR--2e-4_Scale0--100.0_BS--2k"].items()) == [("lr.init", 2.0e-4), ("loss.logits.scalars.scale.init", 100.0), ("general.batch-size", 2048)]
-    assert cr._expand_hpo_coords([{"loss.sim": ["cos", "geo"]}]) == [("loss.sim--cos", {"loss.sim": "cos"}), ("loss.sim--geo", {"loss.sim": "geo"})]
+    assert list(dict(coords)["Rate--fast_Gain--100.0_Batch--big"].items()) == [("lr.init", 2.0e-4), ("loss.logits.scalars.scale.init", 100.0), ("general.batch-size", 2048)]
+    assert cr._expand_hpo_coords([{"loss.sim": ["cos", "geo"]}], aliases) == [("loss.sim--cos", {"loss.sim": "cos"}), ("loss.sim--geo", {"loss.sim": "geo"})]
 
 
 def test_expand_hpo_coords_empty_list_is_the_base_coord() -> None:
@@ -1575,7 +1704,7 @@ def test_expand_combo_groups_single_combo_group_unchanged() -> None:
 
 def test_expand_combo_groups_derives_name_from_overrides_when_omitted() -> None:
     # an item without a 'name' is named by its overrides: 'key--value' pairs joined by '_', with
-    # keys/values mapped through CFG_PARAM_ALIASES / CFG_PARAM_VALUE_ALIASES when an alias exists
+    # keys/values mapped through the alias tables (here the tests' own: _ALIASES) when an alias exists
     # (e.g. loss.blend.lambda -> Lambda, mp -> MP) and anything unaliased passing through verbatim
     members = cr._expand_combo_groups(
         [
@@ -2402,15 +2531,16 @@ def test_run_study_records_commit_hash_on_first_launch(tmp_path, monkeypatch) ->
         text=True,
         check=True,
     ).stdout.strip()
-    # the commit is the campaign's: on record in its camp_metadata.json, and in no study's or phase's metadata
+    # the commit is on record at every level the runner writes: the campaign's camp_metadata.json, the study's and
+    # the phase's metadata (a trial's is its own process's to write: utils.train.ArtifactManager.save_metadata_trial)
     assert json.loads((tmp_path / _CAMP / "camp_metadata.json").read_text())["commit"] == head
-    assert "commit" not in json.loads((tmp_path / _CAMP / "_study" / "cmp_commit" / "study_metadata.json").read_text())
+    assert json.loads((tmp_path / _CAMP / "_study" / "cmp_commit" / "study_metadata.json").read_text())["commit"] == head
     meta = json.loads((tmp_path / _CAMP / "_study" / "cmp_commit" / "_phase" / "screen" / "phase_metadata.json").read_text())
-    assert "commit" not in meta
-    # the dirty flag sits right under the duration; the test's study yaml (config/campaigns/grp/cmp_commit.yaml) is no tracked file, so
+    assert meta["commit"] == head
+    # the dirty flag sits right under the commit it is relative to; the test's study yaml (config/campaigns/grp/cmp_commit.yaml) is no tracked file, so
     # the run can't be exactly the commit's code whatever the checkout's state
     keys = list(meta)
-    assert keys[keys.index("duration") + 1] == "dirty"
+    assert keys[keys.index("commit") + 1] == "dirty"
     assert meta["dirty"] is True
 
 
@@ -2434,23 +2564,23 @@ def test_run_study_records_campaign_study_and_phase_datetimes(tmp_path, monkeypa
     fpath_study = tmp_path / _CAMP / "_study" / "cmp_dt" / "study_metadata.json"
     fpath_phase = tmp_path / _CAMP / "_study" / "cmp_dt" / "_phase" / "screen" / "phase_metadata.json"
     meta_study = json.loads(fpath_study.read_text())
-    assert list(meta_study) == ["datetime_start", "datetime_last_seen", "runner"] and meta_study["runner"] == "campaign_runner"
+    assert list(meta_study) == ["datetime_start", "datetime_last_seen", "runner", "commit"] and meta_study["runner"] == "campaign_runner"
     assert meta_study["datetime_start"] == meta_study["datetime_last_seen"]
-    # the trial metadata's stamp format: US Central time, ISO 8601 with the offset in force (CST / CDT)
-    assert datetime.fromisoformat(meta_study["datetime_start"]).isoformat(timespec="seconds") == meta_study["datetime_start"]
-    assert meta_study["datetime_start"][-6:] in ("-06:00", "-05:00")
+    # the metadata files' stamp format: the US Central wall clock, to the second, marked CT
+    stamp = datetime.strptime(meta_study["datetime_start"], "%Y-%m-%d %H:%M:%S CT")
+    assert abs(datetime.now(cr.TZ_CENTRAL).replace(tzinfo=None) - stamp).total_seconds() < 300
     assert json.loads(fpath_camp.read_text()) == {"datetime_start": meta_study["datetime_start"], "datetime_last_seen": meta_study["datetime_last_seen"],
-                                                  "commit": cr._get_commit_hash()}
+                                                  "commit": cr.commit_hash()}
     assert list(json.loads(fpath_phase.read_text()))[:2] == ["datetime_start", "datetime_last_seen"]
 
     # a relaunch keeps the recorded starts -- they mark the first launch, not the latest one
     for fpath in (fpath_camp, fpath_study, fpath_phase):
         meta = json.loads(fpath.read_text())
-        meta["datetime_start"] = "2020-01-01T00:00:00-06:00"
+        meta["datetime_start"] = "2020-01-01 00:00:00 CT"
         fpath.write_text(json.dumps(meta))
     cr.run_study(_CAMP, "cmp_dt", None)
     for fpath in (fpath_camp, fpath_study, fpath_phase):
-        assert json.loads(fpath.read_text())["datetime_start"] == "2020-01-01T00:00:00-06:00"
+        assert json.loads(fpath.read_text())["datetime_start"] == "2020-01-01 00:00:00 CT"
 
 
 def test_study_metadata_second_study_keeps_the_campaigns_start(tmp_path, monkeypatch) -> None:
@@ -2459,7 +2589,7 @@ def test_study_metadata_second_study_keeps_the_campaigns_start(tmp_path, monkeyp
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config"})
     cr._study_metadata(_CAMP, "one", "campaign_runner")
     fpath_camp = tmp_path / _CAMP / "camp_metadata.json"
-    meta_camp = {"datetime_start": "2020-01-01T00:00:00-06:00", "datetime_last_seen": "2020-01-02T00:00:00-06:00", "commit": cr._get_commit_hash()}
+    meta_camp = {"datetime_start": "2020-01-01 00:00:00 CT", "datetime_last_seen": "2020-01-02 00:00:00 CT", "commit": cr.commit_hash()}
     assert list(json.loads(fpath_camp.read_text())) == list(meta_camp)  # no runner: that is each study's own
     save_json(meta_camp, fpath_camp)  # the campaign's first launch was a while ago
 
@@ -2467,7 +2597,7 @@ def test_study_metadata_second_study_keeps_the_campaigns_start(tmp_path, monkeyp
 
     assert json.loads(fpath_camp.read_text()) == meta_camp
     meta_two = json.loads((tmp_path / _CAMP / "_study" / "two" / "study_metadata.json").read_text())
-    assert list(meta_two) == ["datetime_start", "datetime_last_seen", "runner"]
+    assert list(meta_two) == ["datetime_start", "datetime_last_seen", "runner", "commit"]
     assert meta_two["datetime_start"] > meta_camp["datetime_start"]  # its own start, not the campaign's
 
 
@@ -2486,16 +2616,37 @@ def test_study_metadata_refuses_a_relaunch_by_the_other_runner(tmp_path, monkeyp
     assert (runner("one"), runner("two")) == ("campaign_runner", "job_chain_runner")
 
 
-_COMMIT_A, _COMMIT_B = "a" * 40, "b" * 40  # two HEADs of the repo (cr._get_commit_hash)
+_COMMIT_A, _COMMIT_B = "a" * 40, "b" * 40  # two HEADs of the repo (cr.commit_hash)
 
 
-def test_study_metadata_holds_a_campaign_to_the_commit_it_started_at(tmp_path, monkeypatch) -> None:
+def _set_allow_commit_change(monkeypatch, allow: bool) -> None:
+    """Set `operational.allow-commit-change` in the config a campaign reads as its own: laid over the stand-in
+    installed as cr._load_or_build_campaign_config (_stub_campaign_config, _setup_completing_study), the way a
+    re-read of the live param off its config file would."""
+    loader = cr._load_or_build_campaign_config
+
+    def _load(camp_name: str) -> dict:
+        cfg_snapshot = loader(camp_name)
+        operational = {**cfg_snapshot["train"]["operational"], "allow-commit-change": allow}
+        return {**cfg_snapshot, "train": {**cfg_snapshot["train"], "operational": operational}}
+
+    monkeypatch.setattr(cr, "_load_or_build_campaign_config", _load)
+
+
+def _commit_on_record(tmp_path, *parts: str) -> str:
+    """The `commit` of a metadata file of the campaign's tree, by its path under artifacts/CAMP/."""
+    return json.loads(tmp_path.joinpath(_CAMP, *parts).read_text())["commit"]
+
+
+def test_study_metadata_holds_a_campaign_to_the_commit_it_runs_at(tmp_path, monkeypatch) -> None:
     # the first launch of any study of a campaign puts the repo's HEAD on record in camp_metadata.json; from there on
     # every launch of a study of it -- a relaunch, or a study it didn't have yet -- has to be at that commit, and is
     # refused, both commits named, before anything of the study is written. The record is per campaign: another
     # campaign starts at whatever HEAD is by then
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config"})
-    monkeypatch.setattr(cr, "_get_commit_hash", lambda: _COMMIT_A)
+    _stub_campaign_config(monkeypatch)
+    _set_allow_commit_change(monkeypatch, False)
+    monkeypatch.setattr(cr, "commit_hash", lambda: _COMMIT_A)
     fpath_camp = tmp_path / _CAMP / "camp_metadata.json"
     assert cr._check_commit(_CAMP) == _COMMIT_A and not fpath_camp.exists()  # a campaign not started yet: nothing to hold it to
 
@@ -2505,8 +2656,8 @@ def test_study_metadata_holds_a_campaign_to_the_commit_it_started_at(tmp_path, m
     cr._study_metadata(_CAMP, "one", "campaign_runner")  # a relaunch at the same commit
     cr._study_metadata(_CAMP, "two", "campaign_runner")  # ...and another study of it
 
-    monkeypatch.setattr(cr, "_get_commit_hash", lambda: _COMMIT_B)  # the repo has moved on
-    refusal = f"campaign '{_CAMP}' was started at commit {_COMMIT_A}, and the repo is now at {_COMMIT_B}: a campaign is not resumed under a different commit"
+    monkeypatch.setattr(cr, "commit_hash", lambda: _COMMIT_B)  # the repo has moved on
+    refusal = f"campaign '{_CAMP}' runs at commit {_COMMIT_A}, and the repo is now at {_COMMIT_B}: a campaign is not resumed under a different commit"
     for study_name in ("one", "three"):  # a relaunch, and a study launched for the first time
         with pytest.raises(SystemExit, match=refusal):
             cr._study_metadata(_CAMP, study_name, "campaign_runner")
@@ -2514,19 +2665,83 @@ def test_study_metadata_holds_a_campaign_to_the_commit_it_started_at(tmp_path, m
         cr._check_commit(_CAMP)
     assert not (tmp_path / _CAMP / "_study" / "three").exists()  # refused before anything of it was written
     assert json.loads(fpath_camp.read_text()) == meta_camp  # the campaign's record stands
+    assert _commit_on_record(tmp_path, "_study", "one", "study_metadata.json") == _COMMIT_A  # ...and the study's
 
     cr._study_metadata("grp_other", "one", "campaign_runner")  # another campaign is not held to it
     assert json.loads((tmp_path / "grp_other" / "camp_metadata.json").read_text())["commit"] == _COMMIT_B
     assert cr._check_commit("grp_other") == _COMMIT_B
 
 
-def test_run_study_refuses_a_campaign_started_at_another_commit(tmp_path, monkeypatch) -> None:
-    # through a launch: a study of a campaign that was started at another commit is turned down before a trial of it
+def test_allow_commit_change_moves_a_campaign_to_the_commit_it_is_launched_at(tmp_path, monkeypatch, capsys) -> None:
+    # the campaign's operational.allow-commit-change, as its config reads at the launch: switched on, a campaign that
+    # runs at one commit is launched at another, and moves to it -- the launch says so, once, and puts the new commit
+    # on the campaign's record (its start and the rest kept), so the launches after it are at the campaign's commit
+    # again: nothing to say, and nothing left to allow. A study's own record is the commit of ITS last launch
+    monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config"})
+    _stub_campaign_config(monkeypatch)
+    monkeypatch.setattr(cr, "commit_hash", lambda: _COMMIT_A)
+    for study_name in ("one", "two"):
+        cr._study_metadata(_CAMP, study_name, "campaign_runner")
+    fpath_camp = tmp_path / _CAMP / "camp_metadata.json"
+    meta_camp = json.loads(fpath_camp.read_text())
+    study_commit = lambda study_name: _commit_on_record(tmp_path, "_study", study_name, "study_metadata.json")
+
+    monkeypatch.setattr(cr, "commit_hash", lambda: _COMMIT_B)  # the repo has moved on
+    _set_allow_commit_change(monkeypatch, True)
+    assert cr._check_commit(_CAMP) == _COMMIT_B
+    assert capsys.readouterr().out == "" and json.loads(fpath_camp.read_text()) == meta_camp  # the check alone says and records nothing: the launch does
+    cr._study_metadata(_CAMP, "one", "campaign_runner")
+    assert capsys.readouterr().out.count(f"campaign '{_CAMP}' ran at commit {_COMMIT_A}, and the repo is now at {_COMMIT_B}: it moves "
+                                         f"to the new commit with the launch of '{_CAMP}/one' (allow-commit-change)") == 1
+    assert json.loads(fpath_camp.read_text()) == {**meta_camp, "commit": _COMMIT_B}
+    assert (study_commit("one"), study_commit("two")) == (_COMMIT_B, _COMMIT_A)
+
+    _set_allow_commit_change(monkeypatch, False)  # the campaign runs at the new commit now: its launches need no leave
+    for study_name in ("two", "three"):  # a relaunch, and a study launched for the first time
+        cr._study_metadata(_CAMP, study_name, "campaign_runner")
+    assert capsys.readouterr().out == ""
+    assert (study_commit("one"), study_commit("two"), study_commit("three")) == (_COMMIT_B,) * 3
+
+    monkeypatch.setattr(cr, "commit_hash", lambda: _COMMIT_A)  # the commit it was started at is another one to it now
+    with pytest.raises(SystemExit, match=f"campaign '{_CAMP}' runs at commit {_COMMIT_B}, and the repo is now at {_COMMIT_A}"):
+        cr._study_metadata(_CAMP, "one", "campaign_runner")
+
+
+def test_run_study_moves_a_campaign_to_another_commit_with_allow_commit_change(tmp_path, monkeypatch, capsys) -> None:
+    # through a launch: with the switch on, a study of a campaign that runs at another commit runs its trials, and
+    # every level the launch touches records the new commit -- the campaign, the study, its phase -- while the study
+    # that was not launched since keeps the commit of its own last launch
+    scheduled = _setup_completing_study(tmp_path, monkeypatch)
+    _set_study(monkeypatch, n_trials_screen=1, n_trials_refine=None, trainval=False, datasets=("cub",),
+                 ablation_arms=_ARM_SP, hpo_coords=_BASE_COORD)
+    monkeypatch.setattr(cr, "commit_hash", lambda: _COMMIT_A)
+    cr.run_study(_CAMP, "cmp_commit_one", None)
+    capsys.readouterr()
+
+    monkeypatch.setattr(cr, "commit_hash", lambda: _COMMIT_B)
+    _set_allow_commit_change(monkeypatch, True)
+    assert cr.run_study(_CAMP, "cmp_commit_two", None)[0]
+    assert scheduled == [("sp", "base", "cub", 42)] * 2
+    assert capsys.readouterr().out.count(f"it moves to the new commit with the launch of '{_CAMP}/cmp_commit_two' (allow-commit-change)") == 1
+    assert _commit_on_record(tmp_path, "camp_metadata.json") == _COMMIT_B
+    for study_name, commit in (("cmp_commit_one", _COMMIT_A), ("cmp_commit_two", _COMMIT_B)):
+        assert _commit_on_record(tmp_path, "_study", study_name, "study_metadata.json") == commit
+        assert _commit_on_record(tmp_path, "_study", study_name, "_phase", "screen", "phase_metadata.json") == commit
+
+    cr.run_study(_CAMP, "cmp_commit_one", None)  # a relaunch of the other: its own records move to the campaign's commit
+    assert "allow-commit-change" not in capsys.readouterr().out
+    assert _commit_on_record(tmp_path, "_study", "cmp_commit_one", "study_metadata.json") == _COMMIT_B
+    assert _commit_on_record(tmp_path, "_study", "cmp_commit_one", "_phase", "screen", "phase_metadata.json") == _COMMIT_B
+
+
+def test_run_study_refuses_a_campaign_that_runs_at_another_commit(tmp_path, monkeypatch) -> None:
+    # through a launch: a study of a campaign that runs at another commit is turned down before a trial of it
     # runs or a file of it is written -- one the campaign has run before and one it hasn't alike
     scheduled = _setup_completing_study(tmp_path, monkeypatch)
+    _set_allow_commit_change(monkeypatch, False)
     _set_study(monkeypatch, n_trials_screen=1, n_trials_refine=None, trainval=False, datasets=("cub", "leps"),
                  ablation_arms=_ARM_SP, hpo_coords=_BASE_COORD)
-    monkeypatch.setattr(cr, "_get_commit_hash", lambda: _COMMIT_A)
+    monkeypatch.setattr(cr, "commit_hash", lambda: _COMMIT_A)
     run_trial = cr._run_trial_subprocess
 
     def _fail_leps(cfg_dict, spare_render_pid=None):  # leaves the study a trial to resume
@@ -2539,15 +2754,97 @@ def test_run_study_refuses_a_campaign_started_at_another_commit(tmp_path, monkey
     assert scheduled == [("sp", "base", "cub", 42)]
 
     monkeypatch.setattr(cr, "_run_trial_subprocess", run_trial)
-    monkeypatch.setattr(cr, "_get_commit_hash", lambda: _COMMIT_B)
+    monkeypatch.setattr(cr, "commit_hash", lambda: _COMMIT_B)
     for study_name in ("cmp_commit_one", "cmp_commit_two"):
-        with pytest.raises(SystemExit, match=f"was started at commit {_COMMIT_A}, and the repo is now at {_COMMIT_B}"):
+        with pytest.raises(SystemExit, match=f"runs at commit {_COMMIT_A}, and the repo is now at {_COMMIT_B}"):
             cr.run_study(_CAMP, study_name, None)
     assert scheduled == [("sp", "base", "cub", 42)] and not (tmp_path / _CAMP / "_study" / "cmp_commit_two").exists()
 
-    monkeypatch.setattr(cr, "_get_commit_hash", lambda: _COMMIT_A)  # the campaign's commit checked out again: it is resumed
+    monkeypatch.setattr(cr, "commit_hash", lambda: _COMMIT_A)  # the campaign's commit checked out again: it is resumed
     assert cr.run_study(_CAMP, "cmp_commit_one", None)[0]
     assert scheduled == [("sp", "base", "cub", 42), ("sp", "base", "leps", 42)]
+
+
+def _real_campaign_config(tmp_path, monkeypatch):
+    """_setup_completing_study, with the campaign's config built for real (cr._load_or_build_campaign_config) from
+    stand-in config files rather than stubbed whole. Returns (scheduled, edit): edit(general=None, **operational)
+    rewrites the files -- general.yaml's params, operational.yaml's switches -- as they read from there on."""
+    real_loader = cr._load_or_build_campaign_config
+    scheduled = _setup_completing_study(tmp_path, monkeypatch)
+    stub = cr._load_or_build_campaign_config(_CAMP)
+    monkeypatch.setattr(cr, "_load_or_build_campaign_config", real_loader)
+    monkeypatch.setattr(cr, "load_camp_baseline_overrides", lambda camp_name, aliases: {})
+
+    def edit(general: dict | None = None, **operational) -> None:
+        train = {**stub["train"], "general": general or {}, "operational": {**stub["train"]["operational"], **operational}}
+        _stub_config_files(monkeypatch, train=train, hardware=stub["hardware"], htargs=stub["htargs"], manifold_viz=stub["manifold_viz"])
+
+    edit()
+    return scheduled, edit
+
+
+def test_allow_commit_change_reaches_a_launched_campaign_only_as_a_live_param(tmp_path, monkeypatch) -> None:
+    # the switch is a param of the campaign's config like any other: frozen with it at the campaign's first launch
+    # unless config/harness/live.yaml listed it then. Switched on in operational.yaml once the repo has moved on, it
+    # lets through the campaign that reads it live -- whose snapshot shows the value in force -- and not the one
+    # that froze it
+    _, edit = _real_campaign_config(tmp_path, monkeypatch)
+    _set_study(monkeypatch, n_trials_screen=1, n_trials_refine=None, trainval=False, datasets=("cub",),
+               ablation_arms=_ARM_SP, hpo_coords=_BASE_COORD)
+    edit(**{"allow-commit-change": False})
+    monkeypatch.setattr(cr, "commit_hash", lambda: _COMMIT_A)
+    _set_live_params(monkeypatch, "operational.allow-commit-change")
+    cr.run_study("grp_live", "s", None)
+    _set_live_params(monkeypatch)
+    cr.run_study("grp_frozen", "s", None)
+
+    monkeypatch.setattr(cr, "commit_hash", lambda: _COMMIT_B)  # the repo moves on, and the switch is flipped
+    edit(**{"allow-commit-change": True})
+    with pytest.raises(SystemExit, match="a campaign is not resumed under a different commit"):
+        cr.run_study("grp_frozen", "s", None)
+    assert cr.run_study("grp_live", "s", None)[0]
+
+    commit = lambda camp_name: json.loads((tmp_path / camp_name / "camp_metadata.json").read_text())["commit"]
+    assert (commit("grp_live"), commit("grp_frozen")) == (_COMMIT_B, _COMMIT_A)
+    snapshot = lambda camp_name: json.loads((tmp_path / camp_name / "camp_baseline_config.json").read_text())
+    assert snapshot("grp_live")["live"] == {"train": {"operational": {"allow-commit-change": True}}}
+    assert snapshot("grp_frozen")["live"] == {} and snapshot("grp_frozen")["frozen"]["train"]["operational"]["allow-commit-change"] is False
+
+
+def test_run_study_re_reads_the_live_params_before_every_trial(tmp_path, monkeypatch, capsys) -> None:
+    # a study's live params are re-read off the config files before each of its trials: an edit made while one trial
+    # runs is the next trial's config -- a frozen param edited with it is not -- and the study's snapshot shows the
+    # value in force. An edit the study's config can't be built with is said and left out: the trials go on under
+    # the value in force
+    _, edit = _real_campaign_config(tmp_path, monkeypatch)
+    _set_live_params(monkeypatch, "general.n-epochs")
+    edit({"n-epochs": 1, "batch-size": 2})
+
+    def _build(cfg_dict: dict) -> None:
+        if cfg_dict["general"]["n-epochs"] < 0:
+            raise ValueError("general.n-epochs must be positive")
+
+    monkeypatch.setattr(cr, "get_config_train", _build)
+    fake_ok, trained_under = cr._run_trial_subprocess, []
+    edits = iter([{"n-epochs": 7, "batch-size": 64}, {"n-epochs": -1, "batch-size": 64}])
+
+    def _trial(cfg_dict: dict, spare_render_pid=None):
+        trained_under.append((cfg_dict["general"]["n-epochs"], cfg_dict["general"]["batch-size"]))
+        if (general := next(edits, None)) is not None:
+            edit(general)  # the files are edited while the first trial runs, and again while the second does
+        fake_ok(cfg_dict, spare_render_pid)
+
+    monkeypatch.setattr(cr, "_run_trial_subprocess", _trial)
+    _set_study(monkeypatch, n_trials_screen=3, n_trials_refine=None, trainval=False, datasets=("cub",),
+               ablation_arms=_ARM_SP, hpo_coords=_BASE_COORD)
+    cr.run_study(_CAMP, "cmp_live", None)
+
+    assert trained_under == [(1, 2), (7, 2), (7, 2)]
+    out = capsys.readouterr().out
+    assert out.count("live config params (cmp_live/study_baseline_config.json): re-read") == 1
+    assert "live config params (cmp_live/study_baseline_config.json): not re-read -- keeping the values in force" in out
+    on_disk = json.loads((tmp_path / _CAMP / "_study" / "cmp_live" / "study_baseline_config.json").read_text())
+    assert on_disk["live"] == {"train": {"general": {"n-epochs": 7}}} and on_disk["frozen"]["train"]["general"] == {"batch-size": 2}
 
 
 def test_run_study_raises_on_duplicate_name_before_side_effects(tmp_path, monkeypatch) -> None:
@@ -2735,9 +3032,10 @@ def _stub_img_cache_study(tmp_path, monkeypatch, use_img_cache: bool) -> None:
         "reporting": {"eval": _EVAL_TOGGLES},
         "dev": {},
         "htargs": {"kernel": "bm", "exp": {"beta": 1.0}, "shuffle": False},
-        "aliases": load_aliases_config_dict(),
+        "aliases": _ALIASES,
         "dataset_specific": {},
         "baseline_overrides": {},
+        "live": {},
     })
     monkeypatch.setattr(cr, "_spawn_render", lambda *a, **k: None)
 
@@ -3245,7 +3543,7 @@ def test_a_study_that_does_not_validate_at_its_first_launch_is_not_frozen(tmp_pa
     _set_study(monkeypatch, baseline_overrides=[{"loss.sim": "geo"}], **study)
     cr.run_study(_CAMP, "cmp_late", None)
     assert trained_under == [("cmp_first", "cos"), ("cmp_late", "geo")]
-    assert json.loads((tmp_path / _CAMP / "_study" / "cmp_late" / "study_baseline_config.json").read_text())["train"]["loss"]["sim"] == "geo"
+    assert json.loads((tmp_path / _CAMP / "_study" / "cmp_late" / "study_baseline_config.json").read_text())["frozen"]["train"]["loss"]["sim"] == "geo"
 
 
 def test_main_runs_the_trials_added_to_a_finished_study_ahead_of_the_running_ones_next_trial(tmp_path, monkeypatch) -> None:
@@ -3585,7 +3883,7 @@ def test_load_study_config_reads_alias_keys_under_its_campaigns_aliases(tmp_path
     monkeypatch.setattr(cr, "load_aliases_config_dict", lambda: _aliases({"lr.init": "Rate"}))
     assert cr._load_study_config("camp", "study").hpo_coords == [{"lr.init": [1, 2]}]
 
-    cr._freeze_snapshot({"aliases": cr._camp_aliases("camp")}, cr._fpath_camp_config("camp"))  # the campaign launches
+    cr._freeze_snapshot({"aliases": cr._camp_aliases("camp"), "live": {}}, cr._fpath_camp_config("camp"))  # the campaign launches
     monkeypatch.setattr(cr, "load_aliases_config_dict", lambda: _aliases({"opt.wd": "Rate"}))  # the file moves on
     assert cr._load_study_config("camp", "study").hpo_coords == [{"lr.init": [1, 2]}]
     assert cr._load_study_config("camp", "study", _aliases({"opt.beta2": "Rate"})).hpo_coords == [{"opt.beta2": [1, 2]}]

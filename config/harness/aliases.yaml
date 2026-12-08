@@ -4,7 +4,8 @@
 # EXCEPTIONS, both read live (once per process at import): `config.file` below, because it maps config files
 # to the cfg keys the CURRENT code injects them under -- it must track the code, not the campaign -- and
 # `eval-groups`, whose aliases are display labels only (no artifact is named from them), so relabelling one
-# re-renders an existing campaign's tables, plots and printouts under the new label.
+# re-renders an existing campaign's tables, plots and printouts under the new label. (The live params of the other
+# config files are those config/harness/live.yaml lists; nothing of this file can be listed there.)
 
 # Name mappings, all of the same shape: anything without an alias passes through verbatim.
 #

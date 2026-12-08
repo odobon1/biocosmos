@@ -22,7 +22,7 @@ if sys.platform == "win32":
 import campaign_runner as cr
 import utils.hardware
 from tests.unit.job_chain_fakes import CAMP, FakeSlurm, age_heartbeat, ident, magic, make_pool, set_state
-from tests.unit.test_campaign_runner import _stub_campaign_config
+from tests.unit.test_campaign_runner import _set_allow_commit_change, _stub_campaign_config
 from utils.config import yaml_keys
 from utils.job_chain import plan, queue
 from utils.job_chain.queue import Trial
@@ -448,6 +448,24 @@ def test_trial_configs_are_those_the_campaign_runner_builds(study, monkeypatch) 
     assert list(pooled) == list(manual) and len(pooled) == 8  # the same trials, in the same launch order
     assert {cfg.pop("study") for cfg in pooled.values()} == {"chained"} and {cfg.pop("study") for cfg in manual.values()} == {"manual"}
     assert pooled == manual
+
+def test_a_trials_launch_re_reads_its_studys_live_params(study, monkeypatch) -> None:
+    # as campaign_runner does before each of its trials: a trial's launch is built from the study's snapshot with its
+    # live params as the config files read by then -- an edit made while the pool runs is the next launch's config,
+    # and the study's snapshot shows the value in force
+    loader = cr._load_or_build_campaign_config
+    monkeypatch.setattr(cr, "_load_or_build_campaign_config", lambda camp_name: {**loader(camp_name), "live": {"train": {"loss": {"sim": "cos"}}}})
+    files = {"loss": {"sim": "cos"}}
+    monkeypatch.setattr(cr, "load_train_config_dict", lambda: files)
+    study("a")
+    pool = plan.prepare("p1", CAMP, "a", budget=8, job="1")
+    plan.advance(pool, queue.view(pool))
+    sp, hp = queue.view(pool).claimable()
+
+    assert plan.launch(pool, sp).cfg_dict["loss"]["sim"] == "cos"
+    files["loss"]["sim"] = "geo"  # the file is edited while the pool runs
+    assert plan.launch(pool, hp).cfg_dict["loss"]["sim"] == "geo"
+    assert json.loads(cr._fpath_study_config(CAMP, "a").read_text())["live"] == {"train": {"loss": {"sim": "geo"}}}
 
 def test_a_failed_trial_closes_its_phase_incomplete_and_blocks_the_next(study) -> None:
     study("camp", n_trials_screen=1, n_trials_refine=2)
@@ -1075,14 +1093,15 @@ def test_two_studies_of_one_campaign_share_a_pool_and_their_campaigns_metadata(s
     assert (dpath_camp / "camp_metadata.json").read_text() == camp_metadata
 
 def test_a_campaign_is_not_taken_up_under_another_commit(study, monkeypatch, capsys) -> None:
-    # artifacts/CAMP/camp_metadata.json records the commit its campaign was started at, and a campaign is not resumed
+    # artifacts/CAMP/camp_metadata.json records the commit its campaign runs at, and a campaign is not resumed
     # under other code (campaign_runner._check_commit) -- by a chain either. A study of it that the running chain gets
     # to is an entry that can't be started: reported once, with nothing of the study written. And the next chain is
     # refused before a pool is made for it, whichever of the campaign's studies it would start with
     study("a")
     study("b")
     _queue(CAMP)
-    monkeypatch.setattr(cr, "_get_commit_hash", lambda: "1" * 40)
+    _set_allow_commit_change(monkeypatch, False)
+    monkeypatch.setattr(cr, "commit_hash", lambda: "1" * 40)
     pool = plan.prepare("p1", CAMP, "a", budget=8, job="1")
     assert json.loads((cr._dpath_campaign(CAMP) / "camp_metadata.json").read_text())["commit"] == "1" * 40
     plan.advance(pool, queue.view(pool))
@@ -1090,8 +1109,8 @@ def test_a_campaign_is_not_taken_up_under_another_commit(study, monkeypatch, cap
         queue.claim(pool, trial, ident("1"))  # a's work is all in a session's hands: b's turn
     capsys.readouterr()
 
-    monkeypatch.setattr(cr, "_get_commit_hash", lambda: "2" * 40)  # the repo has moved on
-    refusal = f"campaign '{CAMP}' was started at commit {'1' * 40}, and the repo is now at {'2' * 40}"
+    monkeypatch.setattr(cr, "commit_hash", lambda: "2" * 40)  # the repo has moved on
+    refusal = f"campaign '{CAMP}' runs at commit {'1' * 40}, and the repo is now at {'2' * 40}"
     assert plan.advance(pool, queue.view(pool)) is True  # set aside, on record
     q = json.loads(pool.fpath_queue.read_text())
     assert q["rejected"] == [CAMP, "b", plan._read_camp(CAMP)] and [entry["study"] for entry in q["studies"]] == ["a"]
@@ -1104,6 +1123,31 @@ def test_a_campaign_is_not_taken_up_under_another_commit(study, monkeypatch, cap
         with pytest.raises(SystemExit, match=refusal):
             plan.prepare("p2", CAMP, name, budget=8, job="2")
     assert not (cr.paths["root"] / "_job_chain" / "p2").exists() and not cr._dpath_study(CAMP, "b").exists()
+
+def test_allow_commit_change_lets_a_chain_move_a_campaign_to_another_commit(study, monkeypatch, capsys) -> None:
+    # the campaign's operational.allow-commit-change, as campaign_runner reads it (_check_commit): switched on, a chain
+    # starts a study of a campaign that runs at another commit, and the campaign moves to it -- the start says so once
+    # and puts the new commit on the campaign's record, so the chain's next start is at the campaign's commit again
+    study("a")
+    study("b")
+    monkeypatch.setattr(cr, "commit_hash", lambda: "1" * 40)
+    plan.prepare("p1", CAMP, "a", budget=8, job="1")
+    fpath_camp = cr._dpath_campaign(CAMP) / "camp_metadata.json"
+    meta_camp = json.loads(fpath_camp.read_text())
+    capsys.readouterr()
+
+    monkeypatch.setattr(cr, "commit_hash", lambda: "2" * 40)  # the repo has moved on
+    _set_allow_commit_change(monkeypatch, True)
+    plan.prepare("p2", CAMP, "a", budget=8, job="2")
+    assert capsys.readouterr().out.count(f"campaign '{CAMP}' ran at commit {'1' * 40}, and the repo is now at {'2' * 40}: it moves "
+                                         f"to the new commit with the launch of '{CAMP}/a' (allow-commit-change)") == 1
+    assert json.loads(fpath_camp.read_text()) == {**meta_camp, "commit": "2" * 40}
+
+    _set_allow_commit_change(monkeypatch, False)  # the campaign runs at the new commit now: its starts need no leave
+    plan.prepare("p3", CAMP, "b", budget=8, job="2")
+    assert "allow-commit-change" not in capsys.readouterr().out
+    meta_b = json.loads((cr._dpath_study(CAMP, "b") / "study_metadata.json").read_text())
+    assert (meta_b["runner"], meta_b["commit"]) == ("job_chain_runner", "2" * 40)
 
 def test_base_eval_cache_is_cleared_once_per_campaign_and_never_under_running_trials(study, monkeypatch, capsys) -> None:
     # operational.del-base-eval-cache: campaign clears base_eval_cache/ when a campaign is first created -- at the start

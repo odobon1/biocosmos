@@ -21,7 +21,7 @@ from types import SimpleNamespace
 from tqdm import tqdm
 
 import utils.hardware
-from utils.config import eval_groups, get_config_train, inject_snapshots, load_learning_curves_config_dict
+from utils.config import eval_groups, get_config_train, inject_snapshots, load_learning_curves_config_dict, load_snapshot
 from utils.report import plot_metrics, update_best_coord
 from utils.train import ArtifactManager
 from utils.utils import load_json, load_split
@@ -35,7 +35,7 @@ def regen_learning_curves(camp_name, study_name):
         ArtifactManager.dpath_phase = dpath_study / "_phase" / phase
         if not ArtifactManager.dpath_phase.exists():  # phase not configured (n-trials-refine null / trainval false), or not reached yet
             continue
-        cfg_snapshot = load_json(dpath_study / "study_baseline_config.json")
+        cfg_snapshot = load_snapshot(dpath_study / "study_baseline_config.json")
         metadata = load_json(ArtifactManager.dpath_phase / "phase_metadata.json")
         # TrainConfig sizes its dataloader workers against the live SLURM alloc; hand it the alloc the phase
         # recorded at launch instead, so the rebuild matches the launch path and the tool also runs outside a job

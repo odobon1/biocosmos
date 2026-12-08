@@ -18,3 +18,5 @@
 
 live:
   - operational.allow-commit-change
+  - hw.hpg.allow-mixed-gpus
+  - hw.pace.allow-mixed-gpus

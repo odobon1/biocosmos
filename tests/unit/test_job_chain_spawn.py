@@ -81,7 +81,7 @@ def test_a_submission_is_made_under_the_clusters_own_partition_account_and_qos(p
     # config.CLUSTERS gives each cluster where its worker jobs run and what they are charged to (PACE ICE's audited
     # request, HiPerGator's group allocation); a submission uses the entry of the cluster the chain runs on
     monkeypatch.setattr(config, "cluster", "other-cluster")
-    monkeypatch.setattr(config, "CLUSTERS", {"other-cluster": {"section": "other", "partition": "part-o", "account": "acct-o", "qos": "qos-o"}})
+    monkeypatch.setattr(config, "CLUSTERS", {"other-cluster": {"partition": "part-o", "account": "acct-o", "qos": "qos-o"}})
     spawner = _spawner(pool, slurm)
 
     assert spawner.replenish(make_cfg(max_jobs=2, spawn_size=1)) == 1

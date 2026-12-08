@@ -124,14 +124,16 @@ def _phases(cfg: StudyConfig) -> list[str]:
 def _check(camp_name: str, study_name: str, text: str) -> None:
     """Validate a read of a started study's yaml as campaign_runner validates one (_Study.read): it parses, its
     matrix expands, and every arm x coord's effective config is constructed for every dataset -- on THIS session's
-    allocation: a session the chain runs on a different number of GPUs (the job chain settings' slurm.n-gpus) is not
+    allocation: a session the chain runs on a different number of GPUs (`allow-mixed-gpus` on) is not
     checked for. Raises (_INVALID)."""
     cfg, arms, coords, cfg_snapshot = _defn(text, camp_name, study_name)
     cr._Study(camp_name, study_name, cfg_snapshot)._check(cfg, arms, coords)
 
 def _kickoff(camp_name: str, study_name: str, text: str, clear: bool) -> dict:
     """Start a study as a launch of campaign_runner does (_study_steps, up to its first phase), from `text`, its
-    yaml as read. Everything is validated before anything is written: the matrix; the campaign's commit; its
+    yaml as read. Everything is validated before anything is written: the matrix; the campaign's commit and its
+    GPUs (campaign_runner._check_gpus: this session's have to be the type and count the campaign runs on, unless
+    `allow-mixed-gpus` is on); its
     campaign's config snapshot and its own (loaded where frozen, built where not: the campaign's under the study's
     baseline-overrides, as `text` reads) -- which have to be ones a chain can run; at the campaign's first launch
     every study of it that is switched on (campaign_runner._validate_campaign); and every arm x coord's effective
@@ -144,6 +146,7 @@ def _kickoff(camp_name: str, study_name: str, text: str, clear: bool) -> dict:
     cfg = StudyConfig(**field_kwargs(yaml.safe_load(text)), aliases=cr._camp_aliases(camp_name))
     cr._expand_matrix(cfg.ablation_arms, cfg.hpo_coords, baseline_overrides=cfg.baseline_overrides)
     cr._check_commit(camp_name)  # before anything of the study is written: a campaign is not resumed under another commit
+    cr._check_gpus(camp_name)  # ...nor on another GPU type or count
     new_campaign = not (cr._dpath_campaign(camp_name) / "camp_metadata.json").exists()
     fpath_camp = cr._fpath_camp_config(camp_name)
     cfg_camp = cr._load_or_build_campaign_config(camp_name)
@@ -279,8 +282,7 @@ def _publish(pool: Pool, entry: dict, phase: str) -> dict:
     return _apply(pool, entry, phase, _derive(entry, phase))
 
 def _apply(pool: Pool, entry: dict, phase: str, plan: cr._Plan) -> dict:
-    """Bring the phase's tree in line with `plan` as campaign_runner does (_apply_plan -- less its GPU-count check:
-    a pool's sessions, and whoever ran the study before it, need not have the same number; under the phase's
+    """Bring the phase's tree in line with `plan` as campaign_runner does (_apply_plan -- under the phase's
     report lock: trials of the phase may be finishing on other workers, and their end-of-trial aggregation reads
     the matrix this rewrites and the dirs it prunes), then create every planned trial's control dir -- complete
     already where the trial is (run before the pool had the study, or a refine pick's copied screening trials)
@@ -290,7 +292,7 @@ def _apply(pool: Pool, entry: dict, phase: str, plan: cr._Plan) -> dict:
     camp_name, study_name = entry["campaign"], entry["study"]
     dpath_phase = cr._dpath_phase(camp_name, study_name, phase)
     with report_lock(dpath_phase):
-        cr._apply_plan(camp_name, study_name, phase, _defn(entry["text"], camp_name, study_name)[3], plan, same_gpus=False)
+        cr._apply_plan(camp_name, study_name, phase, _defn(entry["text"], camp_name, study_name)[3], plan)
     listed = []
     for dataset, arm, coord, seed in plan.trials():
         dpath_trial = cr._dpath_trial(dpath_phase, dataset, arm, coord, seed)

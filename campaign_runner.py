@@ -36,6 +36,7 @@ import torch
 import yaml
 
 from utils.config import (
+    CLUSTER_SECTIONS,
     CFG_PARAM_ALIASES, 
     CFG_PARAM_VALUE_ALIASES, 
     CFG_UNIVERSAL_VALUE_ALIASES,
@@ -69,7 +70,7 @@ from utils.config import (
     split_snapshot,
 )
 from utils.data import stage_img_cache
-from utils.hardware import get_slurm_alloc
+from utils.hardware import get_gpus, get_slurm_alloc, with_gpus
 from utils.report import (
     update_chkpt_selection,
     update_metric_stats,
@@ -82,7 +83,7 @@ from utils.report import (
 from utils.train import ArtifactManager, ENV_SESSION, dpath_eval_seq, dpath_viz_cache
 from utils.utils import atomic_write, dir_lock, load_pickle, save_pickle, save_json, load_json, update_json, central_now, commit_hash, TZ_CENTRAL
 from utils import chkpt, stop
-from utils.paths import paths
+from utils.paths import cluster, paths
 from utils.log import PrintLog
 
 # Trial subprocesses (torchrun) inherit this env. expandable_segments lets the CUDA caching allocator
@@ -273,6 +274,31 @@ def _check_commit(camp_name: str) -> str:
                          f"run its studies under a new campaign name, or switch allow-commit-change on "
                          f"(config/harness/operational.yaml) to move it to this one.")
     return commit
+
+def _gpus_str(gpus: list) -> str:
+    """One [type, count] of a metadata file's `gpus` (utils.hardware.get_gpus), as the runners print it."""
+    gpu, n_gpus = gpus
+    return f"{n_gpus} x {gpu}"
+
+def _check_gpus(camp_name: str) -> list:
+    """This session's GPUs (utils.hardware.get_gpus), once a campaign already started has been held to them: a
+    campaign runs on one GPU type and count, so it is not resumed (SystemExit) on other GPUs than its
+    camp_metadata.json records (`gpus`), nor at all once it has run on more than one kind -- whichever of its
+    studies is being relaunched, launched for the first time or has been added since, under either runner -- unless
+    `allow-mixed-gpus` is on: the launch then goes ahead, and puts these GPUs on the campaign's record
+    (_study_metadata). The switch is this cluster's (hardware.yaml's section of it: utils.config.CLUSTER_SECTIONS),
+    read off the campaign's config (_load_or_build_campaign_config) like any other param: as
+    config/harness/hardware.yaml reads now for a campaign that has it LIVE (config/harness/live.yaml), as it read at
+    the campaign's first launch for one that froze it."""
+    gpus = get_gpus()
+    fpath = _dpath_campaign(camp_name) / "camp_metadata.json"
+    if fpath.exists() and (recorded := load_json(fpath)["gpus"]) != [gpus] \
+            and not _load_or_build_campaign_config(camp_name)["hardware"][CLUSTER_SECTIONS[cluster]]["allow-mixed-gpus"]:
+        raise SystemExit(f"campaign '{camp_name}' has run on {' and '.join(map(_gpus_str, recorded))}, and this session has "
+                         f"{_gpus_str(gpus)}: a campaign is not run on more than one GPU type or count. Run its studies "
+                         f"under a new campaign name, or switch allow-mixed-gpus on (config/harness/hardware.yaml, this "
+                         f"cluster's section) to resume it on mixed GPUs.")
+    return gpus
 
 def _is_dirty(camp_name: str, study_name: str) -> bool:
     """Whether the code the study runs is not exactly its campaign's recorded commit's: the repo's tracked files differ from
@@ -986,10 +1012,18 @@ def _del_base_eval_cache() -> None:
 def _study_metadata(camp_name: str, study_name: str, runner: str) -> None:
     """Put a study's launch on record -- its campaign's, then its own.
     artifacts/CAMP/camp_metadata.json is created on the first launch of any study of the campaign, stamping the
-    campaign's datetime_start and the `commit` it runs at (the repo's HEAD). Every later launch of a study of it -- a
+    campaign's datetime_start, the `commit` it runs at (the repo's HEAD) and the GPUs it runs on (`gpus`: that
+    launch's session's [type, count], utils.hardware.get_gpus). Every later launch of a study of it -- a
     relaunch, another of its studies, one added since -- has to be at that commit (_check_commit); one that the
     campaign's `operational.allow-commit-change` lets through at another moves the record to it, and says so: the
-    campaign runs at the new commit from there on. It is the campaign's commit that a launch is held to; every
+    campaign runs at the new commit from there on. Its GPUs likewise: a later launch has to be on that type and
+    count (_check_gpus), and one that `allow-mixed-gpus` lets through on others adds them to the record, and says
+    so -- `gpus` lists every [type, count] the campaign has been worked on with, once each, in order of first use,
+    as it does at each level below, each for what was worked on there: the study's here (its launches), a phase's
+    at each application of its plan (_phase_metadata), a trial's as it runs -- which puts its session's on the
+    three records above it too (utils.train.ArtifactManager: save_metadata_trial, update_campaign_time), a job
+    chain's sessions training studies they did not launch. So a trial resumed on other GPUs than it was started on
+    lists both. It is the campaign's commit that a launch is held to; every
     level below records its own -- the commit IT last ran at: the study here, at each of its launches, a phase at
     each application of its plan (_phase_metadata), a trial at each of its launches
     (utils.train.ArtifactManager.save_metadata_trial) -- so a campaign that has moved on shows, level by level, what
@@ -997,40 +1031,49 @@ def _study_metadata(camp_name: str, study_name: str, runner: str) -> None:
     artifacts/CAMP/_study/STUDY/study_metadata.json is created on the study's first launch, stamping its
     datetime_start, the `runner` launching it -- the command's module: 'campaign_runner', or 'job_chain_runner'
     (utils.job_chain.plan) -- and its `commit`. A relaunch has to be by the same runner: a study one of the two started is refused by the
-    other (they hold a study to different rules -- a job chain's sessions need not have the same number of GPUs). The
+    other. The
     runner is the study's, not the campaign's: a campaign's studies need not all be run by the same one.
     Each file's datetime_last_seen is refreshed from there on by every trial's checkpoint write
     (utils.train.ArtifactManager.update_campaign_time: the study's by its own trials, the campaign's by those of
     all its studies), so on a study that is over it reads as the study's completion time, and on a campaign that is
     over as the campaign's; the recorded starts are kept by every relaunch."""
     now = central_now()
-    commit = _check_commit(camp_name)
+    commit, gpus = _check_commit(camp_name), _check_gpus(camp_name)
     dpath_campaign = _dpath_campaign(camp_name)
     dpath_campaign.mkdir(parents=True, exist_ok=True)
     fpath_camp = dpath_campaign / "camp_metadata.json"
     with dir_lock(dpath_campaign):  # the lock its updates hold (update_json): checked and created as one section
         if not fpath_camp.exists():
-            save_json({"datetime_start": now, "datetime_last_seen": now, "commit": commit}, fpath_camp)
-        elif (metadata := load_json(fpath_camp))["commit"] != commit:  # let through (_check_commit: allow-commit-change)
-            print(f"campaign '{camp_name}' ran at commit {metadata['commit']}, and the repo is now at {commit}: it moves "
-                  f"to the new commit with the launch of '{camp_name}/{study_name}' (allow-commit-change)", flush=True)
-            save_json({**metadata, "commit": commit}, fpath_camp)
+            save_json({"datetime_start": now, "datetime_last_seen": now, "commit": commit, "gpus": [gpus]}, fpath_camp)
+        else:
+            metadata = load_json(fpath_camp)
+            if metadata["commit"] != commit:  # let through (_check_commit: allow-commit-change)
+                print(f"campaign '{camp_name}' ran at commit {metadata['commit']}, and the repo is now at {commit}: it moves "
+                      f"to the new commit with the launch of '{camp_name}/{study_name}' (allow-commit-change)", flush=True)
+            if gpus not in metadata["gpus"]:  # let through (_check_gpus: allow-mixed-gpus)
+                print(f"campaign '{camp_name}' has run on {' and '.join(map(_gpus_str, metadata['gpus']))}, and this session "
+                      f"has {_gpus_str(gpus)}: they go on its record with the launch of '{camp_name}/{study_name}' "
+                      f"(allow-mixed-gpus)", flush=True)
+            stamped = {**metadata, "commit": commit, "gpus": with_gpus(metadata["gpus"])}
+            if stamped != metadata:
+                save_json(stamped, fpath_camp)
     dpath_study = _dpath_study(camp_name, study_name)
     dpath_study.mkdir(parents=True, exist_ok=True)
     fpath = dpath_study / "study_metadata.json"
     with dir_lock(dpath_study):  # likewise
         if not fpath.exists():
-            save_json({"datetime_start": now, "datetime_last_seen": now, "runner": runner, "commit": commit}, fpath)
+            save_json({"datetime_start": now, "datetime_last_seen": now, "runner": runner, "commit": commit, "gpus": [gpus]}, fpath)
         else:
             metadata = load_json(fpath)
             if metadata["runner"] != runner:
                 raise SystemExit(f"study '{camp_name}/{study_name}' was started with python -m {metadata['runner']}: "
                                  f"python -m {runner} can't pick it up.")
-            if metadata["commit"] != commit:
-                save_json({**metadata, "commit": commit}, fpath)
+            stamped = {**metadata, "commit": commit, "gpus": with_gpus(metadata["gpus"])}
+            if stamped != metadata:
+                save_json(stamped, fpath)
 
 def _phase_metadata(camp_name: str, study_name: str, phase: str, seeds: list[int], matrix: dict, coords: list,
-                    groups: dict, same_gpus: bool = True) -> tuple[dict, Path]:
+                    groups: dict) -> tuple[dict, Path]:
     """Load (or, on the phase's first launch, create) the phase's phase_metadata.json and record its plan: `seeds`,
     `matrix` ({dataset: {arm: [coords]}} -- the phase's planned (dataset, arm, coord) combos in study order: every
     coord under every arm for the screening phase, each arm's picked coord for the refine and trainval phases -- the
@@ -1040,19 +1083,13 @@ def _phase_metadata(camp_name: str, study_name: str, phase: str, seeds: list[int
     rewritten with every plan, so an edit of the yaml reaches the tables at their next render). A plan that differs from the recorded one (a
     relaunch, or a live edit of the study yaml) is reconciled with the tree: its additions are announced, and whatever
     the recorded plan has that it drops is deleted (_prune_removed) and the phase's cross-coord tables re-rendered
-    without it. The GPU count must match the phase's first launch -- unless `same_gpus` is False (a job chain, whose
-    sessions need not have the same number: utils.job_chain.plan). Returns (metadata, its path)."""
+    without it. Returns (metadata, its path)."""
     n_gpus = torch.cuda.device_count()
     slurm_alloc = get_slurm_alloc()
     fpath_meta = _dpath_phase(camp_name, study_name, phase) / "phase_metadata.json"
     pruned = False
     if fpath_meta.exists():
         metadata = load_json(fpath_meta)
-        if same_gpus and metadata["n_gpus"] != n_gpus:
-            raise RuntimeError(
-                f"GPU count mismatch: study '{camp_name}/{study_name}' was run with "
-                f"{metadata['n_gpus']} GPUs but current environment has {n_gpus}."
-            )
         prev_items, items = _matrix_items(metadata["matrix"]), _matrix_items(matrix)
         prev_items["seeds"], items["seeds"] = metadata["seeds"], seeds
         for kind in items:
@@ -1065,6 +1102,7 @@ def _phase_metadata(camp_name: str, study_name: str, phase: str, seeds: list[int
         # and whatever a trial process added to the file meanwhile (its duration, memory, a crash count) must survive
         with update_json(fpath_meta) as metadata:
             metadata["commit"] = commit_hash()
+            metadata["gpus"] = with_gpus(metadata["gpus"])
             metadata["seeds"] = seeds
             metadata["matrix"] = matrix
             metadata["coords"] = dict(coords)
@@ -1076,6 +1114,7 @@ def _phase_metadata(camp_name: str, study_name: str, phase: str, seeds: list[int
             "duration": "0-00:00:00",
             "commit": commit_hash(),  # the repo's HEAD when the phase's plan was last applied (a launch, a relaunch, a live edit of the study yaml): the commit the phase last ran at
             "dirty": _is_dirty(camp_name, study_name),  # (true) at this phase's first launch tracked files differed from the campaign's commit (camp_metadata.json), or the study yaml was untracked: the code run was not exactly the commit's
+            "gpus": [get_gpus()],  # every [GPU type, count] the phase has been worked on with, once each, in order of first use: the sessions that applied its plan, and those that ran its trials (utils.train.ArtifactManager.update_campaign_time)
             "n_gpus": n_gpus,
             "n_cpus": slurm_alloc["n_cpus"],
             "ram": slurm_alloc["ram"],
@@ -1237,8 +1276,7 @@ class _Study:
                     except Exception as e:
                         raise ValueError(f"invalid config for arm '{arm}' / coord '{coord}' on dataset '{dataset}': {e}") from e
 
-def _apply_plan(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict, plan: _Plan,
-                same_gpus: bool = True) -> None:
+def _apply_plan(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict, plan: _Plan) -> None:
     """Bring the phase's tree in line with `plan` -- at its first application (phase entry) and again whenever a
     re-read of the study yaml changed it: the refine tree's new picks copied over from screening (_copy_refine_picks),
     phase_metadata.json reconciled (_phase_metadata: the
@@ -1249,7 +1287,7 @@ def _apply_plan(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict,
     if phase == "refine":
         _copy_refine_picks(camp_name, study_name, plan.matrix)
     _, fpath_meta = _phase_metadata(camp_name, study_name, phase, plan.seeds, plan.matrix, plan.coords,
-                                    eval_groups(cfg_snapshot["reporting"]), same_gpus)
+                                    eval_groups(cfg_snapshot["reporting"]))
 
     # a plan that grows an arm (a coord or a seed added) leaves it short of its trials again: its arm_summary/best_coord/ mirror
     # goes here, the moment the edit is applied, rather than surviving until the arm's next completed trial -- the

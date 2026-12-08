@@ -69,6 +69,8 @@ def make_train_config_dummy(**overrides):
             "ram-poll-interval": 1.0,
             "pg-timeout": 300,
             "max-retries": 2,
+            "hpg": {"allow-mixed-gpus": False},
+            "pace": {"allow-mixed-gpus": False},
         },
     }
     # loss1 / loss2 are blocks of `loss` now, arch / dropout / freeze blocks of `model`, and general.yaml's fields
@@ -405,6 +407,8 @@ def test_train_config_reads_hw_from_cfg_dict(monkeypatch: pytest.MonkeyPatch) ->
         "ram-poll-interval": 0.5,
         "pg-timeout": 300,
         "max-retries": 2,
+        "hpg": {"allow-mixed-gpus": False},
+        "pace": {"allow-mixed-gpus": False},
     })))
 
     assert cfg.use_img_cache is False
@@ -1491,6 +1495,22 @@ def test_load_aliases_config_dict_derives_loss2s_aliases_from_loss1s(tmp_path, m
         fpath.write_text(listed)
         with pytest.raises(ValueError, match=r"aliases.yaml lists \['loss.loss2.a'\]"):
             config.load_aliases_config_dict()
+
+
+def test_the_hardware_config_is_hardware_yaml_less_the_job_chains_settings(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # config/harness/hardware.yaml holds the hardware params and, per cluster, a section of that cluster's settings:
+    # its params like any other (allow-mixed-gpus) and the job chain's, which are no part of a campaign's config --
+    # the hardware config, what a campaign freezes and HardwareConfig is built from, is the file less those
+    monkeypatch.setattr(config, "paths", {"config": tmp_path})
+    monkeypatch.setattr(config, "CLUSTER_SECTIONS", {"cluster-a": "sec-a", "cluster-b": "sec-b"})
+    (tmp_path / "harness").mkdir()
+    (tmp_path / "harness" / "hardware.yaml").write_text(
+        "mixed-prec: true\nmax-retries: 3\n"
+        "sec-a: {allow-mixed-gpus: true, job-chain: {max-jobs: 1}}\n"
+        "sec-b: {allow-mixed-gpus: false, job-chain: {max-jobs: 2}}\n")
+
+    assert config.load_hardware_config_dict() == {"mixed-prec": True, "max-retries": 3, "sec-a": {"allow-mixed-gpus": True},
+                                                  "sec-b": {"allow-mixed-gpus": False}}
 
 
 def test_load_camp_baseline_overrides_reads_the_campaigns_list_as_a_studys(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:

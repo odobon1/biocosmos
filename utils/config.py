@@ -1009,6 +1009,8 @@ class HardwareConfig:
     ram_poll_interval: float  # seconds between cgroup RAM polls by the peak-RAM tracker (utils/hardware.py)
     pg_timeout: int  # NCCL PG watchdog timeout in seconds; passed to setup_ddp
     max_retries: int  # campaign runner: consecutive no-progress trial retries before giving up
+    hpg: dict  # HiPerGator's section: {allow-mixed-gpus} -- whether the runners resume a campaign on another GPU type or count than it has run on (campaign_runner._check_gpus)
+    pace: dict  # PACE ICE's section: likewise
 
     def __post_init__(self):
         for crit_family in ("bce", "xnce"):
@@ -1017,9 +1019,17 @@ class HardwareConfig:
                 raise ValueError(f"hardware.loss-chunk-size.{crit_family} must be null or a positive power of 2; got {c!r}")
 
 
+# config/harness/hardware.yaml's per-cluster sections, by cluster (utils.paths.cluster)
+CLUSTER_SECTIONS = {"ice-slurm": "pace", "hipergator": "hpg"}
+
 def load_hardware_config_dict() -> dict:
+    """config/harness/hardware.yaml, less the job chain's settings (each cluster section's `job-chain`): those are a
+    chain's, read by its workers (utils.job_chain.config.load_pool_config), and no part of a campaign's config."""
     with open(paths["config"] / "harness" / "hardware.yaml") as f:
-        return yaml.safe_load(f)
+        hardware = yaml.safe_load(f)
+    for section in CLUSTER_SECTIONS.values():
+        del hardware[section]["job-chain"]
+    return hardware
 
 def get_config_hardware():
     return HardwareConfig(**field_kwargs(load_hardware_config_dict()))

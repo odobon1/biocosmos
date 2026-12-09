@@ -191,9 +191,13 @@ class Journal:
 
     def write(self, event: str, **fields) -> bool:
         """Append one record, fsynced. Returns whether it is on disk: a caller about to do something it cannot
-        take back (a requeue) proceeds only on True."""
+        take back (a requeue) proceeds only on True. Never raises: the echo is best effort too -- a job's log is
+        on the shared filesystem, and what is journaled there is, as often as not, that this very disk is full."""
         line = json.dumps({"t": round(time.time(), 3), "event": event, **fields})
-        print(f"job_chain: {line}", flush=True)
+        try:
+            print(f"job_chain: {line}", flush=True)
+        except OSError:
+            pass
         try:
             with self._lock, open(self.fpath, "a") as f:
                 f.write(line + "\n")

@@ -38,6 +38,7 @@ import matplotlib.gridspec as gridspec
 from matplotlib.colors import LinearSegmentedColormap, PowerNorm
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
+from matplotlib.transforms import Bbox
 from matplotlib.ticker import (
     AutoLocator,
     FixedLocator,
@@ -63,6 +64,7 @@ from utils.utils import (
     save_pickle,
     load_pickle,
     load_json,
+    save_png,
     update_json,
     wrap_lines,
 )
@@ -379,7 +381,7 @@ def _finish_curve_png(fig, ax, title, ylabel, fpath, dpi):
     ax.set_xlabel("Epochs", fontsize=10, fontweight="bold")
     ax.set_ylabel(ylabel, fontsize=10, fontweight="bold")
     fpath.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(fpath, dpi=dpi, bbox_inches="tight")
+    save_png(fig, fpath, dpi, bbox_inches="tight")
     plt.close(fig)
 
 _N_EPOCH_TICKS = 11  # the most whole-epoch ticks a checkpoint-curve plot's epoch axis carries before thinning
@@ -862,7 +864,8 @@ def _draw_table(grid, n_keys, title, fpath, means, winners, killed, heatmap, dpi
     other cell styled by its (row, col): means[(row, col)] its numeric value (no entry for a '-' / 'X' cell), bold where
     in `winners`, and under `heatmap` shaded white -> #ff5533 by that value (_heat_hex) -- the cells in `killed` (a
     killed trial's, kill-thresh) in the killed yellow instead. The `title` -- stacked, a heading over the arm and
-    dataset lines (or the dataset's alone) -- sits flush left, its lines left-aligned as a block."""
+    dataset lines (or the dataset's alone) -- sits flush left, its lines left-aligned as a block. The png is cropped
+    to the table and its title, a 0.1in pad around them."""
     # matplotlib lays table rows out at a fixed 10pt * 1.2 = 1/6in apiece whatever the figure size
     # (1/4in after the 1.5x scale below), so the axes is made exactly that tall and fills the
     # figure: the table then spans it edge to edge for any row count and the title's pad is the
@@ -889,9 +892,12 @@ def _draw_table(grid, n_keys, title, fpath, means, winners, killed, heatmap, dpi
     # flush with the table's left edge, where the auto column widths -- the bold cells' included, so measured once
     # every cell is styled -- place it
     fig.canvas.draw()
-    x0 = table.get_window_extent(fig.canvas.get_renderer()).x0
-    text_title.set_x(ax.transAxes.inverted().transform((x0, 0))[0])
-    fig.savefig(fpath, dpi=dpi, bbox_inches="tight")
+    renderer = fig.canvas.get_renderer()
+    bbox_table = table.get_window_extent(renderer)
+    text_title.set_x(ax.transAxes.inverted().transform((bbox_table.x0, 0))[0])
+    # cropped to the table and its title: a "tight" bbox takes in the axes' whole width, blank either side of the table
+    bbox = Bbox.union([bbox_table, text_title.get_window_extent(renderer)])
+    save_png(fig, fpath, dpi, bbox_inches=bbox.transformed(fig.dpi_scale_trans.inverted()).padded(0.1))
     plt.close(fig)
 
 def _render_stats_table(grid, n_keys, title, fpath, bold_high, heatmap, killed_rows, dpi):
@@ -3147,7 +3153,7 @@ def _finish_curves(fig, axes, axes_hist, legend_handles, plot_title, fpath_plot,
             _place_legend_outside(ax, legend_handles[ax], side, fontsize_legend)
     plt.tight_layout()
     fpath_plot.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(fpath_plot, dpi=dpi)
+    save_png(fig, fpath_plot, dpi)
     plt.close(fig)
 
 class _SciTickFormatter(ScalarFormatter):

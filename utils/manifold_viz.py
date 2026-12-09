@@ -20,7 +20,7 @@ from PIL.GifImagePlugin import getheader, getdata
 
 from utils.data import load_cid_2_penult, load_cid_2_nshot
 from utils.ddp import rank0
-from utils.utils import save_npz, save_pickle, load_pickle, wrap_lines
+from utils.utils import save_npz, save_pickle, save_png, load_pickle, wrap_lines
 from utils.paths import DATASET_ALIAS2NAME
 from utils.config import DATASET2MARKER_SIZE
 from utils.train import dpath_viz_cache, dpath_viz_plots
@@ -801,7 +801,7 @@ def composite_plot(grid, comp, fpath_png, suptitle, style):
     _composite_frame(sc_by, data, style.marker_size)
     # no bbox_inches="tight": it rasterizes the figure twice (once to measure, once to
     # write), and the margins are already engineered exactly (_grid_layout), so there's nothing to trim
-    fig.savefig(fpath_png, dpi=_DPI)
+    save_png(fig, fpath_png, _DPI)
     plt.close(fig)
 
 def _cids_by(cids_id, cids_ood):
@@ -904,7 +904,7 @@ def _6panel_render(leaf_stem, penult_stem, data, fpath, suptitle, style):
     limits = {k: _limits_for(k[0], [data[k][0]]) for k in data}  # k = (method, stem)
     fig, sc_by = _6panel_canvas(leaf_stem, penult_stem, limits, suptitle, _DPI, style)
     _composite_frame(sc_by, data, style.marker_size)
-    fig.savefig(fpath, dpi=_DPI)  # no bbox_inches="tight" -- double-rasterizes; margins already exact
+    save_png(fig, fpath, _DPI)  # no bbox_inches="tight" -- double-rasterizes; margins already exact
     plt.close(fig)
 
 def _6panel_evolving_gif(leaf_stem, penult_stem, subject, viz_context, evals, names, frame_ms, cmaps, ema_tau,

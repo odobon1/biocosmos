@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+import io
 import pickle
 from pathlib import Path
 import platform
@@ -6,6 +7,8 @@ import random
 import os
 import subprocess
 import numpy as np
+from PIL import Image
+from scipy.spatial import cKDTree
 import torch
 import json
 from typing import Any, Callable, List
@@ -140,6 +143,40 @@ def save_npz(fpath, **arrays):
     # already carrying it, so the tmp file is written through an open handle to keep its exact name.
     with atomic_write(fpath) as f:
         np.savez(f, **arrays)
+
+_PNG_N_EXACT = 192  # of a palette png's 256 colours, how many go to the figure's most common colours (palettize)
+
+def palettize(rgb):
+    """`rgb` -- (H, W, 3) uint8 pixels -- as a PIL palette image of at most 256 colours, about a third the png bytes of
+    the truecolour one. An image of no more than 256 colours keeps them all (lossless). Past that the palette holds the
+    image's _PNG_N_EXACT most common colours exactly -- its flat fills: the background, a scatter's class colours, a
+    table's cell shades -- and, for the rest, a median cut of the remaining pixels (the anti-aliased edges), every
+    pixel taking the palette colour nearest its own. PIL's quantizer alone would not do: it averages the rarer flat
+    colours into their neighbours, visibly shifting a class colour."""
+    pixels = rgb.reshape(-1, 3)
+    keys = pixels @ np.array([1 << 16, 1 << 8, 1], dtype=np.uint32)  # each pixel's colour, packed as 0xRRGGBB
+    counts = np.bincount(keys, minlength=1 << 24)
+    colors = np.flatnonzero(counts)  # the image's colours, packed
+    unpack = lambda packed: np.stack([packed >> 16, packed >> 8 & 255, packed & 255], axis=1).astype(np.uint8)
+    palette = unpack(colors)
+    if len(colors) > 256:
+        common = np.zeros(1 << 24, dtype=bool)
+        common[colors[np.argsort(-counts[colors])[:_PNG_N_EXACT]]] = True
+        fitted = Image.fromarray(pixels[~common[keys]][None]).quantize(256 - _PNG_N_EXACT, dither=Image.Dither.NONE)
+        palette = np.concatenate([unpack(np.flatnonzero(common)),
+                                  np.asarray(fitted.getpalette(), dtype=np.uint8).reshape(-1, 3)[:256 - _PNG_N_EXACT]])
+    index = np.zeros(1 << 24, dtype=np.uint8)  # packed colour -> its palette entry
+    index[colors] = cKDTree(palette).query(unpack(colors))[1]
+    img = Image.fromarray(index[keys].reshape(rgb.shape[:2]))
+    img.putpalette(palette.tobytes())
+    return img
+
+def save_png(fig, fpath, dpi, **kwargs):
+    """Save the matplotlib figure `fig` to `fpath` at `dpi` as a palette png (palettize) rather than savefig's RGBA
+    one; `kwargs` go on to savefig (bbox_inches)."""
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=dpi, pil_kwargs={"compress_level": 0}, **kwargs)  # stored, not deflated: read straight back
+    palettize(np.asarray(Image.open(buf).convert("RGB"))).save(fpath, dpi=(dpi, dpi))
 
 def load_split(dataset, split):
     fpath_split = paths["metadata"][dataset] / f"splits/{split}/split.pkl"

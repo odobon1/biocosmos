@@ -5,10 +5,13 @@ import os
 import platform
 import sys
 
+from matplotlib.figure import Figure
 import numpy as np
+from PIL import Image
 import pytest
 
-from utils.utils import atomic_write, load_pickle, save_json, save_npz, save_pickle, shuffle_list, tmp_fpath, update_json, wrap_lines
+from utils import utils
+from utils.utils import atomic_write, load_pickle, palettize, save_json, save_npz, save_pickle, save_png, shuffle_list, tmp_fpath, update_json, wrap_lines
 from utils.log import PrintLog
 from utils.timing import RunningMean
 from utils.text import get_text_template
@@ -249,3 +252,42 @@ def test_wrap_lines_breaks_the_lines_that_dont_fit_at_their_underscores() -> Non
 def test_wrap_lines_keeps_a_piece_that_doesnt_fit_by_itself_whole() -> None:
     fits = lambda line: len(line) <= 5
     assert wrap_lines("ab_abcdefghijkl_cd\nno separators here", fits) == "ab_\nabcdefghijkl_\ncd\nno separators here"
+
+
+
+def test_palettize_keeps_an_image_of_few_colours_exactly() -> None:
+    # no more colours than a palette holds: the palette image is the image, pixel for pixel
+    rng = np.random.default_rng(0)
+    rgb = rng.integers(0, 256, (200, 3), dtype=np.uint8)[rng.integers(0, 200, (40, 60))]
+    img = palettize(rgb)
+    assert img.mode == "P"
+    assert np.array_equal(np.asarray(img.convert("RGB")), rgb)
+
+
+def test_palettize_keeps_the_most_common_colours_exactly(monkeypatch) -> None:
+    # more colours than a palette holds: the most common ones -- as many as the palette reserves for them -- come out
+    # exactly, and every pixel takes the palette colour nearest its own
+    monkeypatch.setattr(utils, "_PNG_N_EXACT", 3)
+    rng = np.random.default_rng(0)
+    rgb = np.empty((60, 100, 3), dtype=np.uint8)
+    rgb[:20], rgb[20:40], rgb[40:] = (213, 161, 11), (159, 159, 159), (43, 106, 253)  # three flat fills, close to no other colour
+    rare = rng.permutation(60 * 100)[:1500]  # 1500 pixels scattered over them, (all but surely) a colour apiece
+    rgb.reshape(-1, 3)[rare] = rng.integers(0, 256, (1500, 3), dtype=np.uint8)
+    img = palettize(rgb)
+    out = np.asarray(img.convert("RGB"))
+    flat = np.ones(60 * 100, dtype=bool)
+    flat[rare] = False
+    assert img.mode == "P"
+    assert np.array_equal(out.reshape(-1, 3)[flat], rgb.reshape(-1, 3)[flat])
+    palette = np.asarray(img.getpalette(), dtype=int).reshape(-1, 3)
+    dists = ((rgb.reshape(-1, 1, 3).astype(int) - palette) ** 2).sum(-1)  # (pixel, palette colour)
+    assert np.array_equal(((out.astype(int) - rgb) ** 2).sum(-1).reshape(-1), dists.min(1))
+
+
+def test_save_png_writes_the_figure_as_a_palette_png(tmp_path) -> None:
+    # the figure's raster at the dpi asked, palettized, the dpi recorded in the file
+    save_png(Figure(figsize=(2, 1), facecolor="#336699"), tmp_path / "fig.png", 50)
+    with Image.open(tmp_path / "fig.png") as img:
+        assert img.mode == "P" and img.size == (100, 50)
+        assert [round(v) for v in img.info["dpi"]] == [50, 50]
+        assert np.array_equal(np.unique(np.asarray(img.convert("RGB")).reshape(-1, 3), axis=0), [[0x33, 0x66, 0x99]])

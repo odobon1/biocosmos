@@ -1,6 +1,5 @@
 """
 python -m campaign_runner
-HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -m campaign_runner
 
 Execution is driven by the queue in config/campaign_queue.yaml: its `campaigns` list names the campaigns to run,
 in order. A campaign is a group of studies: CAMP runs every study defined under its config dir --
@@ -32,6 +31,7 @@ import traceback
 import time
 import uuid
 import psutil
+import resource
 import torch
 import yaml
 
@@ -90,6 +90,17 @@ from utils.log import PrintLog
 # hand the training step's reserved-but-unallocated pool to the large O(N^2) t-SNE buffers at eval time,
 # preventing combined-set OOM (e.g. leps, N~94k). setdefault so an explicit shell override still wins.
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
+# Offline HF Hub: the weights and tokenizers are all in the shared HF cache, but without these flags every rank
+# still revalidates them against the Hub at every model load. Those unauthenticated requests get rate-limited,
+# and a rank stalled past the NCCL timeout (600 s) fails DDP init's param-verify allgather for the whole trial.
+# setdefault so an explicit shell override still wins.
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+
+# No core dumps (inherited by the trial subprocesses): a rank the NCCL watchdog SIGABRTs otherwise
+# writes a ~3 GB core file into the repo root.
+resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))
 
 # This process's session -- a campaign_runner launch or a job-chain worker, with everything it starts: its trial
 # subprocesses inherit the id and stamp their phase's clock under it (_start_clock). setdefault so a process started

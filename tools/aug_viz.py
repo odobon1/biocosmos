@@ -1,7 +1,9 @@
 """
-Export stochastic training augmentations for a shuffled subset of the train split.
+Render stochastic training augmentations for a shuffled subset of the train split as one grid image:
+a column per sample -- the original image on top, whole and at its own aspect ratio, then a row per
+augmentation of it.
 
-python -m tools.export_train_augs
+python -m tools.aug_viz
 """
 
 from __future__ import annotations
@@ -10,7 +12,7 @@ import random
 from pathlib import Path
 
 import open_clip
-from PIL import Image
+from PIL import Image, ImageOps
 
 from models import CLIP_MODELS, SIGLIP_MODELS
 from utils.data import MaybeConvertMode, build_train_augmentation_transforms
@@ -19,10 +21,10 @@ from utils.utils import load_split
 from utils.paths import paths
 
 
-NUM_IMAGES = 10
+NUM_IMAGES = 4
 NUM_AUGS = 8
 DATASET = "cub"
-OUTPUT_DIR = Path("tools/image_aug")
+OUTPUT_PATH = Path("tools/image_aug/aug_viz.png")
 
 
 def resolve_img_res_from_model(model_type: str) -> int:
@@ -64,29 +66,29 @@ def main() -> None:
     if n_imgs < NUM_IMAGES:
         print(f"WARNING: requested {NUM_IMAGES} images but train split only has {len(train_rows)}; exporting {n_imgs}.")
 
-    output_root = OUTPUT_DIR
-    output_root.mkdir(parents=True, exist_ok=True)
-
     img_res = resolve_img_res_from_model(cfg.model["arch"]["model-type"])
     augmenter = build_train_augmentation_transforms(img_res, aug_cfg=cfg.aug_cfg)
     convert_mode = MaybeConvertMode()
     imgs_root = paths["imgs"][cfg.dataset]
+    grid = Image.new("RGB", (n_imgs * img_res, (1 + NUM_AUGS) * img_res))
 
-    for img_idx, row in enumerate(train_rows[:n_imgs], start=1):
+    for img_idx, row in enumerate(train_rows[:n_imgs]):
         source_path = imgs_root / row["rfpath"]
         with Image.open(source_path) as opened_image:
             image = opened_image.convert("RGB")
 
-        image_dir = output_root / f"image{img_idx}"
-        image_dir.mkdir(parents=True, exist_ok=True)
+        # the original, shrunk to fit its cell uncropped; the rest of the cell is left white
+        grid.paste(ImageOps.pad(image, (img_res, img_res), color="white"), (img_idx * img_res, 0))
 
-        for aug_idx in range(1, NUM_AUGS + 1):
+        for aug_idx in range(NUM_AUGS):
             aug_image = augmenter(image)
             aug_image = convert_mode(aug_image)
-            aug_path = image_dir / f"aug{aug_idx}.png"
-            aug_image.save(aug_path, format="PNG")
+            grid.paste(aug_image, (img_idx * img_res, (1 + aug_idx) * img_res))
 
-    print(f"Exported {n_imgs} images x {NUM_AUGS} augmentations to {output_root}")
+    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    grid.save(OUTPUT_PATH, format="PNG")
+
+    print(f"Exported {n_imgs} images x {NUM_AUGS} augmentations to {OUTPUT_PATH}")
 
 
 if __name__ == "__main__":

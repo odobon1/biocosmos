@@ -2229,6 +2229,17 @@ def test_render_stats_table_shades_killed_rows_yellow(tmp_path) -> None:
     assert (tmp_path / "metrics.png").exists()
 
 
+def test_draw_table_crops_the_png_to_the_table(tmp_path) -> None:
+    # a grid of narrow columns: the png ends the same small pad off the table's sides as off its top and bottom, with
+    # no blank band beside it
+    grid = [["A \\ B", *"abcdefgh"], *([str(r), *["1.00"] * 8] for r in range(3))]
+    report._draw_table(grid, 1, "T", tmp_path / "table.png", {}, set(), set(), False, 100)
+    img = plt.imread(tmp_path / "table.png")
+    ink = np.argwhere((img[..., :3] < 1).any(-1))  # the non-white pixels, as (y, x)
+    (top, left), (bottom, right) = ink.min(0), img.shape[:2] - ink.max(0) - 1
+    assert max(top, left, bottom, right) - min(top, left, bottom, right) <= 3
+
+
 def _prim_scores_grp() -> dict:
     # _scores_grp with distinct per-partition primitive values (comp base 0.50)
     grp = _scores_grp(_comp(0.50))

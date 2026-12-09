@@ -13,6 +13,13 @@ remaining work is covered. Workers decide without coordinating, so the target ca
 decisions; what cannot happen is one decision counting the queue as it was before another's submission (the
 snapshot must postdate the pool's last submission attempt: sched.Scheduler.snapshot).
 
+GPU TYPE. Each job asks for one of slurm.gpu's types, picked as it is submitted: the type the fewest of the pool's
+QUEUED jobs ask for -- its pending ones, as the snapshot shows them, plus those the same check has just submitted;
+a job that runs is in no queue, whatever it runs on -- and among types with equally many, the one listed first.
+So a pool's queue holds its types evenly, the earlier listed first, and whichever type the cluster frees next has
+a job waiting for it. A successor is picked for the same way, which takes a snapshot: its submission waits for
+one (a list of one type is that type, with no look at the queue).
+
 TIMEOUT CONTINUATION (handoff_tick, depart): a worker leaving because its allocation is ending gets at most ONE
 accepted successor (held by the scheduler until this job has ended: --dependency=afterany), if it leaves work
 behind -- whatever the session count, since it replaces a session rather than adding one. Ordinary replenishment
@@ -75,32 +82,41 @@ class Spawner:
             return 0  # unknown is not "no sessions"
         sessions = self.scheduler.sessions(jobs)
         n = min(cfg.spawn_size, cfg.max_jobs - len(sessions), self.uncovered(view, jobs))
+        queued = self._queued(cfg, sessions)
         accepted = 0
         for _ in range(n):
-            outcome = self._submit(cfg, "spawn", sessions=len(sessions))
+            gpu = min(queued, key=queued.get)  # the fewest queued; among equals, the first listed
+            outcome = self._submit(cfg, "spawn", gpu, sessions=len(sessions))
             if outcome != "accepted":  # a denied, refused, unknown or unattempted submission ends the batch
                 if outcome in ("cap", "transient"):
                     self._refusals += 1
                     self._skip = min(2 ** (self._refusals - 1), 16)
                 break
             accepted += 1
+            queued[gpu] += 1  # the job just submitted is queued too
             self._refusals = 0
         return accepted
 
-    def _submit(self, cfg, event: str, after: str | None = None, **fields) -> str | None:
-        """One submission, a replenishment's or a successor's (`after`: sched.Scheduler.submit): a unit of the
-        continuation budget taken first, the job submitted under a new token, and its outcome journaled as `event`,
-        with `fields`. Returns that outcome, what follows from it for either kind already done -- the unit handed
-        back for a submission not attempted ('throttled'), an unknown outcome ('ambiguous') kept to be reconciled
-        before anything else is submitted (_reconciled) -- or None when the budget refused the unit (journaled as
-        `<event>-denied`)."""
+    def _queued(self, cfg, sessions: list[dict]) -> dict:
+        """{GPU type: how many of the pool's queued jobs ask for it}, over slurm.gpu's types in the order listed
+        (module docstring). `sessions`: the pool's jobs in a snapshot, of which the pending ones are queued."""
+        asked = [job["gres"].split(":") for job in sessions if job["state"] == "PENDING"]  # gres/gpu:<type>:<count>
+        return {gpu: sum(gpu in gres for gres in asked) for gpu in cfg.slurm["gpu"]}
+
+    def _submit(self, cfg, event: str, gpu: str, after: str | None = None, **fields) -> str | None:
+        """One submission, a replenishment's or a successor's (`after`: sched.Scheduler.submit), on GPUs of type
+        `gpu`: a unit of the continuation budget taken first, the job submitted under a new token, and its outcome
+        journaled as `event`, with `gpu` and `fields`. Returns that outcome, what follows from it for either kind
+        already done -- the unit handed back for a submission not attempted ('throttled'), an unknown outcome
+        ('ambiguous') kept to be reconciled before anything else is submitted (_reconciled) -- or None when the
+        budget refused the unit (journaled as `<event>-denied`)."""
         ok, why = self.pool.reserve()
         if not ok:
             self.journal.write(f"{event}-denied", why=why)
             return None
         token = uuid.uuid4().hex
-        outcome, job = self.scheduler.submit(cfg, token, after=after)
-        self.journal.write(event, outcome=outcome, job=job, token=token, **fields)
+        outcome, job = self.scheduler.submit(cfg, token, gpu, after=after)
+        self.journal.write(event, outcome=outcome, job=job, token=token, gpu=gpu, **fields)
         if outcome == "throttled":
             self.pool.refund(cfg.continuation_budget)
         elif outcome == "ambiguous":
@@ -143,7 +159,8 @@ class Spawner:
         """One step toward this departing worker's successor; a no-op once the continuation is settled
         (self.successor). `needed`: whether the worker leaves work behind. Attempts are spaced out and capped
         (SUCCESSOR_ATTEMPTS); a confirmed refusal does not use up the one acceptance, an unknown outcome is
-        reconciled before another attempt, and a confirmed job-cap refusal settles on 'cap' -- the requeue
+        reconciled before another attempt, an attempt whose GPU type can't be picked yet (no snapshot to count the
+        queue by) is left to a later tick, and a confirmed job-cap refusal settles on 'cap' -- the requeue
         fallback, taken at departure (depart) -- unless this worker's job is not one to requeue (the session the
         chain was started in, or one whose requeue was denied)."""
         if self.successor is not None:
@@ -157,7 +174,11 @@ class Spawner:
         elif self._attempts >= config.SUCCESSOR_ATTEMPTS:
             self.successor = "gave-up"
         else:
-            outcome = self._submit(cfg, "successor", after=self.ident["job"])
+            jobs = self.scheduler.snapshot() if len(cfg.slurm["gpu"]) > 1 else []  # one type: nothing to count
+            if jobs is None:
+                return  # unknown is not "nothing queued"
+            queued = self._queued(cfg, self.scheduler.sessions(jobs))
+            outcome = self._submit(cfg, "successor", min(queued, key=queued.get), after=self.ident["job"])
             if outcome is None:
                 self.successor = "denied"
                 return

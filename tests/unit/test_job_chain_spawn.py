@@ -57,6 +57,20 @@ def _complete(pool: Pool, *idxs: int) -> None:
     for i in idxs:
         set_state(pool, _trial(i), status="complete")
 
+_GPUS = ["ga", "gb", "gc"]  # stand-in GPU types, in the order the settings list them
+
+def _typed(**overrides) -> config.PoolConfig:
+    """Settings whose slurm.gpu lists the stand-in types."""
+    return make_cfg(slurm={**make_cfg().slurm, "gpu": _GPUS}, **overrides)
+
+def _session(pool: Pool, slurm: FakeSlurm, gpu: str, status: str = "PENDING") -> str:
+    """Another job of the pool's that asks for GPU type `gpu`: queued, unless `status` says otherwise. Returns its id."""
+    return slurm.add(pool.job_name, status, gres=f"gres/gpu:{gpu}:1")
+
+def _asked(slurm: FakeSlurm) -> list[str]:
+    """The GPU type each submission so far asked for, in order."""
+    return [arg.split(":")[1] for call in slurm.ledger("sbatch") for arg in call["argv"] if arg.startswith("--gres=")]
+
 
 # ---------------------------------------------------------------------------------------------------------------
 # ordinary replenishment
@@ -102,6 +116,70 @@ def test_an_edit_of_n_gpus_applies_to_the_jobs_submitted_from_then_on(pool, slur
     queued = list(slurm.jobs(pool.job_name).values())[1:]  # after the session itself: the two it submitted, both live
     assert ["--gres=gpu:h200:2" in job["argv"] for job in queued] == [True, False]
     assert ["--gres=gpu:h200:1" in job["argv"] for job in queued] == [False, True]
+
+@pytest.mark.parametrize("queued, running, picked", [
+    ([], [], "ga"),  # nothing queued: the first listed
+    ([], ["ga", "ga", "gb"], "ga"),  # a job that runs is in no queue, whatever it runs on
+    (["ga"], [], "gb"),
+    (["gb"], ["gb", "gc"], "ga"),
+    (["ga", "gb"], ["gc"], "gc"),
+    (["ga", "gb", "gc"], ["ga"], "ga"),  # as many of each: the first listed again
+    (["gc", "ga", "ga", "gc"], [], "gb"),
+    (["ga", "ga", "gb", "gc", "gc"], [], "gb"),  # the fewest, wherever it is listed
+    (["ga", "gb", "gb", "gc"], ["gc"], "ga"),  # the first listed of those with the fewest
+])
+def test_a_job_asks_for_the_gpu_type_the_chain_has_fewest_queued_of(pool, slurm, queued, running, picked) -> None:
+    # slurm.gpu lists the GPU types a chain's jobs may ask for. Each submission asks for the one the fewest of the
+    # chain's QUEUED jobs ask for -- its pending ones: those that run don't count -- and, among types with equally
+    # many, the one listed first
+    for gpu in queued:
+        _session(pool, slurm, gpu)
+    for gpu in running:
+        _session(pool, slurm, gpu, "RUNNING")
+    spawner = _spawner(pool, slurm)
+
+    assert spawner.replenish(_typed(max_jobs=100, spawn_size=1)) == 1
+
+    assert _asked(slurm) == [picked]
+
+def test_the_jobs_of_one_check_count_as_queued_for_the_next_of_them(pool, slurm) -> None:
+    spawner = _spawner(pool, slurm)
+    cfg = _typed(max_jobs=100, spawn_size=5)
+
+    assert spawner.replenish(cfg) == 5  # nothing queued: down the list, and round again
+
+    assert _asked(slurm) == ["ga", "gb", "gc", "ga", "gb"]
+    assert [rec["gpu"] for rec in events(pool, event="spawn")] == _asked(slurm)  # each on record with its type
+    # a queued job that has started by the next check is in the queue no longer: ga (2 -> 1) is level with gc, and
+    # asked for first
+    started = next(job for job, rec in slurm.jobs(pool.job_name).items() if rec["gres"] == "gres/gpu:ga:1")
+    slurm.set(started, "RUNNING")
+    assert spawner.replenish(_typed(max_jobs=100, spawn_size=2)) == 2
+    assert _asked(slurm)[5:] == ["ga", "gc"]
+
+def test_only_the_chains_own_queued_jobs_of_a_listed_type_count(pool, slurm) -> None:
+    slurm.add("dev-session", "PENDING", gres="gres/gpu:ga:1")  # the user's own queued job on a listed type,
+    slurm.add("job_chain-pool-20200101-000000", "PENDING", gres="gres/gpu:ga:1")  # another chain's,
+    _session(pool, slurm, "gz")  # and one of this chain's on a type its settings no longer list
+    spawner = _spawner(pool, slurm)
+
+    assert spawner.replenish(_typed(max_jobs=100, spawn_size=1)) == 1
+
+    assert _asked(slurm) == ["ga"]
+
+def test_a_chain_with_one_gpu_type_asks_for_it_whatever_is_queued(pool, slurm) -> None:
+    cfg = make_cfg(max_jobs=100, slurm={**make_cfg().slurm, "gpu": ["gx"]})
+    for _ in range(2):
+        _session(pool, slurm, "gx")
+    spawner = _spawner(pool, slurm)
+
+    assert spawner.replenish(cfg) == 2
+    n_looks = len(slurm.ledger("squeue"))
+    spawner.leaving = True
+    spawner.handoff_tick(cfg, needed=True)
+
+    assert spawner.successor == "accepted" and _asked(slurm) == ["gx", "gx", "gx"]
+    assert len(slurm.ledger("squeue")) == n_looks  # nothing to count for the successor: no look at the queue
 
 def test_the_job_a_chain_was_started_in_is_one_of_its_sessions(tmp_path, slurm) -> None:
     first = slurm.add("camp-h200")  # the user's own job: the pool neither submitted nor named it
@@ -353,6 +431,34 @@ def test_a_departing_worker_gets_its_successor_even_at_the_session_target(pool, 
     spawner.handoff_tick(cfg, needed=True)
 
     assert spawner.successor == "accepted" and len(slurm.jobs(pool.job_name)) == 4  # it replaces a session; it adds none
+
+def test_a_successor_asks_for_the_gpu_type_the_chain_has_fewest_queued_of(pool, slurm) -> None:
+    # sessions whose allocations end one after the other: each one's successor is queued behind it, and counts when
+    # the next one's is picked for
+    cfg = _typed(max_jobs=4)
+    spawners = [_spawner(pool, slurm) for _ in range(4)]
+
+    for spawner in spawners:
+        spawner.leaving = True
+        spawner.handoff_tick(cfg, needed=True)
+
+    assert [spawner.successor for spawner in spawners] == ["accepted"] * 4
+    assert _asked(slurm) == ["ga", "gb", "gc", "ga"]
+    assert [rec["gpu"] for rec in events(pool, event="successor")] == _asked(slurm)
+
+def test_a_successor_is_not_submitted_before_the_queue_can_be_counted(pool, slurm) -> None:
+    cfg = _typed()
+    _session(pool, slurm, "ga")
+    spawner = _spawner(pool, slurm)
+    slurm.inject("squeue", "fail")
+    spawner.leaving = True
+
+    spawner.handoff_tick(cfg, needed=True)
+    # the query failed: unknown is not "nothing queued" -- no type picked, nothing submitted, no attempt used up
+    assert (spawner.successor, spawner._attempts) == (None, 0) and slurm.ledger("sbatch") == []
+
+    spawner.handoff_tick(cfg, needed=True)
+    assert spawner.successor == "accepted" and _asked(slurm) == ["gb"]
 
 def test_no_successor_when_no_work_is_left_behind(pool, slurm) -> None:
     spawner = _spawner(pool, slurm)

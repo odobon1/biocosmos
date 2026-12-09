@@ -10,7 +10,9 @@ lookups, and each trial launch (whose own startup makes one scontrol call: charg
 lock, so the pool makes one at a time.
 
     sched.json    taken_at / jobs    the last good snapshot: when, and the user's live jobs then
-                                     [{job, state, restart, name, comment}]; jobs None before the first
+                                     [{job, state, restart, name, gres, comment}] (gres: what the job asks
+                                     for per node, gres/gpu:<type>:<count> for a job the chain submitted);
+                                     jobs None before the first
                   tried_at           the last refresh attempt, failed ones included
                   last_submit_at     the last submission ATTEMPT by any worker of the pool
                   tokens / tokens_at the request budget
@@ -40,7 +42,7 @@ from utils.utils import load_json, save_json
 
 
 # squeue's fields are fixed-width (a longer value is cut), each followed by the '|' the parser splits on
-_SQUEUE_FORMAT = "JobID:20|,State:20|,RestartCnt:6|,Name:80|,Comment:120"
+_SQUEUE_FORMAT = "JobID:20|,State:20|,RestartCnt:6|,Name:80|,tres-per-node:40|,Comment:120"
 
 # sbatch's refusal for the per-user submit limit (QoS MaxSubmitJobsPerUser: pending + running jobs, every job of
 # the user's on the QoS included). Only these texts are a CONFIRMED cap refusal; anything unrecognized is not.
@@ -157,8 +159,8 @@ class Scheduler:
                     return None
                 jobs = []
                 for line in out.splitlines():
-                    job, status, restart, name, comment = (field.strip() for field in line.split("|")[:5])
-                    jobs.append({"job": job, "state": status, "restart": int(restart), "name": name, "comment": comment})
+                    job, status, restart, name, gres, comment = (field.strip() for field in line.split("|")[:6])
+                    jobs.append({"job": job, "state": status, "restart": int(restart), "name": name, "gres": gres, "comment": comment})
                 state["taken_at"], state["jobs"] = now, jobs
                 save_json(state, self.pool.fpath_sched)
                 return jobs
@@ -222,10 +224,11 @@ class Scheduler:
 
     # ---- submissions and requeues ----
 
-    def submit(self, cfg, token: str, after: str | None = None) -> tuple[str, str | None]:
+    def submit(self, cfg, token: str, gpu: str, after: str | None = None) -> tuple[str, str | None]:
         """Submit one worker job, tagged `token` (its --comment, <pool_id>:<token>: what an uncertain outcome is
-        later reconciled by -- find). `after`: a job id the new job must wait out (--dependency=afterany), for a
-        departing worker's successor. Returns (outcome, job id):
+        later reconciled by -- find), on GPUs of type `gpu` (the one of cfg.slurm's the submitter picked:
+        spawn.Spawner). `after`: a job id the new job must wait out (--dependency=afterany), for a departing
+        worker's successor. Returns (outcome, job id):
 
             accepted    the scheduler took it
             cap         CONFIRMED refused for the user's submit limit: nothing was submitted
@@ -238,7 +241,7 @@ class Scheduler:
         cmd = ["sbatch", "--parsable", f"--job-name={self.pool.job_name}", f"--comment={self.pool.pool_id}:{token}",
                f"--partition={site['partition']}", f"--account={site['account']}", f"--qos={site['qos']}",
                "--nodes=1", "--ntasks=1", f"--cpus-per-task={cfg.slurm['cpus']}", f"--mem={cfg.slurm['mem']}G",
-               f"--gres=gpu:{cfg.slurm['gpu']}:{cfg.slurm['n-gpus']}", f"--time={cfg.slurm['time']}", f"--signal=B:USR1@{int(config.WARNING_MARGIN_S)}",
+               f"--gres=gpu:{gpu}:{cfg.slurm['n-gpus']}", f"--time={cfg.slurm['time']}", f"--signal=B:USR1@{int(config.WARNING_MARGIN_S)}",
                "--export=NONE", "--mail-type=NONE", "--requeue", "--open-mode=append",
                f"--output={self.pool.dpath_logs}/%j.out", f"--chdir={root}"]
         if after is not None:

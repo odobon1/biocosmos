@@ -341,7 +341,7 @@ finish(0)
 # the same way -- its first study CAMP/STUDY -- without becoming a session of it: for the tests that start a pool's
 # workers themselves.
 _ENTRY = r'''
-import functools, json, os, sys
+import errno, functools, json, os, sys
 
 import pytest
 import torch
@@ -351,7 +351,7 @@ import job_chain_runner
 import utils.hardware
 from tests.unit.test_campaign_runner import _stub_campaign_config
 from utils.config import CLUSTER_SECTIONS, load_hardware_config_dict
-from utils.job_chain import config, plan
+from utils.job_chain import config, plan, queue
 from utils.job_chain.config import load_pool_config
 from utils.job_chain.worker import Worker
 
@@ -377,6 +377,15 @@ patch.setattr(torch.cuda, "device_count", lambda: int(os.environ.get("FAKE_N_GPU
 patch.setattr(torch.cuda, "get_device_name", lambda idx: os.environ.get("FAKE_GPU", "gpu-a"))
 if os.environ.get("FAKE_UNKILLABLE"):  # something of the trial outlives every attempt to end it
     patch.setattr(Worker, "_training_gone", lambda self, grace=30.0: False)
+if os.environ.get("FAKE_FULL_DISK"):  # from the moment <sandbox>/disk_full exists, the worker's stamps on its trials fail on a full disk
+    heartbeat = queue.heartbeat
+
+    def heartbeat_on_a_full_disk(*args):
+        if os.path.exists("disk_full"):
+            raise OSError(errno.EDQUOT, "Disk quota exceeded")
+        return heartbeat(*args)
+
+    patch.setattr(queue, "heartbeat", heartbeat_on_a_full_disk)
 driver = [sys.executable, "fake_driver.py"] if not os.environ.get("REAL_DRIVER") else [sys.executable, "-m", "utils.job_chain.driver"]
 patch.setattr(job_chain_runner, "Worker", functools.partial(Worker, driver=driver))
 

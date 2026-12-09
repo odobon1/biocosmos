@@ -29,13 +29,17 @@ How an attempt ends, and what the worker does about it:
                     worker, the session and the job. Past the study's hardware.max-retries the trial is failed
                     (error.log, status 'failed'). An attempt that died with its owner without advancing counts too
 
+A full disk under one of the worker's OWN writes to the pool is its storage failure as well, and ends it the same
+way, exit code included: raised in the main thread it is caught on the way out (run); raised in the supervisor it
+starts the worker leaving (_supervise), so a trial still training is asked to checkpoint first.
+
 Leaving. A worker starts leaving once -- on its allocation's warning margin (SLURM_JOB_END_TIME less
-WARNING_MARGIN_S), SIGUSR1 (the scheduler's own warning: --signal=B:USR1@...) or SIGTERM, whichever comes first;
-the rest are ignored. It accepts no more work, asks the running trial to checkpoint and stop through a node-local
-stop file unique to this execution (utils.stop), waits until the trial's driver AND every descendant it left are
-gone, and only then releases its claims -- a claim is never released while something could still write under it:
-if that can't be established, the claim is kept and expires the safe way, by the scheduler confirming this
-execution has ended. The continuation (a successor, or the requeue fallback) comes last.
+WARNING_MARGIN_S), SIGUSR1 (the scheduler's own warning: --signal=B:USR1@...), SIGTERM or the supervisor's storage
+failure, whichever comes first; the rest are ignored. It accepts no more work, asks the running trial to checkpoint
+and stop through a node-local stop file unique to this execution (utils.stop), waits until the trial's driver AND
+every descendant it left are gone, and only then releases its claims -- a claim is never released while something
+could still write under it: if that can't be established, the claim is kept and expires the safe way, by the
+scheduler confirming this execution has ended. The continuation (a successor, or the requeue fallback) comes last.
 """
 
 from pathlib import Path
@@ -106,7 +110,7 @@ class Worker:
         self.spawner.leaving = True
         self.fpath_stop.touch()
         self._reload_cfg()  # the continuation is decided on the settings as they read now
-        self._continue = reason in ("deadline", "SIGUSR1")  # SIGTERM is a cancellation: nothing follows it
+        self._continue = reason in ("deadline", "SIGUSR1")  # SIGTERM is a cancellation, 'storage' a full disk: nothing follows either
         self._needed = self._continue  # stands if the queue can't be read below: unknown is not "nothing left"
         if self._continue:
             # work is left behind if this worker holds a trial (the one it trains, or one whose render is in flight:
@@ -137,8 +141,12 @@ class Worker:
                     self._reload_cfg()
                     next_replenish = now + config.REPLENISH_INTERVAL_S
                     self.spawner.replenish(self.cfg)
-            except Exception:  # one failed tick must not end the heartbeats and the watch on the allocation's end
-                self.journal.write("supervisor-error", error=traceback.format_exc())
+            except Exception as e:  # one failed tick must not end the heartbeats and the watch on the allocation's end
+                if not stop.storage_full(e):
+                    self.journal.write("supervisor-error", error=traceback.format_exc())
+                elif not self.spawner.blocked:  # a full disk is no tick to try again: the worker leaves (module docstring)
+                    self._storage_failed(repr(e))
+                    self.request_stop("storage")
             self._done.wait(min(1.0, config.HEARTBEAT_INTERVAL_S))
 
     def _reload_cfg(self) -> None:
@@ -229,6 +237,8 @@ class Worker:
             code = stop.EXIT_STORAGE
         finally:
             self._leave(supervisor)
+        if code == 0 and self.spawner.blocked:  # the supervisor's storage failure: all the main thread saw of it was a stop
+            code = stop.EXIT_STORAGE
         self.journal.write("exit", code=code)
         shutil.rmtree(self.dpath_local, ignore_errors=True)
         return code

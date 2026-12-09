@@ -5,6 +5,7 @@ trial driver, against the fake scheduler (tests/unit/job_chain_fakes.py). The re
 tests/integration/test_job_chain_launcher.py's.
 """
 
+import errno
 import json
 import os
 import re
@@ -209,6 +210,26 @@ def test_a_storage_failure_ends_the_worker_and_leaves_the_committed_checkpoint(s
     # nothing of it is on record pool-wide: the next session starts as any other and -- the space freed -- resumes the trial
     assert sandbox.worker(pool, job_b).wait() == 0, sandbox.output(job_b)
     assert [(rec["trial"], rec["progress"]) for rec in sandbox.attempts()[2:]] == [(SP.key, 200), (HP.key, 100)]  # resumed from 100
+
+def test_a_full_disk_under_the_supervisors_own_writes_ends_the_worker_with_its_trial_checkpointed(sandbox, slurm) -> None:
+    # not every write to the pool is a trial's or the main thread's: the supervisor stamps the worker's trials, puts
+    # verified progress on record and records a rendered trial complete. A full disk under one of those is the
+    # worker's storage failure like any other -- not a tick to journal and try again for as long as the allocation lasts
+    pool = sandbox.prepare("p1", "camp")
+    sandbox.script(camp_screen_cub_sp_base_1=["stop"])  # sp trains until it is asked to stop
+    job = slurm.add("vs-tunnel")
+
+    proc = sandbox.worker(pool, job, FAKE_FULL_DISK="1")
+    sandbox.wait_for(f"ready.{job}")
+    (sandbox.dpath / "disk_full").touch()  # the disk fills up under the running trial
+    assert proc.wait(timeout=120) == 74, sandbox.output(job)  # utils.stop.EXIT_STORAGE
+
+    (attempt,) = sandbox.attempts()  # the trial was asked to stop, and nothing was launched after it
+    assert (attempt["trial"], attempt["do"], attempt["progress"]) == (SP.key, "stop", 100)
+    state = queue.read_state(pool, SP)  # checkpointed and released: resumable, and not counted against it
+    assert (state["status"], state["owner"], state["progress"], state["stalled"]) == ("available", None, 100, 0)
+    assert len(events(pool, job, "storage-failed")) == 1  # said once, not once a tick
+    assert slurm.ledger("sbatch") == [] and slurm.ledger("scontrol", "requeue") == []  # no successor: it just left
 
 def test_a_chain_taken_down_is_picked_up_by_the_next_one_as_a_new_pool(sandbox, slurm) -> None:
     # `python -m job_chain_runner` run by hand, the chain taken down mid-trial (scancel: SIGTERM), and the command run
@@ -490,6 +511,42 @@ def test_a_render_the_departing_worker_ends_is_not_recorded_complete(worker, mon
     assert render.returncode == -signal.SIGTERM
     state = queue.read_state(pool, SP)
     assert (state["status"], state["started"]) == ("available", True)
+
+def test_a_full_disk_under_the_pool_and_the_jobs_log_at_once_does_not_end_the_supervisor(worker, tmp_path, monkeypatch) -> None:
+    # a job's log is on the filesystem the pool is on, so when the supervisor's record of a rendered trial fails on a
+    # full disk, the line that says so fails too. That second failure once ended the thread: no heartbeats, no watch
+    # on the allocation's end, and a main thread waiting for a render nobody would record -- a session holding its
+    # GPU and its claims, idle, until its time ran out. The supervisor outlives both, and the worker starts leaving
+    pool = worker.pool
+    worker.fpath_stop = tmp_path / "stop"
+    token, _ = queue.claim(pool, SP, worker.ident)
+    render = subprocess.Popen([sys.executable, "-c", "pass"])
+    render.wait()
+    worker.owned[SP], worker.render = token, (render, SP, token)  # trained, its render just ended
+    reaps = []
+
+    def full(*args, **kwargs):
+        raise OSError(errno.EDQUOT, "Disk quota exceeded")
+
+    def release_on_a_full_disk(*args, **changes):
+        reaps.append(args)
+        full()
+
+    monkeypatch.setattr(queue, "release", release_on_a_full_disk)
+    monkeypatch.setattr(sys, "stdout", SimpleNamespace(write=full))
+    supervisor = threading.Thread(target=worker._supervise, daemon=True)
+    supervisor.start()
+    try:
+        deadline = time.time() + 30
+        while len(reaps) < 3:  # tick after tick: it is still up
+            assert supervisor.is_alive() and time.time() < deadline
+            time.sleep(0.05)
+    finally:
+        worker._done.set()
+        supervisor.join()
+
+    assert worker._stop.is_set() and worker.spawner.blocked  # leaving, and submitting nothing on its way out
+    assert len(events(pool, event="storage-failed")) == 1  # on record, the echo lost -- and said once, not once a tick
 
 def test_a_release_of_unknown_outcome_keeps_the_trial_until_it_is_known(worker, monkeypatch) -> None:
     # the trial's lock or state couldn't be had (a busy lock, a filesystem error): the release may not have happened,

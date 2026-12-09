@@ -526,18 +526,20 @@ def test_a_setting_of_the_wrong_type_is_a_bad_read_and_the_last_good_one_stands(
     monkeypatch.setitem(paths, "config", tmp_path)
     (tmp_path / "harness").mkdir()
     fpath = tmp_path / "harness" / "hardware.yaml"
-    for text in ("pace: {job-chain: {max-jobs: null, spawn-size: 2, slurm: {gpu: h200}}}\n",
-                 "pace: {job-chain: {max-jobs: 4x, spawn-size: 2, slurm: {gpu: h200}}}\n",
-                 "pace: {job-chain: {max-jobs: 4, spawn-size: null, slurm: {gpu: h200}}}\n",
+    for text in ("pace: {job-chain: {max-jobs: null, spawn-size: 2, slurm: {gpu: [h200]}}}\n",
+                 "pace: {job-chain: {max-jobs: 4x, spawn-size: 2, slurm: {gpu: [h200]}}}\n",
+                 "pace: {job-chain: {max-jobs: 4, spawn-size: null, slurm: {gpu: [h200]}}}\n",
                  "pace: {job-chain: {max-jobs: 4, spawn-size: 2, slurm: null}}\n",
+                 "pace: {job-chain: {max-jobs: 4, spawn-size: 2, slurm: {gpu: null}}}\n",
+                 "pace: {job-chain: {max-jobs: 4, spawn-size: 2, slurm: {gpu: []}}}\n",  # no type left to ask for
                  "pace: {allow-mixed-gpus: true}\n",  # its job-chain gone mid-edit
-                 "hpg: {job-chain: {max-jobs: 4, spawn-size: 2, slurm: {gpu: h200}}}\n"):  # this cluster's section gone mid-edit
+                 "hpg: {job-chain: {max-jobs: 4, spawn-size: 2, slurm: {gpu: [h200]}}}\n"):  # this cluster's section gone mid-edit
         fpath.write_text(text)
         worker._reload_cfg()
         assert worker.cfg is good
 
-    assert len(events(worker.pool, event="config-invalid")) == 6
-    fpath.write_text("pace: {job-chain: {max-jobs: 9, spawn-size: 2, slurm: {gpu: h200}}}\n")
+    assert len(events(worker.pool, event="config-invalid")) == 8
+    fpath.write_text("pace: {job-chain: {max-jobs: 9, spawn-size: 2, slurm: {gpu: [h200]}}}\n")
     worker._reload_cfg()
     assert worker.cfg.continuation_budget == 9  # a good read is taken up
 
@@ -547,13 +549,13 @@ def test_the_settings_are_read_from_the_clusters_own_section(worker, tmp_path, m
     monkeypatch.setitem(paths, "config", tmp_path)
     (tmp_path / "harness").mkdir()
     (tmp_path / "harness" / "hardware.yaml").write_text(
-        "pace: {job-chain: {max-jobs: 1, spawn-size: 1, slurm: {gpu: pace-gpu}}}\n"
-        "hpg: {job-chain: {max-jobs: 1, spawn-size: 1, slurm: {gpu: hpg-gpu}}}\n")
+        "pace: {job-chain: {max-jobs: 1, spawn-size: 1, slurm: {gpu: [pace-gpu]}}}\n"
+        "hpg: {job-chain: {max-jobs: 1, spawn-size: 1, slurm: {gpu: [hpg-gpu]}}}\n")
     worker._reload_cfg()  # the fakes pin the in-process cluster to ice-slurm
-    assert worker.cfg.slurm["gpu"] == "pace-gpu"
+    assert worker.cfg.slurm["gpu"] == ["pace-gpu"]
     monkeypatch.setattr(chain_config, "cluster", "hipergator")
     worker._reload_cfg()
-    assert worker.cfg.slurm["gpu"] == "hpg-gpu"
+    assert worker.cfg.slurm["gpu"] == ["hpg-gpu"]
 
 @pytest.mark.parametrize("found_complete", [True, False])
 def test_only_a_trial_its_own_attempt_completes_refills_the_budget(worker, tmp_path, monkeypatch, found_complete) -> None:

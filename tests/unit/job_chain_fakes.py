@@ -62,7 +62,7 @@ with open(os.path.join(DPATH, "lock"), "w") as lockf:
             state["next"] += 1
             after = opts["dependency"].split(":")[1] if "dependency" in opts else None
             state["jobs"][job] = {"name": opts["job-name"], "comment": opts["comment"], "state": "PENDING", "restart": 0,
-                                  "after": after, "history": [], "argv": argv}
+                                  "gres": "gres/" + opts["gres"], "after": after, "history": [], "argv": argv}
             if script != "lost":  # 'lost': accepted, but the reply never arrives
                 out = job + "\n"
     elif client == "squeue":
@@ -71,7 +71,8 @@ with open(os.path.join(DPATH, "lock"), "w") as lockf:
         else:
             for job, rec in state["jobs"].items():
                 if rec["state"] in LIVE:
-                    out += "%%-20s|%%-20s|%%-6d|%%-80s|%%-120s\n" %% (job, rec["state"], rec["restart"], rec["name"], rec["comment"] or "(null)")
+                    out += "%%-20s|%%-20s|%%-6d|%%-80s|%%-40s|%%-120s\n" %% (job, rec["state"], rec["restart"], rec["name"], rec["gres"],
+                                                                         rec["comment"] or "(null)")
     elif client == "sacct":
         if script == "fail":
             rc, err = 1, CONN %% "sacct"
@@ -142,14 +143,15 @@ class FakeSlurm:
             fn(state)
             self._write(state)
 
-    def add(self, name: str = "other", status: str = "RUNNING", comment: str = "", restart: int = 0) -> str:
+    def add(self, name: str = "other", status: str = "RUNNING", comment: str = "", restart: int = 0, gres: str = "N/A") -> str:
         """Put a job into the queue without a submission (an unrelated job of the user's, or a worker's own
-        allocation). Returns its id."""
+        allocation). `gres`: what it asks for per node, as squeue prints it (gres/gpu:<type>:<count>; N/A: nothing).
+        Returns its id."""
         ids = []
         def fn(state):
             ids.append(str(state["next"]))
             state["next"] += 1
-            state["jobs"][ids[0]] = {"name": name, "comment": comment, "state": status, "restart": restart,
+            state["jobs"][ids[0]] = {"name": name, "comment": comment, "state": status, "restart": restart, "gres": gres,
                                      "after": None, "history": [], "argv": []}
         self.update(fn)
         return ids[0]
@@ -189,7 +191,7 @@ def magic(monkeypatch):
 
 def make_cfg(**overrides) -> PoolConfig:
     """A PoolConfig for tests, each setting overridable."""
-    cfg = dict(max_jobs=3, spawn_size=2, slurm={"gpu": "h200", "n-gpus": 1, "time": "16:00:00", "cpus": 16, "mem": 512})
+    cfg = dict(max_jobs=3, spawn_size=2, slurm={"gpu": ["h200"], "n-gpus": 1, "time": "16:00:00", "cpus": 16, "mem": 512})
     cfg.update(overrides)
     return PoolConfig(**cfg)
 

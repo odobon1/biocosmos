@@ -59,14 +59,16 @@ COMMAND_TIMEOUT_S = 60  # a Slurm client call that takes longer is killed and it
 class PoolConfig:
     max_jobs: int
     spawn_size: int
-    slurm: dict  # gpu, n-gpus, time, cpus, mem
+    slurm: dict  # gpu (a list of types), n-gpus, time, cpus, mem
 
     def __post_init__(self):
         # the file is edited under a running chain, and a value left blank or mistyped mid-edit still parses: it is
         # an invalid read here, not a failure wherever the value is first used (worker.Worker._reload_cfg keeps the
         # last good read)
-        if not (isinstance(self.max_jobs, int) and isinstance(self.spawn_size, int) and isinstance(self.slurm, dict)):
-            raise TypeError(f"job chain settings: max-jobs and spawn-size take an integer, slurm a mapping ({self})")
+        if not (isinstance(self.max_jobs, int) and isinstance(self.spawn_size, int) and isinstance(self.slurm, dict)
+                and isinstance(self.slurm["gpu"], list) and self.slurm["gpu"]):
+            raise TypeError(f"job chain settings: max-jobs and spawn-size take an integer, slurm a mapping, slurm.gpu a "
+                            f"list of at least one GPU type ({self})")
 
     @property
     def continuation_budget(self) -> int:

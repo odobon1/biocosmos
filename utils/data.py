@@ -54,6 +54,7 @@ def build_train_augmentation_transforms(
 ) -> Compose:
     aug_cfg = _merge_aug_cfg(aug_cfg)
     transforms = [
+        RandomSquareCrop(),
         RandomResizedCrop(
             size=img_res,
             scale=(aug_cfg["rrcrop"]["scale-min"], 1.0),
@@ -152,6 +153,22 @@ def make_image_preprocessor_train(
         ]
     )
     return pp_train
+
+class RandomSquareCrop:
+    """Cut a non-square image to a randomly positioned square whose side is the image's shorter side; a
+    square image passes through untouched, with no random draw.
+
+    The crop after it (RandomResizedCrop, ratio 1.0) takes a square holding at least `scale-min` of the
+    image's area, and falls back to a fixed center crop when none fits -- which is every image whose
+    long / short side ratio exceeds 1 / scale-min. Squared first, every image has room for it."""
+    def __call__(self, image):
+        w, h = F.get_image_size(image)
+        if w == h:
+            return image
+        side = min(w, h)
+        left = int(torch.randint(0, w - side + 1, (1,)))
+        top = int(torch.randint(0, h - side + 1, (1,)))
+        return F.crop(image, top, left, side, side)
 
 # helper for make_image_preprocessor_inference() and make_image_preprocessor_train()
 class MaybeConvertMode:

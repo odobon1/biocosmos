@@ -5,6 +5,9 @@ in-worker arithmetic (to_tensor + Normalize): bit-identical, not just close.
 
 The stats normalized with are the ones img_norm selects (VLMWrapper.__init__): the base model's own, or
 the dataset's.
+
+The train preprocessor cuts a non-square image to a randomly positioned short-side square before it
+augments it (RandomSquareCrop).
 """
 
 from types import SimpleNamespace
@@ -22,7 +25,9 @@ from models import CLIPWrapper
 from utils.data import (
     MaybeConvertMode,
     MaybePILToTensor,
+    RandomSquareCrop,
     make_image_preprocessor_inference,
+    make_image_preprocessor_train,
     normalize_imgs_u8,
 )
 
@@ -90,6 +95,46 @@ def test_normalize_imgs_u8_rejects_non_uint8():
     mean, std = _norm_tensors()
     with pytest.raises(TypeError, match="uint8"):
         normalize_imgs_u8(torch.rand(2, 3, 8, 8), mean, std)
+
+
+@pytest.mark.parametrize("w, h", [(96, 64), (64, 96)])
+def test_random_square_crop_takes_a_short_side_square_at_a_random_position(w, h):
+    img = _random_pil(w, h)
+    arr = np.asarray(img)
+    side = min(w, h)
+    offsets = set()
+    for seed in range(20):
+        torch.manual_seed(seed)
+        crop = np.asarray(RandomSquareCrop()(img))
+        assert crop.shape == (side, side, 3)
+        # the offset along the long side at which the crop is the original's pixels
+        matches = [o for o in range(abs(w - h) + 1)
+                   if np.array_equal(crop, arr[:, o:o + side] if w > h else arr[o:o + side])]
+        assert len(matches) == 1
+        offsets.add(matches[0])
+    assert len(offsets) > 1
+
+
+def test_random_square_crop_skips_a_square_image():
+    img = _random_pil(64, 64)
+    torch.manual_seed(0)
+    rng_state = torch.get_rng_state()
+    assert RandomSquareCrop()(img) is img
+    # no random draw either: the augmentations after it see the stream they would without it
+    assert torch.equal(torch.get_rng_state(), rng_state)
+
+
+def test_train_preprocessor_varies_an_elongated_image():
+    # 3:2 -- no square holding 90% of the image's area fits in it
+    img = _random_pil(96, 64)
+    pp = make_image_preprocessor_train(32, aug_cfg={"rrcrop": {"scale-min": 0.9}})
+    outs = set()
+    for seed in range(20):
+        torch.manual_seed(seed)
+        out = pp(img)
+        assert out.shape == (3, 32, 32)
+        outs.add(out.numpy().tobytes())
+    assert len(outs) > 1
 
 
 class _FakeOpenClipModel(nn.Module):

@@ -20,7 +20,8 @@ batch-size: 2_048  # {16, 32, 64, 128, 256, 512, 1_024, 2_048, 4_096, 8_192, 16_
 aug-type: light  # {openclip, light}; Image augmentation; (openclip) OpenCLIP's default train preprocessor --
 # random resized crop over scale [0.9, 1.0], no photometric aug (OpenAI published no training-aug config of its
 # own, so these values are OpenCLIP's); (light) openclip's crop plus a horizontal flip w/ 50% probability
-# (utils.config._aug_cfg_light)
+# (utils.config._aug_cfg_light). Under either, a non-square image is first cut to a randomly positioned square
+# whose side is its shorter side (utils.data.RandomSquareCrop), so the crop has room to vary
 
 img-norm: base  # {base, dataset}; Image normalization stats, applied to every image the model sees (training and
 # every eval, the base eval and the test eval included); (base) The base model's own, as released with it;

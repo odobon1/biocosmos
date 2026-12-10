@@ -1,0 +1,15 @@
+# READ LIVE at every render of the split figures (metadata/DATASET/splits/<split>/figures/) -- split generation
+# (preprocessing/DATASET/split_gen.py) and the tools/regen_split_figs.py re-render. Never part of a campaign snapshot.
+
+cub:
+  log:  # the log-scale plots, {id,ood}_strat_sampling_dist_log.png
+    id:
+      marker-width: 4  # [float]; width of the plot's tick markers, in points
+    ood:
+      marker-width: 4
+leps:
+  log:
+    id:
+      marker-width: 0.5
+    ood:
+      marker-width: 1

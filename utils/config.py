@@ -1132,6 +1132,14 @@ def load_learning_curves_config_dict() -> dict:
         return yaml.safe_load(f)
 
 
+def load_split_figs_config_dict() -> dict:
+    """split_figs.yaml contents -- the split figures' render settings, per dataset
+    (preprocessing.common.split_gen.generate_figures). Read live at each render: split generation and
+    tools.regen_split_figs."""
+    with open(paths["config"] / "render" / "split_figs.yaml") as f:
+        return yaml.safe_load(f)
+
+
 def load_zip_config_dict() -> dict:
     with open(paths["config"] / "render" / "zip.yaml") as f:
         return yaml.safe_load(f)

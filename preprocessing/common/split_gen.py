@@ -20,7 +20,7 @@ import pandas as pd
 from utils.data import Split, assemble_data_index
 from utils.utils import save_pickle, seed_libs, load_pickle
 from utils.paths import paths, DATASET_ALIAS2NAME
-from utils.config import get_config_splits
+from utils.config import get_config_splits, load_split_figs_config_dict
 
 
 class GenSplitDataManager:
@@ -527,10 +527,12 @@ def plot_split_distribution(
     plt.legend()
     plt.tight_layout()
     plt.savefig(fpath, dpi=300, bbox_inches="tight")
+    plt.close()
 
 def gen_strat_sampling_dist_plots_ood(
     penult_2_cids: Dict[str, List[str]],
     skeys_pts: Dict[str, Set[Tuple[str, int]]],
+    marker_width_log: float,
 ) -> None:
     """
     Generate OOD class-distribution plots and save to disk.
@@ -548,6 +550,7 @@ def gen_strat_sampling_dist_plots_ood(
             list of class IDs.
         skeys_pts: Dict with partition keys mapping to sets of sample 
             keys for each partition.
+        marker_width_log: Width of the log-scale plot's tick markers.
     """
 
     cids_train = {cid for cid, _ in skeys_pts["train"]}
@@ -596,7 +599,7 @@ def gen_strat_sampling_dist_plots_ood(
         scale="symlog",
         markers=["|", "|", "|", "|", "|"],
         markersizes=[7, 5, 5, 5, 5],
-        markeredgewidths=[1.0, 1.0, 1.0, 1.0, 1.0],
+        markeredgewidths=[marker_width_log] * len(data),
         linestyle="",
         alpha=1.0,
     )
@@ -616,6 +619,7 @@ def gen_strat_sampling_dist_plots_ood(
 def gen_strat_sampling_dist_plots_id(
     cid_2_n_samps: Dict[str, int],
     skeys_pts: Dict[str, Set[Tuple[str, int]]],
+    marker_width_log: float,
 ) -> None:
     """
     Generate ID class-distribution plots and save to disk.
@@ -633,6 +637,7 @@ def gen_strat_sampling_dist_plots_id(
         skeys_pts: Dict with partition keys mapping to sets of sample 
             keys for each partition.
         dpath_figs: Directory where plot files are written.
+        marker_width_log: Width of the log-scale plot's tick markers.
     """
 
     cids_train = {cid for cid, _ in skeys_pts["train"]}
@@ -688,7 +693,7 @@ def gen_strat_sampling_dist_plots_id(
         scale="symlog",
         markers=["|", "|", "|", "|", "|"],
         markersizes=[7, 5, 5, 5, 5],
-        markeredgewidths=[0.5, 0.5, 0.5, 0.5, 0.5],
+        markeredgewidths=[marker_width_log] * len(data),
         linestyle="",
         alpha=1.0,
     )
@@ -769,6 +774,7 @@ def generate_n_shot_table(
         y=0.70,
     )
     plt.savefig(GenSplitDataManager.dpath_figs / "summary_nshot.png", dpi=300, bbox_inches="tight")
+    plt.close()
 
 def count_unique_cids_from_skeys(skeys) -> int:
     return len({cid for cid, _ in skeys})
@@ -920,6 +926,29 @@ def generate_splits(
     )
     print("Splits saved!")
 
+    generate_figures(cids, skeys_pts, penult_2_cids, cid_2_n_samps, nshot)
+
+    # SPLIT GENERATION COMPLETE
+
+    print("Splits complete!")
+
+def generate_figures(
+    cids,
+    skeys_pts,
+    penult_2_cids,
+    cid_2_n_samps,
+    nshot,
+) -> None:
+    """
+    Draw the full split's figures into `GenSplitDataManager.dpath_figs`, replacing whatever the directory held.
+
+    The figures take only per-class sample counts off `skeys_pts` -- how many of a class's samples each
+    partition holds -- never a sample's index, so tools/regen_split_figs.py redraws them from a saved split.
+    Their render settings are the dataset's in config/render/split_figs.yaml, read at each call.
+    """
+
+    cfg_figs = load_split_figs_config_dict()[GenSplitDataManager.dataset]
+
     # FIGURES DIRECTORY (the full split's; the dev split has no figures)
 
     if os.path.exists(GenSplitDataManager.dpath_figs):
@@ -932,6 +961,7 @@ def generate_splits(
     gen_strat_sampling_dist_plots_ood(
         penult_2_cids,
         skeys_pts,
+        cfg_figs["log"]["ood"]["marker-width"],
     )
     print("OOD stratified sampling distribution plots complete!")
 
@@ -941,6 +971,7 @@ def generate_splits(
     gen_strat_sampling_dist_plots_id(
         cid_2_n_samps,
         skeys_pts,
+        cfg_figs["log"]["id"]["marker-width"],
     )
     print("ID stratified sampling distribution plots complete!")
 
@@ -960,7 +991,3 @@ def generate_splits(
     print("Generating n-shot bucket summary table...")
     generate_n_shot_table(nshot, skeys_pts)
     print("n-shot tracking table complete!")
-
-    # SPLIT GENERATION COMPLETE
-
-    print("Splits complete!")

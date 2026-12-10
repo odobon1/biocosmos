@@ -8,6 +8,7 @@ import torch.nn.functional as F
 import torch.distributed as dist
 import open_clip
 from open_clip.pretrained import get_pretrained_cfg, download_pretrained
+from huggingface_hub import constants as hf_constants
 import abc
 import math
 from contextlib import nullcontext
@@ -214,6 +215,24 @@ def text_tok_counts(tokenizer, toks: torch.Tensor) -> Tuple[torch.Tensor, Option
         n_unk = (toks == hf.unk_token_id).sum(dim=1)
     return n_toks, n_unk
 
+def _hf_cached(load):
+    """`load()`: a load of pretrained files (a model's weights, its tokenizer) off the HF cache. In HF offline mode
+    -- campaign_runner's default, under which a cached file is read without a request to the Hub -- a load whose
+    files the cache doesn't hold raises: it is then made again with offline mode lifted for that one call, which
+    downloads them into the cache, where every later load finds them offline. Offline mode is one flag, read at
+    each call by huggingface_hub and transformers alike (huggingface_hub.constants.is_offline_mode). A process
+    that is not offline has asked the Hub in the load itself, and its error stands."""
+    try:
+        return load()
+    except (OSError, RuntimeError):  # a cache miss, as huggingface_hub / transformers (OSError) and open_clip's factory (RuntimeError) raise it
+        if not hf_constants.HF_HUB_OFFLINE:
+            raise
+        hf_constants.HF_HUB_OFFLINE = False
+        try:
+            return load()
+        finally:
+            hf_constants.HF_HUB_OFFLINE = True
+
 class VLMWrapper(abc.ABC):
     """
     Base class for all vision-language model wrappers. Dispatches to an appropriate subclass based on model-type and
@@ -271,7 +290,7 @@ class VLMWrapper(abc.ABC):
         # opt-out -- skip its weight load and reload non-strict, allowing missing keys only under visual.head.
         load_weights = "timm_proj" not in vision_cfg_extra
 
-        model, img_pp_train, img_pp_inf = open_clip.create_model_and_transforms(
+        model, img_pp_train, img_pp_inf = _hf_cached(lambda: open_clip.create_model_and_transforms(
             model_name,
             pretrained=pretrained,
             load_weights=load_weights,
@@ -279,10 +298,10 @@ class VLMWrapper(abc.ABC):
             force_patch_dropout=force_patch_dropout,
             cache_dir=paths["hf_cache"],
             **model_kwargs,
-        )
+        ))
 
         if not load_weights:
-            ckpt_path = download_pretrained(get_pretrained_cfg(model_name, pretrained), cache_dir=paths["hf_cache"])
+            ckpt_path = _hf_cached(lambda: download_pretrained(get_pretrained_cfg(model_name, pretrained), cache_dir=paths["hf_cache"]))
             incompatible = open_clip.load_checkpoint(model, ckpt_path, strict=False)
             bad_missing = [k for k in incompatible.missing_keys if not k.startswith("visual.head.")]
             if bad_missing or incompatible.unexpected_keys:
@@ -306,7 +325,7 @@ class VLMWrapper(abc.ABC):
             self.norm_mean = config.norm_stats["mean"]
             self.norm_std = config.norm_stats["std"]
 
-        tokenizer = open_clip.get_tokenizer(model_name)
+        tokenizer = _hf_cached(lambda: open_clip.get_tokenizer(model_name))
         self.tokenizer = tokenizer
         self.txt_pp = lambda txts: tokenizer(txts).to(self.device)
         self.text_toks = None  # the last train batch's (batch_step / batch_step_chunked), for text_toks.log

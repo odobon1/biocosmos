@@ -91,9 +91,10 @@ from utils.log import PrintLog
 # preventing combined-set OOM (e.g. leps, N~94k). setdefault so an explicit shell override still wins.
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
-# Offline HF Hub: the weights and tokenizers are all in the shared HF cache, but without these flags every rank
+# Offline HF Hub: a model's weights and tokenizer are read off the HF cache, but without these flags every rank
 # still revalidates them against the Hub at every model load. Those unauthenticated requests get rate-limited,
 # and a rank stalled past the NCCL timeout (600 s) fails DDP init's param-verify allgather for the whole trial.
+# A model the cache doesn't hold is still downloaded into it, offline mode lifted for that load (models._hf_cached).
 # setdefault so an explicit shell override still wins.
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")

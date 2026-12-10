@@ -844,6 +844,12 @@ stratified samplers, `generate_splits`)
 - `nst_names` / `nst_seps` — n-shot bucket names and separators
 - `dev.debug_mode` — when true, applies `dev.debug` overrides
 
+**Figure config:** `config/render/split_figs.yaml` — how the split's figures are
+drawn, per dataset; read at every render (split generation and
+[re-rendering](#re-rendering-the-figures))
+- `DATASET.log.{id,ood}.marker-width` — width of the tick markers of the
+  dataset's log-scale plot, `{id,ood}_strat_sampling_dist_log.png`
+
 Each dataset is invoked the same way and produces the same outputs:
 ```
 python -m preprocessing.DATASET.split_gen
@@ -862,6 +868,20 @@ tracking buckets, per-class counts (train and trainval), and image normalization
 stats (train, trainval and whole). The `dev` split mirrors the partition keys and
 takes the first `size_dev` samples of each; it carries the full split's
 normalization stats.
+
+### Re-rendering the figures
+
+```
+python -m tools.regen_split_figs [DATASET]
+```
+redraws `metadata/DATASET/splits/<split>/figures/` (`<split>` as the config names
+it) — of the one dataset named, or of every dataset when none is — from the
+saved `split.pkl` and `class_data.pkl`, without regenerating the split: nothing
+is resampled, no image is decoded, the raw dataset is not needed and `split.pkl`
+is only read. Split generation and this tool draw the figures through the same
+function (`generate_figures` in `preprocessing/common/split_gen.py`), so an edit
+to the plotting code or to `config/render/split_figs.yaml` takes effect for an
+already-generated split.
 
 ### Normalization stats
 

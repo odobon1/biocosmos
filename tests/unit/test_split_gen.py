@@ -2,6 +2,7 @@
 python -m pytest tests/unit/test_split_gen.py
 """
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 from PIL import Image
@@ -221,3 +222,58 @@ def test_save_split_writes_the_pickle_alone(tmp_path) -> None:
     save_split({}, {}, {}, {}, {}, tmp_path / "dev")
 
     assert [fpath.name for fpath in (tmp_path / "dev").iterdir()] == ["split.pkl"]
+
+
+def test_split_figures_are_closed_once_saved(tmp_path, monkeypatch) -> None:
+    # tools/regen_split_figs.py draws every dataset's figures in one process: a figure left open after its save
+    # would pile up across the datasets
+    monkeypatch.setitem(split_gen.DATASET_ALIAS2NAME, "toy", "Toy")
+    monkeypatch.setattr(GenSplitDataManager, "dataset", "toy")
+    monkeypatch.setattr(GenSplitDataManager, "dpath_figs", tmp_path)
+    skeys_pts = {
+        "train": {("cid_a", 0), ("cid_b", 0)},
+        "val_id": {("cid_a", 1)},
+        "test_id": {("cid_b", 1)},
+        "val_ood": {("cid_c", 0)},
+        "test_ood": {("cid_d", 0)},
+    }
+    add_trainval(skeys_pts)
+    nshot = build_nshot(skeys_pts, SimpleNamespace(nst_names=["few", "many"], nst_seps=[1]))
+    fignums = plt.get_fignums()
+
+    split_gen.plot_split_distribution([(2, 1)], ["Total"], ["crimson"], "title", "x", "y", tmp_path / "dist.png")
+    split_gen.generate_n_shot_table(nshot, skeys_pts)
+    split_gen.generate_partition_summary_table(skeys_pts, n_cids_total=4, title="title")
+
+    assert len(list(tmp_path.iterdir())) == 3  # each drew its figure
+    assert plt.get_fignums() == fignums
+
+
+def test_log_scale_plots_take_their_marker_width_from_the_datasets_split_figs_config(tmp_path, monkeypatch) -> None:
+    monkeypatch.setitem(split_gen.DATASET_ALIAS2NAME, "toy", "Toy")
+    monkeypatch.setattr(GenSplitDataManager, "dataset", "toy")
+    monkeypatch.setattr(GenSplitDataManager, "dpath_figs", tmp_path / "figures")
+    # stand-in widths, one per log-scale plot; another dataset's must not be picked up
+    monkeypatch.setattr(split_gen, "load_split_figs_config_dict", lambda: {
+        "other": {"log": {"id": {"marker-width": 9.0}, "ood": {"marker-width": 9.0}}},
+        "toy": {"log": {"id": {"marker-width": 0.3}, "ood": {"marker-width": 0.7}}},
+    })
+    plots = {}  # figure file name -> the keyword arguments it was drawn with
+    monkeypatch.setattr(split_gen, "plot_split_distribution", lambda *args, fpath, **kwargs: plots.update({fpath.name: kwargs}))
+    monkeypatch.setattr(split_gen, "generate_partition_summary_table", lambda **kwargs: None)
+    monkeypatch.setattr(split_gen, "generate_n_shot_table", lambda *args: None)
+    skeys_pts = {
+        "train": {("cid_a", 0), ("cid_a", 1), ("cid_b", 0)},
+        "val_id": {("cid_a", 2)},
+        "test_id": {("cid_b", 1)},
+        "val_ood": {("cid_c", 0)},
+        "test_ood": {("cid_d", 0)},
+    }
+    add_trainval(skeys_pts)
+    cids = ["cid_a", "cid_b", "cid_c", "cid_d"]
+    penult_2_cids = split_gen.build_penult_2_cids(cids, {"cid_a": "gen_x", "cid_b": "gen_y", "cid_c": "gen_x", "cid_d": "gen_y"})
+
+    split_gen.generate_figures(cids, skeys_pts, penult_2_cids, {"cid_a": 3, "cid_b": 2, "cid_c": 1, "cid_d": 1}, nshot=None)
+
+    assert set(plots["id_strat_sampling_dist_log.png"]["markeredgewidths"]) == {0.3}
+    assert set(plots["ood_strat_sampling_dist_log.png"]["markeredgewidths"]) == {0.7}

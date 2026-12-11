@@ -35,6 +35,12 @@ persistent-workers:
   train: true  # {true, false}; keep train dataloader workers alive across train epochs
   eval: true  # {true, false}; keep eval dataloader workers alive across validation epochs
 
+# seconds a batch fetch may block before the DataLoader raises (0 = wait forever). A stuck fetch has
+# frozen whole trials silently (all ranks idle until the cluster's idle-GPU watchdog killed the job);
+# raising instead turns it into an ordinary crash the campaign runner retries from the last checkpoint.
+# Observed healthy per-epoch data waits are well under a minute, so 600 is a wide margin.
+dataloader-timeout: 600
+
 # read images from the prebuilt per-dataset pack (tools/build_img_cache.py),
 # staged once per node to node-local scratch (SLURM_TMPDIR/TMPDIR//tmp) -- replaces
 # per-sample reads from the shared FS. Errors at startup if the pack hasn't been built.

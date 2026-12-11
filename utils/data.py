@@ -632,6 +632,7 @@ def spawn_dataloader(
         drop_last=drop_last,
         persistent_workers=persistent_workers,
         sampler=sampler,
+        timeout=config.hw.dataloader_timeout,  # a stuck fetch raises instead of idling the GPUs forever
     )
 
     return dataloader

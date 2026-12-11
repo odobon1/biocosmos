@@ -65,14 +65,14 @@ def _timed_next(loader, wait_acc):
 
 def pass_epoch_span(cfg, idx_pass):
     """(first epoch, last epoch), 1-based inclusive, that dataloader pass `idx_pass` (1-based) draws
-    from -- the epochs its window of the sample stream touches, where a pass consumes samps_per_pass
-    samples and the last one stops at sample_volume. Under chain-shuffle a pass's partial-batch
+    from -- the epochs its window of the example stream touches, where a pass consumes examps_per_pass
+    examples and the last one stops at example_volume. Under chain-shuffle a pass's partial-batch
     permutation tail carries into the next pass (ChainShuffleDistributedSampler), so passes do NOT
     tile epochs: consecutive passes share the epoch straddling their boundary. Without chaining an
     epoch IS a pass, so both ends land on idx_pass."""
-    samps_start = (idx_pass - 1) * cfg.samps_per_pass
-    samps_end = min(idx_pass * cfg.samps_per_pass, cfg.sample_volume)
-    return samps_start // cfg.samps_per_epoch + 1, math.ceil(samps_end / cfg.samps_per_epoch)
+    examps_start = (idx_pass - 1) * cfg.examps_per_pass
+    examps_end = min(idx_pass * cfg.examps_per_pass, cfg.example_volume)
+    return examps_start // cfg.examps_per_epoch + 1, math.ceil(examps_end / cfg.examps_per_epoch)
 
 def snapshot_memory(device):
     # COLLECTIVE -- every rank contributes its GPU's reading and the trial VRAM value is the max
@@ -84,15 +84,15 @@ def snapshot_memory(device):
     dist.all_reduce(vram, op=dist.ReduceOp.MAX)
     return {"ram": read_cgroup_ram(), "vram": tuple(vram.tolist())}
 
-def samps_stop(cfg):
-    """The sample count training runs to: sample_volume, or -- under cfg.chkpt_stop (the trainval phase) -- that
-    checkpoint index's threshold, chkpt_stop * chkpt_interval. The last index runs to sample_volume itself, which
+def examps_stop(cfg):
+    """The example count training runs to: example_volume, or -- under cfg.chkpt_stop (the trainval phase) -- that
+    checkpoint index's threshold, chkpt_stop * chkpt_interval. The last index runs to example_volume itself, which
     covers the skipped last mid-train threshold the way the final eval does. The LR schedule is untouched (built
-    over sample_volume), so a stopped run sees the same LR at every checkpoint as a full one. chkpt_stop 0 (the
+    over example_volume), so a stopped run sees the same LR at every checkpoint as a full one. chkpt_stop 0 (the
     base eval won selection) never reaches here -- run_training delivers the base weights and returns before the
     pipeline is built."""
     if cfg.chkpt_stop is None or cfg.chkpt_stop == cfg.general["n-chkpts"]:
-        return cfg.sample_volume
+        return cfg.example_volume
     return cfg.chkpt_stop * cfg.chkpt_interval
 
 def kill_chkpt(cfg):
@@ -169,19 +169,19 @@ class TrainPipeline:
         else:
             self.eval_pipe = None
 
-        self.lr_warmup = round(self.cfg.lr["warmup"] * self.cfg.sample_volume)  # warmup fraction -> samples
+        self.lr_warmup = round(self.cfg.lr["warmup"] * self.cfg.example_volume)  # warmup fraction -> examples
         self.init_opt_and_lr_sched()
         self.n_batches_seen = 0
         self._block_tally = {"batches": 0, "batches_skipped": 0, "coverage": {}}  # block-res coverage since the last checkpoint (_print_block_coverage)
         self.chkpt_thresh = self.cfg.chkpt_interval
-        self.samps_stop = samps_stop(self.cfg)
+        self.examps_stop = examps_stop(self.cfg)
         self._chkpt_gen = ArtifactManager.resume_gen  # the last checkpoint's generation (utils.chkpt); every rank counts alike
         self._n_batches_chkpt = None  # n_batches_seen at the last checkpoint this run wrote
         self._kill_chkpt = kill_chkpt(self.cfg)
         self._killed = False  # whether the trial was killed at its kill checkpoint (kill-thresh)
         self.lr_init_nom = self.cfg.lr["init"]
 
-        self.n_samps_seen = 0
+        self.n_examps_seen = 0
         self.idx_epoch = 0
         self.timer_train = Timer()
         self.time_tracker = TimeTracker()
@@ -192,7 +192,7 @@ class TrainPipeline:
         self._params_prev = None  # pre-step parameter snapshot, allocated on the first step
 
         if resume_state is not None:
-            self.n_samps_seen = resume_state["n_samps_seen"]
+            self.n_examps_seen = resume_state["n_examps_seen"]
             self.n_batches_seen = resume_state["n_batches_seen"]
             self._killed = resume_state["killed"]
             self.idx_epoch = max(0, resume_state["idx_epoch"] - 1)
@@ -253,7 +253,7 @@ class TrainPipeline:
         lr_init = self.opt.param_groups[0]["lr"]
         decay_factor = self.cfg.lr["decay-factor"]
         eta_min = 0.0 if decay_factor is None else lr_init * float(decay_factor)
-        total_steps = max(1, math.ceil(self.cfg.sample_volume / self.cfg.general["batch-size"]) - math.ceil(self.lr_warmup / self.cfg.general["batch-size"]))
+        total_steps = max(1, math.ceil(self.cfg.example_volume / self.cfg.general["batch-size"]) - math.ceil(self.lr_warmup / self.cfg.general["batch-size"]))
         self.lr_sched = CosineAnnealingLR(self.opt, T_max=total_steps, eta_min=eta_min)
 
     def _update_lr_warmup(self) -> float:
@@ -263,7 +263,7 @@ class TrainPipeline:
         if self.lr_warmup == 0 or self.lr_sched.last_epoch > 0:
             lr = self.opt.param_groups[0]["lr"]
         else:
-            frac = min(self.n_samps_seen / self.lr_warmup, 1.0)
+            frac = min(self.n_examps_seen / self.lr_warmup, 1.0)
             lr = self.lr_init_nom * frac
             # per-group bases so the logit scalars keep their lr-factor through warmup
             for pg, lr_base in zip(self.opt.param_groups, self.lr_sched.base_lrs):
@@ -307,7 +307,7 @@ class TrainPipeline:
 
     @rank0
     def _print_stop(self, idx_batch):
-        print(f"\nStop requested: checkpointed at {self.n_samps_seen:,} samples (batch {idx_batch + 1} of this "
+        print(f"\nStop requested: checkpointed at {self.n_examps_seen:,} examples (batch {idx_batch + 1} of this "
               f"pass); exiting unfinished -- the next launch resumes here.", flush=True)
 
     def _kill_verdict(self, eval_metrics):
@@ -400,7 +400,7 @@ class TrainPipeline:
                 for i in range(3):
                     tally[i] += cov[i]
         self.data.update_train_batch(
-            self.n_samps_seen,
+            self.n_examps_seen,
             lr=lr,
             loss_train=loss,
             loss_raw_train=loss_raw,
@@ -469,7 +469,7 @@ class TrainPipeline:
             eval_groups(self.cfg.reporting),
             header=header,
             banner_suffix=f"[{self.cfg.idx_trial}/{self.cfg.n_trials_total}] ({self.cfg.campaign}/{self.cfg.study}/{self.cfg.phase}/{self.cfg.dataset}/{self.cfg.arm}/{self.cfg.coord}/{self.cfg.idx_seed + 1})",
-            n_samps_seen=self.n_samps_seen,
+            n_examps_seen=self.n_examps_seen,
             time_eval=self.data.time_eval,
             time_eval_avg=self.time_tracker.mean("eval"),
         )
@@ -494,7 +494,7 @@ class TrainPipeline:
     def _checkpoint_writes(self, header, idx_batch, final, stop):
         if not stop:  # a stop's checkpoint follows no eval: nothing to record, log or plot
             if self.eval_enabled:
-                self.data.update_eval(self.n_samps_seen)
+                self.data.update_eval(self.n_examps_seen)
                 self._print_log_eval(header)
                 self._save_eval_data(ArtifactManager.dpath_gen(self._chkpt_gen))
             self._print_block_coverage(header)
@@ -503,16 +503,16 @@ class TrainPipeline:
         ArtifactManager.save_train_state(self, idx_batch, self._chkpt_gen)
         ArtifactManager.save_trial_state(self.data, self._chkpt_gen)
         if not stop and (final or self.cfg.reporting["plot-every"] == "chkpt"):
-            plot_metrics(self.data, ArtifactManager.dpath_trial, self.eval_pipe.nshot_bucket_names if self.eval_enabled else [], self.cfg.samps_per_epoch,
+            plot_metrics(self.data, ArtifactManager.dpath_trial, self.eval_pipe.nshot_bucket_names if self.eval_enabled else [], self.cfg.examps_per_epoch,
                          self.cfg.reporting["learning-curves"]["hpsm"], eval_groups(self.cfg.reporting),
                          load_learning_curves_config_dict()["dpi"])
 
     @rank0
     def _checkpoint_commit(self, mem):
-        ArtifactManager.commit_checkpoint(self._chkpt_gen, dist.get_world_size(), self.n_samps_seen)
+        ArtifactManager.commit_checkpoint(self._chkpt_gen, dist.get_world_size(), self.n_examps_seen)
         # the trial's and the study's metadata follow the commit: the progress trial_metadata.json records is
         # then always a committed checkpoint's, which ArtifactManager.set_paths holds a checkpoint-less trial dir to
-        ArtifactManager.save_metadata_trial(self.data, self.idx_epoch, self.time_tracker, self.n_samps_seen // self.cfg.samps_per_epoch, self.cfg.general["n-epochs"], self.cfg.general["n-chkpts"], self.n_samps_seen, mem, self._killed)
+        ArtifactManager.save_metadata_trial(self.data, self.idx_epoch, self.time_tracker, self.n_examps_seen // self.cfg.examps_per_epoch, self.cfg.general["n-epochs"], self.cfg.general["n-chkpts"], self.n_examps_seen, mem, self._killed)
         ArtifactManager.update_campaign_time()
         ArtifactManager.update_campaign_memory(mem)
 
@@ -599,7 +599,7 @@ class TrainPipeline:
 
             if self._resume_state is None:
                 mem = snapshot_memory(self.cfg.device)  # COLLECTIVE -- every rank must enter
-                ArtifactManager.save_metadata_trial(self.data, self.idx_epoch, self.time_tracker, self.n_samps_seen // self.cfg.samps_per_epoch, self.cfg.general["n-epochs"], self.cfg.general["n-chkpts"], self.n_samps_seen, mem, self._killed, init_flag=True)
+                ArtifactManager.save_metadata_trial(self.data, self.idx_epoch, self.time_tracker, self.n_examps_seen // self.cfg.examps_per_epoch, self.cfg.general["n-epochs"], self.cfg.general["n-chkpts"], self.n_examps_seen, mem, self._killed, init_flag=True)
                 if self.eval_enabled:
                     PrintLog.texts_eval(self.eval_pipe)
 
@@ -651,11 +651,11 @@ class TrainPipeline:
                     self._resume_state = None
 
             for _ in range(self.cfg.n_passes - self.idx_epoch):
-                # a resume can land past samps_stop (crash between the last checkpoint and process exit);
+                # a resume can land past examps_stop (crash between the last checkpoint and process exit);
                 # the in-loop stop checks sit after a batch trains, so guard here or the resumed trial
                 # trains one extra batch past its stop and re-saves the drifted state every attempt.
                 # Likewise a resume of a killed trial (crash after its kill checkpoint) must not train on.
-                if self._killed or self.n_samps_seen >= self.samps_stop:
+                if self._killed or self.n_examps_seen >= self.examps_stop:
                     break
                 self.timer_train.start()
                 self.idx_epoch += 1
@@ -703,7 +703,7 @@ class TrainPipeline:
                     imgs_sb = self.modelw.prep_imgs(imgs_sb)  # uint8 -> device, fp32, normalized
                     class_encs_sb = class_encs_sb.to(self.cfg.device, non_blocking=True)
                     B = imgs_sb.size(0) * dist.get_world_size()
-                    self.n_samps_seen += B
+                    self.n_examps_seen += B
 
                     lr = self._update_lr_warmup() if self.lr_warmup > 0 else self.opt.param_groups[0]["lr"]
 
@@ -731,7 +731,7 @@ class TrainPipeline:
                                    grad_norm_model, delta_norm_model, batch_stats, self.modelw.text_toks,
                                    self._batch_diag)
 
-                    if self.n_samps_seen >= self.lr_warmup:
+                    if self.n_examps_seen >= self.lr_warmup:
                         self.lr_sched.step()
 
                     with torch.no_grad():
@@ -744,16 +744,16 @@ class TrainPipeline:
                     self._record_train_batch(lr, loss, loss_raw, grad_norm_model, delta_norm_model, batch_stats,
                                              grad_sum_sim, logit_scalars)
 
-                    if self.n_samps_seen >= self.chkpt_thresh:
+                    if self.n_examps_seen >= self.chkpt_thresh:
                         pbar.clear()
                         self.timer_train.stop()
 
-                        while self.n_samps_seen >= self.chkpt_thresh:
+                        while self.n_examps_seen >= self.chkpt_thresh:
                             threshold_hit = self.chkpt_thresh
                             self.chkpt_thresh += self.cfg.chkpt_interval
 
                         # skip the last train-time eval+checkpoint (idx >= n_chkpts) -- the final
-                        # eval+checkpoint right below cover eval<n_chkpts> at sample_volume
+                        # eval+checkpoint right below cover eval<n_chkpts> at example_volume
                         if threshold_hit // self.cfg.chkpt_interval < self.cfg.general["n-chkpts"]:
                             # TRAIN-TIME EVAL
                             if self.eval_enabled:
@@ -792,7 +792,7 @@ class TrainPipeline:
                         self._print_stop(idx_batch)
                         raise TrialStopped
 
-                    if self._killed or self.n_samps_seen >= self.samps_stop:
+                    if self._killed or self.n_examps_seen >= self.examps_stop:
                         break
 
                 # EPOCH DONE
@@ -814,13 +814,13 @@ class TrainPipeline:
                     time_data_wait_ranks,
                     loss_mean.value(),
                     loss_raw_mean.value(),
-                    self.n_samps_seen,
+                    self.n_examps_seen,
                     epoch_first,
                     epoch_last,
                     self.cfg.general["n-epochs"],
                 )
 
-                if self._killed or self.n_samps_seen >= self.samps_stop:
+                if self._killed or self.n_examps_seen >= self.examps_stop:
                     break  # killed, or chkpt_stop reached mid-pass (trainval phase): no further passes
 
             # FINAL EVAL -- a killed trial's kill checkpoint was its final one: nothing left to evaluate or write
@@ -864,7 +864,7 @@ def _deliver_base_model(cfg, modelw, mem):
     data.save()
     ArtifactManager.save_metadata_trial(data, 0, TimeTracker(), 0, cfg.general["n-epochs"], cfg.general["n-chkpts"], 0, mem, False, init_flag=True,
                                         base_selected=True)
-    plot_metrics(data, ArtifactManager.dpath_trial, [], cfg.samps_per_epoch,
+    plot_metrics(data, ArtifactManager.dpath_trial, [], cfg.examps_per_epoch,
                  cfg.reporting["learning-curves"]["hpsm"], eval_groups(cfg.reporting), load_learning_curves_config_dict()["dpi"])
 
 def _stamp(msg):

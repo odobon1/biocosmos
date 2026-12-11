@@ -21,9 +21,9 @@ def _write_gen(dpath_chkpt, gen, fnames=FNAMES):
     return dpath_gen
 
 
-def _commit_gen(dpath_chkpt, gen, n_samps_seen=None):
+def _commit_gen(dpath_chkpt, gen, n_examps_seen=None):
     dpath_gen = _write_gen(dpath_chkpt, gen)
-    chkpt.commit(dpath_chkpt, gen, FNAMES, n_samps_seen=100 * gen if n_samps_seen is None else n_samps_seen)
+    chkpt.commit(dpath_chkpt, gen, FNAMES, n_examps_seen=100 * gen if n_examps_seen is None else n_examps_seen)
     return dpath_gen
 
 
@@ -49,7 +49,7 @@ def test_commit_publishes_the_generation_and_drops_the_last(tmp_path) -> None:
     assert _loaded(dpath_gen) == {fname: f"{fname}@2" for fname in FNAMES}
     assert [p.name for p in tmp_path.iterdir()] == ["gen-000002"]  # retention is bounded: one committed checkpoint
     manifest = json.loads((dpath_gen / "manifest.json").read_text())
-    assert manifest == {"gen": 2, "n_samps_seen": 200, "files": {fname: len(f"{fname}@2") for fname in FNAMES}}
+    assert manifest == {"gen": 2, "n_examps_seen": 200, "files": {fname: len(f"{fname}@2") for fname in FNAMES}}
 
 
 def test_interrupted_write_leaves_the_committed_checkpoint_as_the_resume_point(tmp_path) -> None:
@@ -87,7 +87,7 @@ def test_commit_refuses_a_generation_missing_a_rank(tmp_path) -> None:
     _write_gen(tmp_path, 2, fnames=["train_state.pt", "trial_state.pkl", "rng_state_rank0.pt"])
 
     with pytest.raises(FileNotFoundError):
-        chkpt.commit(tmp_path, 2, FNAMES, n_samps_seen=200)
+        chkpt.commit(tmp_path, 2, FNAMES, n_examps_seen=200)
 
     assert not (tmp_path / "gen-000002" / "manifest.json").exists()
     assert chkpt.resume_point(tmp_path) == (dpath_committed, 1)
@@ -120,7 +120,7 @@ def test_committed_generation_that_fails_its_manifest_is_reported_not_skipped(tm
     # older generation, no "no checkpoint" (which would restart the trial) -- and nothing is deleted
     dpath_gen = _commit_gen(tmp_path, 2)
     dpath_older = _write_gen(tmp_path, 1)  # an older, whole generation beside it (a commit never leaves one, but even so)
-    (dpath_older / "manifest.json").write_text(json.dumps({"gen": 1, "n_samps_seen": 100, "files": {}}))
+    (dpath_older / "manifest.json").write_text(json.dumps({"gen": 1, "n_examps_seen": 100, "files": {}}))
 
     (dpath_gen / "rng_state_rank1.pt").write_text("cut sh")
     with pytest.raises(chkpt.ChkptError, match="rng_state_rank1.pt"):
@@ -153,9 +153,9 @@ def test_unreadable_checkpoint_dir_is_an_error_not_an_absent_checkpoint(tmp_path
 def test_progress_is_the_committed_training_position(tmp_path) -> None:
     # the runner's retry loop counts an attempt as progress when the committed checkpoint moved FORWARD: a
     # checkpoint re-committed at the position it was at (a trial that keeps dying after its last one) is none
-    _commit_gen(tmp_path, 1, n_samps_seen=0)  # the base eval's checkpoint
+    _commit_gen(tmp_path, 1, n_examps_seen=0)  # the base eval's checkpoint
     assert chkpt.progress(tmp_path) == 0
-    _commit_gen(tmp_path, 2, n_samps_seen=4_096)
+    _commit_gen(tmp_path, 2, n_examps_seen=4_096)
     assert chkpt.progress(tmp_path) == 4_096
-    _commit_gen(tmp_path, 3, n_samps_seen=4_096)
+    _commit_gen(tmp_path, 3, n_examps_seen=4_096)
     assert chkpt.progress(tmp_path) == 4_096

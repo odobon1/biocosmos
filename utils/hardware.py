@@ -124,8 +124,8 @@ def read_cgroup_ram():
 # transient, target/weight tables, CUDA host allocs, and page-cache pressure
 _RAM_HEADROOM = 0.85
 
-def _img_bytes_per_sample(model_type):
-    """uint8 CHW bytes per image sample leaving a dataloader worker. Resolution comes from the
+def _img_bytes_per_example(model_type):
+    """uint8 CHW bytes per image example leaving a dataloader worker. Resolution comes from the
     model-type naming convention (models.py registries): a trailing -<res> marks non-224px types
     (e.g. clip-vitl14-336, siglip-vitb16-384); everything else is 224px."""
     m = re.search(r"-(\d{3})$", model_type)
@@ -144,7 +144,7 @@ def _auto_n_workers(n_cpus, n_gpus, ram_gib, batch_size, prefetch_factor, model_
     16 CPUs / 2 GPUs -> 7 workers/rank -> 14 workers + 2 main = 16, fully packed.)
 
     RAM bound: a worker's RSS ratchets to ~(2 + prefetch_factor) collated uint8 sub-batches
-    (samples accumulating for its next batch + the collate stack copy + its queued batches).
+    (examples accumulating for its next batch + the collate stack copy + its queued batches).
     TWO loaders' worker sets coexist in the worst window -- train-time evals fire inside the
     batch loop, spinning up a full eval loader (same n_workers, same sub-batch) while the
     persistent train workers still hold their queues -- and each rank's main process holds
@@ -156,7 +156,7 @@ def _auto_n_workers(n_cpus, n_gpus, ram_gib, batch_size, prefetch_factor, model_
     """
     n_workers_cpu = max(1, (n_cpus // n_gpus) - 2)
 
-    sb_bytes = -(-batch_size // n_gpus) * _img_bytes_per_sample(model_type)  # ceil-div: per-rank sub-batch bytes
+    sb_bytes = -(-batch_size // n_gpus) * _img_bytes_per_example(model_type)  # ceil-div: per-rank sub-batch bytes
     worker_bytes = (2 + prefetch_factor) * sb_bytes
     budget = ram_gib * 2**30 * _RAM_HEADROOM - n_gpus * 3 * sb_bytes
     n_workers_ram = max(1, int(budget // (n_gpus * 2 * worker_bytes)))  # x2: train + eval loaders overlap

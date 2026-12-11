@@ -702,13 +702,13 @@ def _trial_scales(dpath_trial):
     (trial_metadata.json's chkpt, update_chkpt_selection; a killed trial's sel is its own best, as its scores are)
     and at the last recorded batch. The series are stamped per batch BEFORE its step
     (TrainPipeline._logit_scalar_values), so a checkpoint reads as the batch that reached it -- its eval's
-    n_samps_seen is that batch's stamp (TrainPipeline.train) -- the value one optimizer step short of the
+    n_examps_seen is that batch's stamp (TrainPipeline.train) -- the value one optimizer step short of the
     checkpointed parameter, which is never recorded; checkpoint 0 (the base eval, no batch behind it) reads the
     first batch's, the parameter as initialized. The second pair, loss2's term's own scale, is recorded under
     separate logit scalars only (loss.logits.scalars.shared false; TrialData): an empty series reads as no readings, {}."""
     data = load_pickle(dpath_trial / "data_trial.pkl")
-    n_samps = np.asarray(data["epoch"]["n_samps_seen"])
-    idxs = {name: max(int(np.searchsorted(n_samps, data["eval"]["n_samps_seen"][k], side="right")) - 1, 0)
+    n_examps = np.asarray(data["epoch"]["n_examps_seen"])
+    idxs = {name: max(int(np.searchsorted(n_examps, data["eval"]["n_examps_seen"][k], side="right")) - 1, 0)
             for name, k in load_json(dpath_trial / "trial_metadata.json")["chkpt"].items()}
     return {key: {"init": series[0], "sel": series[idxs["sel"]], "best": series[idxs["best"]], "final": series[-1]}
             if series else {}
@@ -1355,7 +1355,7 @@ def _strip_blocks(strips, axes):
 def _coord_panels(dataset, arm, coords):
     """{coord: {trial_num: (x_train, data_epoch)}} over `coords`' completed trials on `dataset` -- study coord
     order, a coord with none absent: each trial's data_trial.pkl per-batch series under its epoch axis, rebuilt the
-    way the trial figures' is (n_samps_seen / samps_per_epoch), reading samps_per_epoch off the recorded artifacts
+    way the trial figures' is (n_examps_seen / examps_per_epoch), reading examps_per_epoch off the recorded artifacts
     -- coord_metadata.json's horizon -- rather than rebuilding a TrainConfig for it. What the strip figures and the
     logit-scale convergence plots draw (update_coord_strips, update_scale_convergence)."""
     panels = {}
@@ -1368,11 +1368,11 @@ def _coord_panels(dataset, arm, coords):
                 continue
             # read off the trial's own completion, not the coord dir: that exists from the moment a trial
             # launches, whereas coord_metadata.json is the subprocess's to write and a crash can precede it
-            samps_per_epoch = load_json(dpath_coord / "coord_metadata.json")["horizon"]["samps_per_epoch"]
+            examps_per_epoch = load_json(dpath_coord / "coord_metadata.json")["horizon"]["examps_per_epoch"]
             data_epoch = load_pickle(dpath_trial / "data_trial.pkl")["epoch"]
             # as plot_metrics builds it: each batch's metrics are measured on the pre-step model, so the
             # curve anchors at 0 and the last stamp is dropped
-            x_train = np.array([0.0, *(v / samps_per_epoch for v in data_epoch["n_samps_seen"][:-1])])
+            x_train = np.array([0.0, *(v / examps_per_epoch for v in data_epoch["n_examps_seen"][:-1])])
             panels.setdefault(coord, {})[dpath_trial.name] = (x_train, data_epoch)
     return panels
 
@@ -2165,11 +2165,11 @@ def plot_metrics(
     # train panels (loss / grad norm / lr) plot whenever train data is present (e.g. train_pt=trainval).
     has_eval = "scores" in data_eval
 
-    # tracked in samples under the hood; plotted in epoch units
-    x_eval = [v / epoch_size for v in data_eval["n_samps_seen"]]
-    # n_samps_seen is stamped post-batch, but each batch's metrics (loss, grads, stats, lr) are
+    # tracked in examples under the hood; plotted in epoch units
+    x_eval = [v / epoch_size for v in data_eval["n_examps_seen"]]
+    # n_examps_seen is stamped post-batch, but each batch's metrics (loss, grads, stats, lr) are
     # measured on the pre-step model -- stamp at batch start so the train curves anchor at 0
-    x_train = [0.0, *(v / epoch_size for v in data_epoch["n_samps_seen"][:-1])]
+    x_train = [0.0, *(v / epoch_size for v in data_epoch["n_examps_seen"][:-1])]
 
     # under learning_curves/: the five eval-score panels go to scores.png for the native group and to
     # secondary/scores_GROUP.png for each other eval group, and the evals' similarity / target diagnostics
@@ -2722,7 +2722,7 @@ def _resid_unvalidated(data_epoch):
 
 def _mark_unvalidated(ax, x_train, mask):
     """Hatch a panel's `mask` batches as unvalidated (_RESID_UNVALIDATED), one span per contiguous run, each
-    carried half a sample either way so a lone batch still shows. Only the first span is labelled, the
+    carried half an example either way so a lone batch still shows. Only the first span is labelled, the
     rest riding along out of the legend."""
     x = np.asarray(x_train, dtype=float)
     half = 0.5 * (x[-1] - x[0]) / max(1, len(x) - 1)

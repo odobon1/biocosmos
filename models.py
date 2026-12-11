@@ -696,7 +696,7 @@ class VLMWrapper(abc.ABC):
     def _text_toks(self, toks_sb: torch.Tensor) -> Dict[str, int]:
         """The train batch's text-token stats (text_toks.log's line; reporting.batch-diagnostics.text-toks),
         over the full global batch: this rank's sub-batch counts reduced across ranks, so every rank holds
-        the same dict. The UNK keys (n_unk_samps, batch_size, min_unk_toks, max_unk_toks) are a tokenizer
+        the same dict. The UNK keys (n_unk_examps, batch_size, min_unk_toks, max_unk_toks) are a tokenizer
         with an UNK token's alone -- under CLIP's they are neither computed nor carried."""
         n_toks, n_unk = text_tok_counts(self.tokenizer, toks_sb)
         extrema = torch.stack([-n_toks.min(), n_toks.max()])  # mins negated: one MAX reduce
@@ -710,8 +710,8 @@ class VLMWrapper(abc.ABC):
         extrema = extrema.tolist()
         text_toks = dict(min_toks=-extrema[0], max_toks=extrema[1], max_len=self.tokenizer.context_length)
         if n_unk is not None:
-            n_unk_samps, batch_size = counts.tolist()
-            text_toks.update(n_unk_samps=n_unk_samps, batch_size=batch_size, min_unk_toks=-extrema[2], max_unk_toks=extrema[3])
+            n_unk_examps, batch_size = counts.tolist()
+            text_toks.update(n_unk_examps=n_unk_examps, batch_size=batch_size, min_unk_toks=-extrema[2], max_unk_toks=extrema[3])
         return text_toks
 
     def _global_batch_loss(
@@ -957,7 +957,7 @@ class VLMWrapper(abc.ABC):
                 torch.autograd.backward(reps, grads)
 
         if self.world_size > 1:
-            # disjoint per-rank contributions (encoder grads by sample shard, logit scale/bias by band)
+            # disjoint per-rank contributions (encoder grads by example shard, logit scale/bias by band)
             # sum to the full-batch gradient -- plain sum, no /world_size. NCCL matches collectives by
             # issue order, so the p.grad-is-None pattern must be rank-identical: true while participation
             # is config-driven (freeze flags), broken (silent hang/corrupt) by any data-dependent module skip

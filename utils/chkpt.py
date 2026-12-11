@@ -58,16 +58,16 @@ def _committed(dpath_chkpt: Path) -> list[int]:
     gens = [int(m.group(1)) for name in _entries(dpath_chkpt) if (m := re.fullmatch(r"gen-(\d+)", name))]
     return sorted(gen for gen in gens if MANIFEST in os.listdir(dpath_gen(dpath_chkpt, gen)))
 
-def commit(dpath_chkpt: Path, gen: int, fnames: list[str], n_samps_seen: int) -> None:
+def commit(dpath_chkpt: Path, gen: int, fnames: list[str], n_examps_seen: int) -> None:
     """Publish generation `gen` as the trial's resume point, then delete everything else in `dpath_chkpt` (older
     generations, an abandoned half-written one). `fnames` are the files that make the
     generation up -- every one must already be on disk (a missing one raises: an incomplete generation is never
     published) -- and the manifest records each with its size, for resume_point to check them against. It also
-    carries the generation's `n_samps_seen`, the training position the runner's progress check reads (progress).
+    carries the generation's `n_examps_seen`, the training position the runner's progress check reads (progress).
     The trial's FRESH marker goes first (module docstring): once a generation is committed, it is never there.
     Called once every writer is done (train.TrainPipeline._checkpoint: after the barrier)."""
     dpath = dpath_gen(dpath_chkpt, gen)
-    manifest = {"gen": gen, "n_samps_seen": n_samps_seen,
+    manifest = {"gen": gen, "n_examps_seen": n_examps_seen,
                 "files": {fname: os.stat(dpath / fname).st_size for fname in fnames}}
     (dpath_chkpt / FRESH).unlink(missing_ok=True)
     save_json(manifest, dpath / MANIFEST)
@@ -96,7 +96,7 @@ def resume_point(dpath_chkpt: Path) -> tuple[Path, int] | None:
     return dpath, gens[-1]
 
 def progress(dpath_chkpt: Path) -> int:
-    """The training position (n_samps_seen) of the trial's newest committed generation, -1 with none. What the
+    """The training position (n_examps_seen) of the trial's newest committed generation, -1 with none. What the
     runner compares across a trial attempt to tell whether it got anywhere (campaign_runner._run_phase)."""
     gens = _committed(dpath_chkpt)
-    return load_json(dpath_gen(dpath_chkpt, gens[-1]) / MANIFEST)["n_samps_seen"] if gens else -1
+    return load_json(dpath_gen(dpath_chkpt, gens[-1]) / MANIFEST)["n_examps_seen"] if gens else -1

@@ -7,7 +7,7 @@ from utils.paths import paths
 
 def compute_rank_encs(dataset: str, cids: List[str]) -> List[List[int]]:
     """
-    Per-class taxonomy rank-encoding vectors (the `rank_encs` ImageTextDataset builds per sample) from the
+    Per-class taxonomy rank-encoding vectors (the `rank_encs` ImageTextDataset builds per example) from the
     dataset's class_data / rank_encs metadata; [K, R] for K class ids.
     """
     class_data = load_pickle(paths["metadata"][dataset] / "class_data.pkl")

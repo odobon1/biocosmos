@@ -26,7 +26,7 @@ def build_img_ptrs(rfpaths_all, class_data=None):
     classdir_to_cid = _build_classdir_to_cid(class_data)
 
     img_ptrs = defaultdict(dict)
-    rfpath_2_skey = {}
+    rfpath_2_ekey = {}
     cid_offsets = defaultdict(int)
 
     for rfpath in rfpaths_all:
@@ -35,10 +35,10 @@ def build_img_ptrs(rfpaths_all, class_data=None):
         class_name = _class_dir_to_common_name(class_dir)
 
         cid = classdir_to_cid[class_name]
-        samp_idx = cid_offsets[cid]
+        examp_idx = cid_offsets[cid]
         cid_offsets[cid] += 1
 
-        img_ptrs[cid][samp_idx] = rfpath
-        rfpath_2_skey[rfpath] = (cid, samp_idx)
+        img_ptrs[cid][examp_idx] = rfpath
+        rfpath_2_ekey[rfpath] = (cid, examp_idx)
 
-    return img_ptrs, rfpath_2_skey, sorted(img_ptrs.keys())
+    return img_ptrs, rfpath_2_ekey, sorted(img_ptrs.keys())

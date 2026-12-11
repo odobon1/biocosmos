@@ -421,7 +421,7 @@ def test_img_ptrs_keep_one_dorsal_image_per_specimen_record(tmp_path, monkeypatc
 
 def test_cids_are_the_species_with_an_image_in_the_dataset(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     # A species none of whose images make the dataset (all ventral, or too unsure to be dorsal) is not a class:
-    # as one, it would sit in class_data, the tree and rank_encs with no sample in any split.
+    # as one, it would sit in class_data, the tree and rank_encs with no example in any split.
     root = "/data/masks"
     rows = [
         (f"{root}/pieridae/colias_croceus/a_1.png", "a_1.png", "dorsal", 1.0, None, "s1"),

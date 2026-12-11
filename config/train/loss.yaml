@@ -79,7 +79,7 @@ wting:
     # retains the unweighted scale batch-by-batch rather than in expectation, at the cost of a
     # batch-composition-dependent normalizer); Inert iff (cls-imb.inv-freq-gamma: 0.0 and cls-imb.class-bal-beta: 0.0)
     # or (loss.unitless: true)
-  focal-gamma: 0.0  # [0.0, inf); Focal loss; Down-weights easy samples, larger gamma → stronger focus on hard cases;
+  focal-gamma: 0.0  # [0.0, inf); Focal loss; Down-weights easy examples, larger gamma → stronger focus on hard cases;
   # (0.0) Disable focal loss (FL --> CE iff gamma = 0.0); Recommended: 1-2 for InfoNCE, 2 for BCE; (<1.0 | >3.0) May be
   # unstable
   bce:  # BCE-specific weighting params; Inert iff (loss.crit: xnce)

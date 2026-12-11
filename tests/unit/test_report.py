@@ -163,7 +163,7 @@ def _write_trial_evals(dpath_trial, chkpt_scores, n_chkpts=None, killed=False, s
                 {"comp": {"map": {"all": map_v}, "acc": {"i2t": acc_v}}}))
     (dpath_trial / "trial_metadata.json").write_text(json.dumps(  # one epoch per checkpoint: the mean curves' epoch axis
         {"n_chkpts": n_chkpts, "killed": killed, "chkpt": {"sel": 0, "best": 0} if selected else {"sel": None, "best": None},
-         "progress": {"epoch": n_chkpts, "n_epochs": n_chkpts, "n_samps_seen": 100 * n_chkpts}}))
+         "progress": {"epoch": n_chkpts, "n_epochs": n_chkpts, "n_examps_seen": 100 * n_chkpts}}))
 
 
 def _trial_chkpt(dpath_trial):
@@ -240,7 +240,7 @@ def test_update_chkpt_selection_scores_every_group_at_natives_pick(tmp_path, mon
             _scores_file(dpath_chkpt, group_key).write_text(json.dumps(
                 {"comp": {"map": {"all": joint_v if group_key.startswith("joint") else native_v}}}))
     (dpath_trial / "trial_metadata.json").write_text(json.dumps({"n_chkpts": 2, "killed": False, "chkpt": {"sel": None, "best": None},
-                                                                  "progress": {"epoch": 2, "n_epochs": 2, "n_samps_seen": 200}}))
+                                                                  "progress": {"epoch": 2, "n_epochs": 2, "n_examps_seen": 200}}))
     (tmp_path / "coord_metadata.json").write_text(json.dumps({"n_crashes": {}, "sel_chkpt": {}}))
 
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
@@ -517,7 +517,7 @@ def _write_group_metrics(dpath_selected, scores_grp: dict, macro: dict | None = 
         "runtime": {"train": {"mean": "1.00"}, "eval": {"mean": "1.00"}, "trial": "1.00"},
         "memory": {"ram": "1.0/128.0 GB", "vram": "1.0/178.4 GB"},
         "killed": killed,
-        "progress": {"epoch": 2, "n_epochs": 2, "n_samps_seen": 200},  # the strips' epoch axis reads n_epochs
+        "progress": {"epoch": 2, "n_epochs": 2, "n_examps_seen": 200},  # the strips' epoch axis reads n_epochs
         "chkpt": {"sel": 1, "best": 1},  # the selection's indices, which the logit-scale tables read the series at
     }))
     # the strip figures and the logit-scale tables read every completed trial's recorded series, and every trial
@@ -525,17 +525,17 @@ def _write_group_metrics(dpath_selected, scores_grp: dict, macro: dict | None = 
     # bound trio, the base and final evals at 0 and the last batch. The strip tests (_write_strip_trial) and the
     # scale-table tests (_write_scale_series) write their own series under test
     save_pickle({"epoch": {
-        "n_samps_seen": [100, 200], "scale": [10.0, 10.0], "logit_scale": [2.3, 2.3], "scale2": [], "logit_scale2": [],
+        "n_examps_seen": [100, 200], "scale": [10.0, 10.0], "logit_scale": [2.3, 2.3], "scale2": [], "logit_scale2": [],
         **{f"{p}scale_req_{stat}": [] for p in ("", "log_") for stat in ("min", "mean", "max")},
         "sim_grad_entropy_pair_actual": [],
-    }, "eval": {"n_samps_seen": [0, 200]}}, dpath_trial / "data_trial.pkl")
+    }, "eval": {"n_examps_seen": [0, 200]}}, dpath_trial / "data_trial.pkl")
     fpath_meta_coord = dpath_coord / "coord_metadata.json"
     if not fpath_meta_coord.exists():
         # horizon: the coord's duration (utils.train.save_metadata_coord writes it for every coord); the
-        # strip figures read its samps_per_epoch for their epoch axis, and skip these trials, which have no eval/
+        # strip figures read its examps_per_epoch for their epoch axis, and skip these trials, which have no eval/
         fpath_meta_coord.write_text(json.dumps({
             "n_crashes": {"ram": 0, "vram": 0, "other": 0},
-            "horizon": {"n_samps": {"total": 200, "warmup": 0}, "n_steps": {"total": 2, "warmup": 0}, "samps_per_epoch": 100},
+            "horizon": {"n_examps": {"total": 200, "warmup": 0}, "n_steps": {"total": 2, "warmup": 0}, "examps_per_epoch": 100},
         }))
 
 
@@ -867,22 +867,22 @@ def _write_scale_series(dpath_trial, scale, scale2=()) -> None:
     log-scale counterpart the same values negated so the two tables are told apart; the fixture's evals (base at
     0, final at the last batch) and chkpt (sel = best = 1) then read init off scale[0] and the rest off scale[1].
     `scale2` is loss2's term's own scale under separate logit scalars, empty (unrecorded) otherwise."""
-    save_pickle({"epoch": {"n_samps_seen": [100, 200], "scale": list(scale), "logit_scale": [-v for v in scale],
+    save_pickle({"epoch": {"n_examps_seen": [100, 200], "scale": list(scale), "logit_scale": [-v for v in scale],
                            "scale2": list(scale2), "logit_scale2": [-v for v in scale2],
                            **{f"{p}scale_req_{stat}": [] for p in ("", "log_") for stat in ("min", "mean", "max")},
                            "sim_grad_entropy_pair_actual": []},
-                 "eval": {"n_samps_seen": [0, 200]}}, dpath_trial / "data_trial.pkl")
+                 "eval": {"n_examps_seen": [0, 200]}}, dpath_trial / "data_trial.pkl")
 
 
 def test_trial_scales_read_the_batch_that_reached_each_checkpoint(tmp_path) -> None:
     # the series are stamped per batch before its step, so a checkpoint reads as the batch that reached it (its
-    # eval's n_samps_seen is that batch's stamp): sel at checkpoint 1 (the batch stamped 100) reads that batch's
+    # eval's n_examps_seen is that batch's stamp): sel at checkpoint 1 (the batch stamped 100) reads that batch's
     # value; checkpoint 0, the base eval with no batch behind it, reads the first batch's (the parameter as
     # initialized); final the last recorded batch's. The second pair, unrecorded under shared logit scalars, reads
     # as no readings
-    save_pickle({"epoch": {"n_samps_seen": [50, 100, 150, 200], "scale": [10.0, 11.0, 12.0, 13.0],
+    save_pickle({"epoch": {"n_examps_seen": [50, 100, 150, 200], "scale": [10.0, 11.0, 12.0, 13.0],
                            "logit_scale": [2.0, 2.1, 2.2, 2.3], "scale2": [], "logit_scale2": []},
-                 "eval": {"n_samps_seen": [0, 100, 200]}}, tmp_path / "data_trial.pkl")
+                 "eval": {"n_examps_seen": [0, 100, 200]}}, tmp_path / "data_trial.pkl")
     (tmp_path / "trial_metadata.json").write_text(json.dumps({"chkpt": {"sel": 1, "best": 0}}))
     assert report._trial_scales(tmp_path) == {
         "scale": {"init": 10.0, "sel": 11.0, "best": 10.0, "final": 13.0},
@@ -1107,12 +1107,12 @@ def test_best_coord_curves_skip_trainval(tmp_path, monkeypatch) -> None:
     assert not (dpath_phase / "_dataset" / "cub" / "_arm" / "hp" / "arm_summary" / "best_coord").exists()
 
 
-def _write_strip_trial(dpath_phase, dataset, arm, coord, trial, scale, n_epochs=2, samps_per_epoch=100,
+def _write_strip_trial(dpath_phase, dataset, arm, coord, trial, scale, n_epochs=2, examps_per_epoch=100,
                        reqs=True, entropy=None, score="0.50") -> None:
     """A completed trial carrying what the strip figures read: its evals (so it reads as complete) and its
     selected-checkpoint native score file with `score` as its mAP composite All (the captions' score, the best
     coord's pick), the
-    samps_per_epoch the epoch axis is rebuilt from (coord_metadata.json's horizon), and a data_trial.pkl whose `scale` series is given, its logscale counterpart the same
+    examps_per_epoch the epoch axis is rebuilt from (coord_metadata.json's horizon), and a data_trial.pkl whose `scale` series is given, its logscale counterpart the same
     values negated so the two figures are told apart. reqs=False leaves the target-implied bound trio
     empty, as a BCE-family loss does. `entropy` is the pair-level (actual) similarity-gradient entropy
     series, left unrecorded (empty) when not given, as a trial without sim-grad-sums leaves it."""
@@ -1122,13 +1122,13 @@ def _write_strip_trial(dpath_phase, dataset, arm, coord, trial, scale, n_epochs=
     _scores_file(dpath_trial / "eval" / "sel", "native").write_text(json.dumps(_scores_grp(_comp(float(score)))))
     fpath_meta = dpath_trial / "trial_metadata.json"  # n_chkpts/killed/chkpt as _write_trial_evals recorded them
     fpath_meta.write_text(json.dumps({**json.loads(fpath_meta.read_text()),
-                                      "progress": {"epoch": n_epochs, "n_epochs": n_epochs, "n_samps_seen": n_epochs * samps_per_epoch}}))
+                                      "progress": {"epoch": n_epochs, "n_epochs": n_epochs, "n_examps_seen": n_epochs * examps_per_epoch}}))
     (dpath_coord / "coord_metadata.json").write_text(json.dumps(
-        {"n_crashes": {}, "horizon": {"samps_per_epoch": samps_per_epoch}}))
+        {"n_crashes": {}, "horizon": {"examps_per_epoch": examps_per_epoch}}))
     n = len(scale)
     req = {stat: [float(i) + off for i in range(n)] if reqs else [] for stat, off in (("min", 0.0), ("mean", 1.0), ("max", 2.0))}
     save_pickle({"epoch": {
-        "n_samps_seen": [(i + 1) * n_epochs * samps_per_epoch / n for i in range(n)],
+        "n_examps_seen": [(i + 1) * n_epochs * examps_per_epoch / n for i in range(n)],
         "scale": list(scale),
         "logit_scale": [-v for v in scale],
         **{f"scale_req_{stat}": vals for stat, vals in req.items()},
@@ -1289,7 +1289,7 @@ def test_update_coord_strips_leave_out_a_trial_still_to_aggregate(tmp_path, monk
 
 def test_update_coord_strips_rows_and_aggregation(tmp_path, monkeypatch) -> None:
     # a trial's figure draws that trial per coord, unbanded, over its bound trio, on an epoch axis rebuilt
-    # from the recorded sample volume / n_epochs; the agg one draws the mean over the coord's trials with a
+    # from the recorded example volume / n_epochs; the agg one draws the mean over the coord's trials with a
     # spread band on the scale line and no bound trio at all. A coord with no completed trial at a trial
     # number is left out of that trial's figure; the strips keep study coord order. Each strip's caption
     # score is its Native mAP composite All as the scores table prints it: the trial's own on a trial's
@@ -1317,7 +1317,7 @@ def test_update_coord_strips_rows_and_aggregation(tmp_path, monkeypatch) -> None
     assert [score for _, score, *_ in figures[("2", "scale")]] == ["90.00"]
     assert [score for _, score, *_ in figures[("agg", "scale")]] == [f"70.00 ± {np.std([50.0, 90.0], ddof=1):.2f}", "65.00"]
     _, _, x, (vals, spread), reqs = figures[("1", "scale")][0]
-    assert x == pytest.approx([0.0, 1.0])  # epochs: n_samps_seen / samps_per_epoch, anchored at 0
+    assert x == pytest.approx([0.0, 1.0])  # epochs: n_examps_seen / examps_per_epoch, anchored at 0
     assert vals == pytest.approx([10.0, 20.0]) and spread is None
     assert {stat: list(v) for stat, v in reqs.items()} == {"min": [0.0, 1.0], "mean": [1.0, 2.0], "max": [2.0, 3.0]}
     _, _, _, (vals, spread), reqs = figures[("agg", "scale")][0]

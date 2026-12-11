@@ -279,7 +279,7 @@ class TrainConfig:
     idx_trial: int | None = None  # 1-based position of this trial in the study launch order
     n_trials_total: int | None = None  # total planned trials in the study matrix
     chkpt_stop: int | None = None  # trainval phase: stop training once this checkpoint index (0..n_chkpts, the pick's
-    # refine-selected one) is reached instead of running to sample_volume; the LR schedule keeps its full horizon.
+    # refine-selected one) is reached instead of running to example_volume; the LR schedule keeps its full horizon.
     # Index 0 is the base eval (the pretrained model, a selection candidate like any other): the trial trains not at
     # all and delivers the base weights (train.py's _deliver_base_model)
 
@@ -325,25 +325,25 @@ class TrainConfig:
             self.chain_perms = math.ceil(chain_floor / size_train)  # E_chain_nom
         else:
             self.chain_perms = None
-        samps_pass_nom = size_train * (self.chain_perms or 1)  # X_chain_nom
-        if batch_size > samps_pass_nom:
+        examps_pass_nom = size_train * (self.chain_perms or 1)  # X_chain_nom
+        if batch_size > examps_pass_nom:
             raise ValueError(
-                f"general.batch-size {batch_size} exceeds epoch size {samps_pass_nom} "
+                f"general.batch-size {batch_size} exceeds epoch size {examps_pass_nom} "
                 f"(train set size {size_train} x {self.chain_perms or 1} chained permutations)"
             )
-        # samples a pass actually consumes, batch-aligned (X_chain): without chain-shuffle drop_last
+        # examples a pass actually consumes, batch-aligned (X_chain): without chain-shuffle drop_last
         # discards the remainder; with chain-shuffle a pass is a window of one continuous permutation
         # stream, so the remainder isn't dropped -- it leads the next pass (ChainShuffleDistributedSampler)
-        self.samps_per_pass = samps_pass_nom - samps_pass_nom % batch_size
-        # epochs' worth of samples credited per pass: E_chain
-        self.epochs_per_pass = math.ceil(self.samps_per_pass / size_train)
-        # samples per credited epoch: without chain-shuffle an epoch is one batch-truncated pass
-        # (dropped samples don't count toward duration, so n_epochs never bleeds into an extra pass);
+        self.examps_per_pass = examps_pass_nom - examps_pass_nom % batch_size
+        # epochs' worth of examples credited per pass: E_chain
+        self.epochs_per_pass = math.ceil(self.examps_per_pass / size_train)
+        # examples per credited epoch: without chain-shuffle an epoch is one batch-truncated pass
+        # (dropped examples don't count toward duration, so n_epochs never bleeds into an extra pass);
         # with chain-shuffle epochs stay nominal train-set permutations
-        self.samps_per_epoch = self.samps_per_pass if self.chain_perms is None else size_train
-        # epochs specify duration; everything downstream still drives on samples
-        self.sample_volume = n_epochs * self.samps_per_epoch
-        self.n_passes = math.ceil(self.sample_volume / self.samps_per_pass)
+        self.examps_per_epoch = self.examps_per_pass if self.chain_perms is None else size_train
+        # epochs specify duration; everything downstream still drives on examples
+        self.example_volume = n_epochs * self.examps_per_epoch
+        self.n_passes = math.ceil(self.example_volume / self.examps_per_pass)
 
         if n_chkpts <= 0:
             raise ValueError(f"general.n-chkpts must be greater than 0, got {n_chkpts}")
@@ -353,12 +353,12 @@ class TrainConfig:
             raise ValueError(f"general.n-chkpts ({n_chkpts}) and general.n-epochs ({n_epochs}) must divide one another, got neither")
         if self.chkpt_stop is not None and not 0 <= self.chkpt_stop <= n_chkpts:
             raise ValueError(f"chkpt-stop must be a checkpoint index in 0..general.n-chkpts ({n_chkpts}), got {self.chkpt_stop}")
-        # sample interval between checkpoint/eval thresholds; sample_volume is data-derived so it need
+        # example interval between checkpoint/eval thresholds; example_volume is data-derived so it need
         # not divide evenly -- the trainer skips the last mid-train threshold and the final eval covers
-        # it at sample_volume
-        self.chkpt_interval = self.sample_volume // n_chkpts
+        # it at example_volume
+        self.chkpt_interval = self.example_volume // n_chkpts
         if self.chkpt_interval == 0:
-            raise ValueError(f"general.n-chkpts ({n_chkpts}) exceeds sample_volume ({self.sample_volume})")
+            raise ValueError(f"general.n-chkpts ({n_chkpts}) exceeds example_volume ({self.example_volume})")
 
         for key, val in (
             ("lr.init", self.lr["init"]),
@@ -381,7 +381,7 @@ class TrainConfig:
         lr_warmup = self.lr["warmup"]
         if not 0.0 <= lr_warmup < 1.0:
             raise ValueError(
-                f"lr.warmup must be a fraction of sample_volume in [0.0, 1.0), got {lr_warmup}"
+                f"lr.warmup must be a fraction of example_volume in [0.0, 1.0), got {lr_warmup}"
             )
 
         if self.reporting["plot-every"] not in ("trial", "chkpt"):
@@ -1005,7 +1005,7 @@ class HardwareConfig:
     pin_memory: bool  # dataloader pinned host RAM for faster host -> GPU copies
     persistent_workers: dict  # {train: bool, eval: bool}; keep dataloader workers alive across epochs
     dataloader_timeout: int  # seconds a batch fetch may block before the DataLoader raises (0 = wait forever); a stuck fetch then crashes the trial -- retried from checkpoint -- instead of idling the GPUs until the cluster watchdog kills the job
-    use_img_cache: bool  # read images from the prebuilt pack (tools/build_img_cache.py), staged to node-local scratch, instead of per-sample files on the shared FS
+    use_img_cache: bool  # read images from the prebuilt pack (tools/build_img_cache.py), staged to node-local scratch, instead of per-example files on the shared FS
     eval: dict  # {map-chunk-size: {img2img, cross-modal}, tsne-chunk-log2: int} -- mAP sim-matrix chunking + t-SNE GPU-buffer tiling (buffer = 2^X fp32)
     ram_poll_interval: float  # seconds between cgroup RAM polls by the peak-RAM tracker (utils/hardware.py)
     pg_timeout: int  # NCCL PG watchdog timeout in seconds; passed to setup_ddp

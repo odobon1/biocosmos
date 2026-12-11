@@ -549,7 +549,7 @@ def test_phylo_same_cid_pinned_to_one():
     diagonal is exp(0) = 1.0; the synthetic matrix keeps it below so the overwrite is observable)."""
     vcv = _synthetic_vcv()
     assert vcv.targs[1, 1] < 1.0
-    targ_data_b = [{"cid": "c1"}, {"cid": "c1"}, {"cid": "c2"}]  # samples 0 and 1 share c1
+    targ_data_b = [{"cid": "c1"}, {"cid": "c1"}, {"cid": "c2"}]  # examples 0 and 1 share c1
     full = vcv.get_targs_batch(targ_data_b)
     assert full[0, 0] == 1.0 and full[0, 1] == 1.0 and full[1, 0] == 1.0  # same-cid -> 1.0
     assert full[0, 2] == pytest.approx(vcv.targs[1, 2])  # cross-species keeps the target value

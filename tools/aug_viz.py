@@ -1,6 +1,6 @@
 """
 Render stochastic training augmentations for a shuffled subset of the train split as one grid image:
-a column per sample -- the original image on top, whole and at its own aspect ratio, then a row per
+a column per example -- the original image on top, whole and at its own aspect ratio, then a row per
 augmentation of it.
 
 python -m tools.aug_viz

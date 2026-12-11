@@ -4,7 +4,7 @@ from preprocessing.leps.species_ids import load_imgs
 
 
 def build_img_ptrs(cids):
-    """cid -> {samp_idx: rfpath} over the dataset's images (species_ids.load_imgs)."""
+    """cid -> {examp_idx: rfpath} over the dataset's images (species_ids.load_imgs)."""
 
     img_ptrs = {cid: {} for cid in sorted(cids)}
     cid_set = set(cids)

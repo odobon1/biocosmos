@@ -2,9 +2,9 @@
 python -m tools.build_img_cache
 
 Pack each dataset's individual image files into one indexable blob per dataset, so training opens ONE file
-instead of one small file per sample. These datasets are 100k+ tiny images, and the loader does one
-`Image.open()` per sample per epoch (utils/data.py `__getitem__`); collapsing them into a single offset-indexed
-pack removes that per-sample filesystem overhead. This is a win on any filesystem (fewer inodes, less metadata
+instead of one small file per example. These datasets are 100k+ tiny images, and the loader does one
+`Image.open()` per example per epoch (utils/data.py `__getitem__`); collapsing them into a single offset-indexed
+pack removes that per-example filesystem overhead. This is a win on any filesystem (fewer inodes, less metadata
 traffic, better read locality, and one big file is trivially staged to node-local disk), and it is *critical* on
 shared parallel filesystems where per-file metadata ops dominate -- see CLUSTER NOTES for the HiPerGator case.
 
@@ -21,10 +21,10 @@ The pack is keyed by rfpath -- the path relative to paths["imgs"][dataset], the 
 uses (index_data[idx]["rfpath"]) -- and holds the images of the dataset's split: the `whole` partition of the
 split config/preprocessing/split_gen.yaml names, which every other partition and the `dev` split draw from.
 One pack so serves every partition/arm/coord/seed, and an image no split uses is not packed. REBUILD AFTER
-REGENERATING A SPLIT: a sample the pack lacks is a training-time KeyError. Random access by rfpath is preserved,
+REGENERATING A SPLIT: an example the pack lacks is a training-time KeyError. Random access by rfpath is preserved,
 so the existing map-style global shuffle (EpochEncodingDistributedSampler + torch.randperm) keeps working
 unchanged once reads are pointed at the pack. Source images are never modified. A build is slow -- it reads
-every small source file once (the per-sample cost we are amortizing away) -- and is metadata/IO-bound.
+every small source file once (the per-example cost we are amortizing away) -- and is metadata/IO-bound.
 
 EVERY RUN STARTS FROM SCRATCH: an existing img cache dir is deleted whole -- every dataset's pack, those of
 datasets not in DATASETS included -- before anything is packed, so a run leaves exactly the packs of DATASETS.
@@ -34,7 +34,7 @@ Do NOT run this while jobs are training from the packs: a job that already stage
 pair the new pack.bin with an already-loaded old index -- misaligned offsets, loud decode errors). Rebuild
 between studies.
 
-Reading a sample later (this is what utils/data.py does when hw.use-img-cache is enabled, after staging the
+Reading an example later (this is what utils/data.py does when hw.use-img-cache is enabled, after staging the
 pack to node-local scratch -- see stage_img_cache in utils/data.py; os.pread rather than an mmap so pack
 pages never enter process RSS, which SLURM's proc-summed accounting would double-count across workers):
     import io, os, pickle
@@ -48,7 +48,7 @@ pages never enter process RSS, which SLURM's proc-summed accounting would double
 CLUSTER NOTES (HiPerGator today; what to check when re-running on PACE or elsewhere)
 --------------------------------------------------------------------------------------------------------------
 Why packing matters most on HiPerGator: the source images are stored Data-on-MDT (a small file's bytes live on
-the metadata server, not the data servers) on a SINGLE MDT, so every per-sample read is a metadata-server RPC
+the metadata server, not the data servers) on a SINGLE MDT, so every per-example read is a metadata-server RPC
 and 100k+/epoch all hit one server -- the dominant cause of the variable per-epoch wall-clock. One packed file
 collapses that to a handful of RPCs. As an added Lustre-only optimization, ensure_striped_dir() runs
 `lfs setstripe -c STRIPE_COUNT -S STRIPE_SIZE` on the cache dir so the big pack spreads across OSTs instead of
@@ -156,13 +156,13 @@ def pack_dataset(dataset: str, split_name: str, rfpaths: list) -> None:
     verify_pack(dataset)
 
 
-def verify_pack(dataset: str, n_samples: int = 6) -> None:
-    """Sanity check: mmap the pack and decode a spread of samples looked up through the index."""
+def verify_pack(dataset: str, n_examples: int = 6) -> None:
+    """Sanity check: mmap the pack and decode a spread of examples looked up through the index."""
     out_dir = IMG_CACHE_DIR / dataset
     with open(out_dir / "index.pkl", "rb") as f:
         index = pickle.load(f)
     keys = list(index)
-    idxs = sorted({0, len(keys) - 1, *[(len(keys) * k) // (n_samples + 1) for k in range(1, n_samples + 1)]})
+    idxs = sorted({0, len(keys) - 1, *[(len(keys) * k) // (n_examples + 1) for k in range(1, n_examples + 1)]})
     with open(out_dir / "pack.bin", "rb") as f:
         mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
         try:
@@ -171,7 +171,7 @@ def verify_pack(dataset: str, n_samples: int = 6) -> None:
                 Image.open(io.BytesIO(mm[off:off + ln])).load()   # force full decode
         finally:
             mm.close()
-    print(f"[{dataset}] verified {len(idxs)} samples decode OK")
+    print(f"[{dataset}] verified {len(idxs)} examples decode OK")
 
 
 def main() -> None:

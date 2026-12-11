@@ -58,107 +58,107 @@ def build_penult_2_cids(cids, cid_2_penult):
     return penult_2_cids
 
 def strat_sample_partition(
-    n_classes: int,
+    n_strata: int,
     n_draws: int,
-    n_insts_2_classes: Dict[int, List[str]],
-    class_2_insts: Dict[str, List[str | Tuple[str, int]]],
-    insts: Set[str | Tuple[str, int]],
+    n_units_2_strata: Dict[int, List[str]],
+    stratum_2_units: Dict[str, List[str | Tuple[str, int]]],
+    units: Set[str | Tuple[str, int]],
     seed: int = None,
 ) -> Tuple[
     Set[str | Tuple[str, int]],
     Set[str | Tuple[str, int]],
 ]:
 
-    def compute_class_hits(n_draws, n_classes):
-        class_hits = [n_draws // n_classes] * n_classes
-        plus_ones = n_draws % n_classes
+    def compute_stratum_hits(n_draws, n_strata):
+        stratum_hits = [n_draws // n_strata] * n_strata
+        plus_ones = n_draws % n_strata
         for i in range(plus_ones):
-            class_hits[i] += 1
-        return class_hits
+            stratum_hits[i] += 1
+        return stratum_hits
 
     rng = random.Random(seed)
 
-    insts_rem = copy.deepcopy(insts)
-    insts_eval = []
+    units_rem = copy.deepcopy(units)
+    units_eval = []
 
-    n_insts_rem = len(insts_rem)
-    n_classes_rem = n_classes
+    n_units_rem = len(units_rem)
+    n_strata_rem = n_strata
     n_draws_rem = n_draws
 
-    max_count_bucket = max(n_insts_2_classes.keys()) if len(n_insts_2_classes) > 0 else 0
+    max_count_bucket = max(n_units_2_strata.keys()) if len(n_units_2_strata) > 0 else 0
     i = 0
     while True:
         i += 1
-        classes_i = list(n_insts_2_classes[i])
-        if classes_i:
-            n_classes_i = len(classes_i)
-            n_instances_i = n_classes_i * i
-            n_draws_i = round(n_instances_i * n_draws_rem / n_insts_rem)
+        strata_i = list(n_units_2_strata[i])
+        if strata_i:
+            n_strata_i = len(strata_i)
+            n_units_i = n_strata_i * i
+            n_draws_i = round(n_units_i * n_draws_rem / n_units_rem)
 
-            rng.shuffle(classes_i)
-            class_hits = compute_class_hits(n_draws_i, n_classes_i)
+            rng.shuffle(strata_i)
+            stratum_hits = compute_stratum_hits(n_draws_i, n_strata_i)
 
-            for idx, k in enumerate(class_hits):
-                c = classes_i[idx]
-                inst_hits = rng.sample(class_2_insts[c], k)
-                insts_eval += inst_hits
+            for idx, k in enumerate(stratum_hits):
+                stratum = strata_i[idx]
+                unit_hits = rng.sample(stratum_2_units[stratum], k)
+                units_eval += unit_hits
 
-            n_insts_rem -= n_instances_i
-            n_classes_rem -= n_classes_i
+            n_units_rem -= n_units_i
+            n_strata_rem -= n_strata_i
             n_draws_rem -= n_draws_i
 
-        # bucket size at which proportional drawing yields exactly 1 instance per class
+        # bucket size at which proportional drawing yields exactly 1 unit per stratum
         # phase 1 exit threshold uses same live ratio as draw calculation
-        if i >= (n_insts_rem / n_draws_rem) - 1 and (n_draws_rem >= n_classes_rem or n_classes_rem == 0):
+        if i >= (n_units_rem / n_draws_rem) - 1 and (n_draws_rem >= n_strata_rem or n_strata_rem == 0):
             break
 
         if i >= max_count_bucket:
             break
 
-    if n_draws_rem > 0 and n_classes_rem > 0:
-        classes_rem = []
-        insts_counts_rem = []
+    if n_draws_rem > 0 and n_strata_rem > 0:
+        strata_rem = []
+        units_counts_rem = []
 
-        for count in sorted(list(n_insts_2_classes.keys())):
+        for count in sorted(list(n_units_2_strata.keys())):
             if count <= i:
                 continue
 
-            classes = n_insts_2_classes[count]
-            for c in classes:
-                classes_rem += [c] * count
-                insts_c = class_2_insts[c]
-                for inst in insts_c:
-                    insts_counts_rem += [(inst, count)]
+            strata = n_units_2_strata[count]
+            for stratum in strata:
+                strata_rem += [stratum] * count
+                units_stratum = stratum_2_units[stratum]
+                for unit in units_stratum:
+                    units_counts_rem += [(unit, count)]
 
-        _, insts_counts_strat2 = train_test_split(
-            insts_counts_rem,
-            stratify=classes_rem,
+        _, units_counts_strat2 = train_test_split(
+            units_counts_rem,
+            stratify=strata_rem,
             test_size=n_draws_rem,
             shuffle=True,
             random_state=seed,
         )
 
-        insts_counts_strat2.sort(key=lambda x: (x[1], x[0]))
-        insts_strat2, _ = zip(*insts_counts_strat2)
-        insts_eval += insts_strat2
+        units_counts_strat2.sort(key=lambda x: (x[1], x[0]))
+        units_strat2, _ = zip(*units_counts_strat2)
+        units_eval += units_strat2
 
-    insts_pt = set(insts_eval)
-    insts_rem -= insts_pt
+    units_pt = set(units_eval)
+    units_rem -= units_pt
 
-    return insts_pt, insts_rem
+    return units_pt, units_rem
 
 def strat_sample_partition_ood(
-    skeys_pool: Set[Tuple[str, int]],
+    ekeys_pool: Set[Tuple[str, int]],
     cid_2_penult: Dict[str, str],
     n_cids_all: int,
-    n_samps_all: int,
+    n_examps_all: int,
     ood_tol_flag: bool,
 ):
     """
     Pick exactly round(n_cids_all * pct_partition) classes for OOD-val,
     stratified by penultimate class.
     """
-    cid2sidxs_pool = build_cid2sidxs(skeys_pool)
+    cid2sidxs_pool = build_cid2sidxs(ekeys_pool)
     cids_pool = set(cid2sidxs_pool.keys())
     n_cids_pt = round(n_cids_all * GenSplitDataManager.cfg.pct_partition)
 
@@ -166,9 +166,9 @@ def strat_sample_partition_ood(
     for cid in sorted(cids_pool):
         penult_2_cids[cid_2_penult[cid]].append(cid)
 
-    n_insts_2_classes_penult_lvl = defaultdict(list)
+    n_units_2_strata_penult_lvl = defaultdict(list)
     for penult, cids in penult_2_cids.items():
-        n_insts_2_classes_penult_lvl[len(cids)].append(penult)
+        n_units_2_strata_penult_lvl[len(cids)].append(penult)
 
     sample_once_more = True
     i = 0
@@ -178,41 +178,41 @@ def strat_sample_partition_ood(
             print(f"Warning: {i / 1_000}k seeds searched and no OOD partition found satisfying pct-ood-tol={GenSplitDataManager.cfg.pct_ood_tol}")
         
         cids_pt, cids_rem = strat_sample_partition(
-            n_classes=len(penult_2_cids),
+            n_strata=len(penult_2_cids),
             n_draws=n_cids_pt,
-            n_insts_2_classes=n_insts_2_classes_penult_lvl,
-            class_2_insts=penult_2_cids,
-            insts=set(cids_pool),
+            n_units_2_strata=n_units_2_strata_penult_lvl,
+            stratum_2_units=penult_2_cids,
+            units=set(cids_pool),
             seed=GenSplitDataManager.cfg.seed + i,
         )
 
-        skeys_pt = {
+        ekeys_pt = {
             (cid, sidx)
             for cid in cids_pt
             for sidx in cid2sidxs_pool[cid]
         }
-        pct_samps_pt = len(skeys_pt) / n_samps_all
-        close_enough = abs(pct_samps_pt - GenSplitDataManager.cfg.pct_partition) <= GenSplitDataManager.cfg.pct_ood_tol
+        pct_examps_pt = len(ekeys_pt) / n_examps_all
+        close_enough = abs(pct_examps_pt - GenSplitDataManager.cfg.pct_partition) <= GenSplitDataManager.cfg.pct_ood_tol
         if close_enough or not ood_tol_flag:
             sample_once_more = False
 
-    skeys_rem = {
+    ekeys_rem = {
         (cid, sidx)
         for cid in cids_rem
         for sidx in cid2sidxs_pool[cid]
     }
 
-    return skeys_pt, skeys_rem
+    return ekeys_pt, ekeys_rem
 
 def strat_sample_partition_id(
-    skeys_pool: Set[Tuple[str, int]], 
-    n_samps_all: int,
+    ekeys_pool: Set[Tuple[str, int]], 
+    n_examps_all: int,
 ) -> Tuple[
     Set[Tuple[str, int]],
     Set[Tuple[str, int]],
 ]:
 
-    cid2sidxs_pool = build_cid2sidxs(skeys_pool)
+    cid2sidxs_pool = build_cid2sidxs(ekeys_pool)
     cids_pool = set(cid2sidxs_pool.keys())
 
     cids_pool_singles = {
@@ -222,43 +222,43 @@ def strat_sample_partition_id(
     }
     cids_pool_multis = cids_pool - cids_pool_singles
 
-    skeys_pool_multis = {
+    ekeys_pool_multis = {
         (cid, sidx)
         for cid in cids_pool_multis
         for sidx in cid2sidxs_pool[cid]
     }
 
-    n_samps_pt = round(n_samps_all * GenSplitDataManager.cfg.pct_partition)
+    n_examps_pt = round(n_examps_all * GenSplitDataManager.cfg.pct_partition)
 
-    n_insts_2_classes_leaf_lvl = defaultdict(list)
-    cid_2_skeys_pool_multis = defaultdict(list)
+    n_units_2_strata_leaf_lvl = defaultdict(list)
+    cid_2_ekeys_pool_multis = defaultdict(list)
 
     for cid in sorted(cids_pool_multis):
-        skeys_pool_multis_cid = [(cid, sidx) for sidx in sorted(cid2sidxs_pool[cid])]
-        cid_2_skeys_pool_multis[cid] = skeys_pool_multis_cid
-        n_insts_2_classes_leaf_lvl[len(skeys_pool_multis_cid)].append(cid)
+        ekeys_pool_multis_cid = [(cid, sidx) for sidx in sorted(cid2sidxs_pool[cid])]
+        cid_2_ekeys_pool_multis[cid] = ekeys_pool_multis_cid
+        n_units_2_strata_leaf_lvl[len(ekeys_pool_multis_cid)].append(cid)
 
-    skeys_pt, skeys_pool_multis = strat_sample_partition(
-        n_classes=len(cids_pool_multis),
-        n_draws=n_samps_pt,
-        n_insts_2_classes=n_insts_2_classes_leaf_lvl,
-        class_2_insts=cid_2_skeys_pool_multis,
-        insts=skeys_pool_multis,
+    ekeys_pt, ekeys_pool_multis = strat_sample_partition(
+        n_strata=len(cids_pool_multis),
+        n_draws=n_examps_pt,
+        n_units_2_strata=n_units_2_strata_leaf_lvl,
+        stratum_2_units=cid_2_ekeys_pool_multis,
+        units=ekeys_pool_multis,
         seed=GenSplitDataManager.cfg.seed,
     )
 
-    skeys_singles = {
+    ekeys_singles = {
         (cid, cid2sidxs_pool[cid][0])
         for cid in sorted(cids_pool_singles)
     }
-    skeys_pool = skeys_pool_multis | skeys_singles
+    ekeys_pool = ekeys_pool_multis | ekeys_singles
 
-    return skeys_pt, skeys_pool
+    return ekeys_pt, ekeys_pool
 
 def strat_sample_ood_id(
-    skeys_pool: Set[Tuple[str, int]],
+    ekeys_pool: Set[Tuple[str, int]],
     n_cids_all: int,
-    n_samps_all: int,
+    n_examps_all: int,
     cid_2_penult: Dict[str, str],
     ood_tol_flag: bool = True,
 ) -> Tuple[
@@ -266,51 +266,51 @@ def strat_sample_ood_id(
     Set[Tuple[str, int]],
     Set[Tuple[str, int]],
 ]:
-    skeys_pt_ood, skeys_pool = strat_sample_partition_ood(
-        skeys_pool,
+    ekeys_pt_ood, ekeys_pool = strat_sample_partition_ood(
+        ekeys_pool,
         cid_2_penult,
         n_cids_all,
-        n_samps_all,
+        n_examps_all,
         ood_tol_flag,
     )
-    skeys_pt_id, skeys_pool = strat_sample_partition_id(
-        skeys_pool, 
-        n_samps_all, 
+    ekeys_pt_id, ekeys_pool = strat_sample_partition_id(
+        ekeys_pool, 
+        n_examps_all, 
     )
-    return skeys_pt_ood, skeys_pt_id, skeys_pool
+    return ekeys_pt_ood, ekeys_pt_id, ekeys_pool
 
-def build_cid2sidxs(skeys: Set[Tuple[str, int]]) -> Dict[str, List[int]]:
+def build_cid2sidxs(ekeys: Set[Tuple[str, int]]) -> Dict[str, List[int]]:
     cid2sidxs = defaultdict(list)
-    for cid, samp_idx in sorted(skeys):
-        cid2sidxs[cid].append(samp_idx)
+    for cid, examp_idx in sorted(ekeys):
+        cid2sidxs[cid].append(examp_idx)
     return cid2sidxs
 
-def add_trainval(skeys_pts):
-    skeys_pts["trainval"] = skeys_pts["train"] | skeys_pts["val_id"] | skeys_pts["val_ood"]
+def add_trainval(ekeys_pts):
+    ekeys_pts["trainval"] = ekeys_pts["train"] | ekeys_pts["val_id"] | ekeys_pts["val_ood"]
 
-def build_nshot(skeys_pts, cfg=None):
+def build_nshot(ekeys_pts, cfg=None):
 
     if cfg is None:
         cfg = GenSplitDataManager.cfg
 
-    cid2sidxs_trainval = build_cid2sidxs(skeys_pts["trainval"])
-    cid2sidxs_test_id = build_cid2sidxs(skeys_pts["test_id"])
+    cid2sidxs_trainval = build_cid2sidxs(ekeys_pts["trainval"])
+    cid2sidxs_test_id = build_cid2sidxs(ekeys_pts["test_id"])
 
     n_shot_tracker = []
     for _ in range(len(cfg.nst_names)):
         n_shot_tracker.append({"train/val": set(), "trainval/test": set()})
 
     for cid in sorted(cid2sidxs_trainval):
-        n_skeys_train = 0
+        n_ekeys_train = 0
         in_val_id = False
         for sidx in cid2sidxs_trainval[cid]:
-            if (cid, sidx) in skeys_pts["train"]:
-                n_skeys_train += 1
-            elif (cid, sidx) in skeys_pts["val_id"]:
+            if (cid, sidx) in ekeys_pts["train"]:
+                n_ekeys_train += 1
+            elif (cid, sidx) in ekeys_pts["val_id"]:
                 in_val_id = True
 
         if in_val_id:
-            idx_val_id_bucket = bisect.bisect_left(cfg.nst_seps, n_skeys_train)
+            idx_val_id_bucket = bisect.bisect_left(cfg.nst_seps, n_ekeys_train)
             n_shot_tracker[idx_val_id_bucket]["train/val"].add(cid)
 
         if cid in cid2sidxs_test_id:
@@ -327,8 +327,8 @@ def build_nshot(skeys_pts, cfg=None):
 
     return nshot
 
-def build_global_cid2enc(skeys_pts):
-    all_cids = sorted({cid for skeys in skeys_pts.values() for cid, _ in skeys})
+def build_global_cid2enc(ekeys_pts):
+    all_cids = sorted({cid for ekeys in ekeys_pts.values() for cid, _ in ekeys})
     global_cid2enc = {cid: enc for enc, cid in enumerate(all_cids)}
     return global_cid2enc
 
@@ -342,43 +342,43 @@ def build_class_counts_by_partition(data_indexes, n_classes):
         results[pt_name] = counts
     return results
 
-def build_skey2meta(
-    skeys_pts,
+def build_ekey2meta(
+    ekeys_pts,
     img_ptrs, 
 ) -> Dict[Tuple[str, int], Optional[Dict[str, Optional[str]]]]:
-    skeys_all = {skey for pt in ("train", "val_id", "val_ood", "test_id", "test_ood") for skey in skeys_pts[pt]}
+    ekeys_all = {ekey for pt in ("train", "val_id", "val_ood", "test_id", "test_ood") for ekey in ekeys_pts[pt]}
     if GenSplitDataManager.dataset == "leps":
         df = pd.read_csv(paths["csv"][GenSplitDataManager.dataset]["imgs"])
         lookup = df.set_index("mask_name")["sex"]
         result = {}
-        for skey in skeys_all:
-            cid, samp_idx = skey
-            fname = img_ptrs[cid][samp_idx].split("/")[-1]
+        for ekey in ekeys_all:
+            cid, examp_idx = ekey
+            fname = img_ptrs[cid][examp_idx].split("/")[-1]
             sex = lookup.get(fname)
-            result[(cid, samp_idx)] = {
+            result[(cid, examp_idx)] = {
                 "sex": None if pd.isna(sex) else sex,
             }
     else:
-        result = {skey: None for skey in skeys_all}
+        result = {ekey: None for ekey in ekeys_all}
     return result
 
 def build_data_indexes(
-    skeys_pts,
+    ekeys_pts,
     img_ptrs,
     cid2enc,
-    skey2meta: Dict[Tuple[str, int], Optional[Dict[str, Optional[str]]]],
+    ekey2meta: Dict[Tuple[str, int], Optional[Dict[str, Optional[str]]]],
 ):
 
     def build_partition_index(partition):
         data_index = []
 
-        for skey in sorted(skeys_pts[partition]):
-            cid, samp_idx = skey
+        for ekey in sorted(ekeys_pts[partition]):
+            cid, examp_idx = ekey
             data_index.append(
                 {
                     "class_enc": cid2enc[cid],
-                    "rfpath": img_ptrs[cid][samp_idx],
-                    "meta": skey2meta[skey],
+                    "rfpath": img_ptrs[cid][examp_idx],
+                    "meta": ekey2meta[ekey],
                 }
             )
         return data_index
@@ -453,11 +453,11 @@ def compute_norm_stats(data_indexes: Dict[str, Any]) -> Dict[str, Dict[str, Tupl
             norm_stats[pt] = {"mean": tuple(mean.tolist()), "std": tuple(std.tolist())}
     return norm_stats
 
-def build_dev_skeys_partitions(skeys_pts):
+def build_dev_ekeys_partitions(ekeys_pts):
     size_dev = GenSplitDataManager.cfg.size_dev
     return {
-        pt: set(sorted(skeys_partition)[:size_dev])
-        for pt, skeys_partition in skeys_pts.items()
+        pt: set(sorted(ekeys_partition)[:size_dev])
+        for pt, ekeys_partition in ekeys_pts.items()
     }
 
 def save_split(data_indexes, enc2cid, nshot, class_counts, norm_stats, dpath_split) -> None:
@@ -531,7 +531,7 @@ def plot_split_distribution(
 
 def gen_strat_sampling_dist_plots_ood(
     penult_2_cids: Dict[str, List[str]],
-    skeys_pts: Dict[str, Set[Tuple[str, int]]],
+    ekeys_pts: Dict[str, Set[Tuple[str, int]]],
     marker_width_log: float,
 ) -> None:
     """
@@ -548,14 +548,14 @@ def gen_strat_sampling_dist_plots_ood(
     Args:
         penult_2_cids: Mapping from penultimate-level group name to its
             list of class IDs.
-        skeys_pts: Dict with partition keys mapping to sets of sample 
+        ekeys_pts: Dict with partition keys mapping to sets of example 
             keys for each partition.
         marker_width_log: Width of the log-scale plot's tick markers.
     """
 
-    cids_train = {cid for cid, _ in skeys_pts["train"]}
-    cids_val_ood = {cid for cid, _ in skeys_pts["val_ood"]}
-    cids_test_ood = {cid for cid, _ in skeys_pts["test_ood"]}
+    cids_train = {cid for cid, _ in ekeys_pts["train"]}
+    cids_val_ood = {cid for cid, _ in ekeys_pts["val_ood"]}
+    cids_test_ood = {cid for cid, _ in ekeys_pts["test_ood"]}
 
     penult_tups = [
         (
@@ -582,7 +582,7 @@ def gen_strat_sampling_dist_plots_ood(
         data,
         labels_data,
         colors,
-        title=f"{dataset_name} - OOD Partition Distributions",
+        title=f"{dataset_name} - OOD Set Distributions",
         x_label=x_label,
         y_label=y_label,
         fpath=GenSplitDataManager.dpath_figs / "ood_strat_sampling_dist.png",
@@ -592,7 +592,7 @@ def gen_strat_sampling_dist_plots_ood(
         data,
         labels_data,
         colors,
-        title=f"{dataset_name} - OOD Partition Distributions (Log-Scale)",
+        title=f"{dataset_name} - OOD Set Distributions (Log-Scale)",
         x_label=x_label,
         y_label=y_label,
         fpath=GenSplitDataManager.dpath_figs / "ood_strat_sampling_dist_log.png",
@@ -608,7 +608,7 @@ def gen_strat_sampling_dist_plots_ood(
         data,
         labels_data,
         colors,
-        title=f"{dataset_name} - OOD Partition Distributions (Log-Scale + Smoothed)",
+        title=f"{dataset_name} - OOD Set Distributions (Log-Scale + Smoothed)",
         x_label=x_label,
         y_label=y_label,
         fpath=GenSplitDataManager.dpath_figs / "ood_strat_sampling_dist_log_smooth.png",
@@ -617,15 +617,15 @@ def gen_strat_sampling_dist_plots_ood(
     )
 
 def gen_strat_sampling_dist_plots_id(
-    cid_2_n_samps: Dict[str, int],
-    skeys_pts: Dict[str, Set[Tuple[str, int]]],
+    cid_2_n_examps: Dict[str, int],
+    ekeys_pts: Dict[str, Set[Tuple[str, int]]],
     marker_width_log: float,
 ) -> None:
     """
     Generate ID class-distribution plots and save to disk.
 
-    For each ID class with multiple samples, counts how many of its samples fall
-    into train, ID-val, and ID-test. Classes are sorted by total sample count
+    For each ID class with multiple examples, counts how many of its examples fall
+    into train, ID-val, and ID-test. Classes are sorted by total example count
     (descending). Three plots are saved:
 
     - `id_strat_sampling_dist.png`: linear-scale line plot.
@@ -633,42 +633,42 @@ def gen_strat_sampling_dist_plots_id(
     - `id_strat_sampling_dist_log_smooth.png`: log-scale line plot with EMA smoothing.
     
     Args:
-        cid_2_n_samps: Mapping from class ID to total sample count.
-        skeys_pts: Dict with partition keys mapping to sets of sample 
+        cid_2_n_examps: Mapping from class ID to total example count.
+        ekeys_pts: Dict with partition keys mapping to sets of example 
             keys for each partition.
         dpath_figs: Directory where plot files are written.
         marker_width_log: Width of the log-scale plot's tick markers.
     """
 
-    cids_train = {cid for cid, _ in skeys_pts["train"]}
-    skeys_id = skeys_pts["train"] | skeys_pts["val_id"] | skeys_pts["test_id"]
-    # skeys that are in train/id-val/id-test with cids in train
-    skeys_multis = {(cid, samp_key) for cid, samp_key in skeys_id if cid_2_n_samps[cid] > 1 and cid in cids_train}
-    cid2sidxs_multis = build_cid2sidxs(skeys_multis)
+    cids_train = {cid for cid, _ in ekeys_pts["train"]}
+    ekeys_id = ekeys_pts["train"] | ekeys_pts["val_id"] | ekeys_pts["test_id"]
+    # ekeys that are in train/id-val/id-test with cids in train
+    ekeys_multis = {(cid, examp_key) for cid, examp_key in ekeys_id if cid_2_n_examps[cid] > 1 and cid in cids_train}
+    cid2sidxs_multis = build_cid2sidxs(ekeys_multis)
 
-    n_skeys_cids = []
+    n_ekeys_cids = []
     for cid in cid2sidxs_multis:
-        n_skeys_all_cid = cid_2_n_samps[cid]
-        n_skeys_train_cid, n_skeys_val_id_cid, n_skeys_test_id_cid = 0, 0, 0
+        n_ekeys_all_cid = cid_2_n_examps[cid]
+        n_ekeys_train_cid, n_ekeys_val_id_cid, n_ekeys_test_id_cid = 0, 0, 0
         for sidx in cid2sidxs_multis[cid]:
-            if (cid, sidx) in skeys_pts["train"]:
-                n_skeys_train_cid += 1
-            elif (cid, sidx) in skeys_pts["val_id"]:
-                n_skeys_val_id_cid += 1
-            elif (cid, sidx) in skeys_pts["test_id"]:
-                n_skeys_test_id_cid += 1
+            if (cid, sidx) in ekeys_pts["train"]:
+                n_ekeys_train_cid += 1
+            elif (cid, sidx) in ekeys_pts["val_id"]:
+                n_ekeys_val_id_cid += 1
+            elif (cid, sidx) in ekeys_pts["test_id"]:
+                n_ekeys_test_id_cid += 1
 
-        n_skeys_cids.append((cid, n_skeys_all_cid, n_skeys_train_cid, n_skeys_val_id_cid, n_skeys_test_id_cid))
+        n_ekeys_cids.append((cid, n_ekeys_all_cid, n_ekeys_train_cid, n_ekeys_val_id_cid, n_ekeys_test_id_cid))
 
-    n_skeys_cids.sort(key=lambda t: (t[1], t[0]), reverse=True)
-    _, n_skeys_all, n_skeys_train, n_skeys_val_id, n_skeys_test_id = zip(*n_skeys_cids)
-    n_skeys_eval_id = tuple(a + b for a, b in zip(n_skeys_val_id, n_skeys_test_id))
+    n_ekeys_cids.sort(key=lambda t: (t[1], t[0]), reverse=True)
+    _, n_ekeys_all, n_ekeys_train, n_ekeys_val_id, n_ekeys_test_id = zip(*n_ekeys_cids)
+    n_ekeys_eval_id = tuple(a + b for a, b in zip(n_ekeys_val_id, n_ekeys_test_id))
 
-    data = [n_skeys_all, n_skeys_train, n_skeys_eval_id, n_skeys_val_id, n_skeys_test_id]
+    data = [n_ekeys_all, n_ekeys_train, n_ekeys_eval_id, n_ekeys_val_id, n_ekeys_test_id]
     colors = ["crimson", "darkorange", "teal", "steelblue", "mediumpurple"]
     labels_data = ["Total", "Train", "ID Eval", "ID Val", "ID Test"]
     x_label = "Sorted Classes"
-    y_label = "Num. Samples"
+    y_label = "Num. Examples"
 
     dataset_name = DATASET_ALIAS2NAME[GenSplitDataManager.dataset]
 
@@ -676,7 +676,7 @@ def gen_strat_sampling_dist_plots_id(
         data,
         labels_data,
         colors,
-        title=f"{dataset_name} - ID Partition Distributions",
+        title=f"{dataset_name} - ID Set Distributions",
         x_label=x_label,
         y_label=y_label,
         fpath=GenSplitDataManager.dpath_figs / "id_strat_sampling_dist.png",
@@ -686,7 +686,7 @@ def gen_strat_sampling_dist_plots_id(
         data,
         labels_data,
         colors,
-        title=f"{dataset_name} - ID Partition Distributions (Log-Scale)",
+        title=f"{dataset_name} - ID Set Distributions (Log-Scale)",
         x_label=x_label,
         y_label=y_label,
         fpath=GenSplitDataManager.dpath_figs / "id_strat_sampling_dist_log.png",
@@ -702,7 +702,7 @@ def gen_strat_sampling_dist_plots_id(
         data,
         labels_data,
         colors,
-        title=f"{dataset_name} - ID Partition Distributions (Log-Scale + Smoothed)",
+        title=f"{dataset_name} - ID Set Distributions (Log-Scale + Smoothed)",
         x_label=x_label,
         y_label=y_label,
         fpath=GenSplitDataManager.dpath_figs / "id_strat_sampling_dist_log_smooth.png",
@@ -712,16 +712,16 @@ def gen_strat_sampling_dist_plots_id(
 
 def generate_n_shot_table(
     nshot, 
-    skeys_pts, 
+    ekeys_pts, 
     col_widths=[0.30, 0.20], 
     fontsize_title=8, 
     fontsize=5,
 ) -> None:
     cid_2_n_val_id = defaultdict(int)
-    for cid, _ in skeys_pts["val_id"]:
+    for cid, _ in ekeys_pts["val_id"]:
         cid_2_n_val_id[cid] += 1
     cid_2_n_test_id = defaultdict(int)
-    for cid, _ in skeys_pts["test_id"]:
+    for cid, _ in ekeys_pts["test_id"]:
         cid_2_n_test_id[cid] += 1
 
     n_shot_col_names = list(nshot["names"])
@@ -733,14 +733,14 @@ def generate_n_shot_table(
         cids_test_id = nshot["buckets"]["trainval/test"][name]
 
         n_classes_val = len(cids_val_id)
-        num_samps_val = sum(cid_2_n_val_id[cid] for cid in cids_val_id)
-        row_values_val.append(f"{num_samps_val:,} ({n_classes_val:,})")
+        num_examps_val = sum(cid_2_n_val_id[cid] for cid in cids_val_id)
+        row_values_val.append(f"{num_examps_val:,} ({n_classes_val:,})")
 
         n_classes_test = len(cids_test_id)
-        num_samps_test = sum(cid_2_n_test_id[cid] for cid in cids_test_id)
-        row_values_test.append(f"{num_samps_test:,} ({n_classes_test:,})")
+        num_examps_test = sum(cid_2_n_test_id[cid] for cid in cids_test_id)
+        row_values_test.append(f"{num_examps_test:,} ({n_classes_test:,})")
 
-    labels_cols = ["Partitions (Train / Eval)"] + n_shot_col_names
+    labels_cols = ["Sets (Train / Eval)"] + n_shot_col_names
     data = [row_values_val, row_values_test]
 
     _, ax = plt.subplots(figsize=(5, 2))
@@ -768,7 +768,7 @@ def generate_n_shot_table(
 
     dataset_name = DATASET_ALIAS2NAME[GenSplitDataManager.dataset]
     plt.title(
-        f"{dataset_name} - n-shot Bucket Sample (Class) Counts",
+        f"{dataset_name} - n-shot Bucket Example (Class) Counts",
         fontsize=fontsize_title, 
         fontweight="bold", 
         y=0.70,
@@ -776,19 +776,19 @@ def generate_n_shot_table(
     plt.savefig(GenSplitDataManager.dpath_figs / "summary_nshot.png", dpi=300, bbox_inches="tight")
     plt.close()
 
-def count_unique_cids_from_skeys(skeys) -> int:
-    return len({cid for cid, _ in skeys})
+def count_unique_cids_from_ekeys(ekeys) -> int:
+    return len({cid for cid, _ in ekeys})
 
-def count_total_samples_disjoint_partitions(skeys_pts) -> int:
+def count_total_examples_disjoint_partitions(ekeys_pts) -> int:
     return len(
-        skeys_pts["train"]
-        | skeys_pts["val_id"]
-        | skeys_pts["test_id"]
-        | skeys_pts["val_ood"]
-        | skeys_pts["test_ood"]
+        ekeys_pts["train"]
+        | ekeys_pts["val_id"]
+        | ekeys_pts["test_id"]
+        | ekeys_pts["val_ood"]
+        | ekeys_pts["test_ood"]
     )
 
-def render_partition_summary_table(
+def render_set_summary_table(
     labels_cols,
     data,
     title,
@@ -819,11 +819,11 @@ def render_partition_summary_table(
         tbl.scale(*scale)
 
     plt.title(title, fontweight="bold", pad=pad)
-    plt.savefig(GenSplitDataManager.dpath_figs / "summary_partitions.png", dpi=dpi, bbox_inches="tight")
+    plt.savefig(GenSplitDataManager.dpath_figs / "summary_sets.png", dpi=dpi, bbox_inches="tight")
     plt.close()
 
-def generate_partition_summary_table(
-    skeys_pts,
+def generate_set_summary_table(
+    ekeys_pts,
     n_cids_total,
     title,
     labels_cols=None,
@@ -834,9 +834,9 @@ def generate_partition_summary_table(
     scale=None,
 ) -> None:
     if labels_cols is None:
-        labels_cols = ["Partition", "Num. Classes", "Num. Samples"]
+        labels_cols = ["Set", "Num. Classes", "Num. Examples"]
 
-    n_samps_total = count_total_samples_disjoint_partitions(skeys_pts)
+    n_examps_total = count_total_examples_disjoint_partitions(ekeys_pts)
     row_specs = [
         ("Train", "train"),
         ("TrainVal", "trainval"),
@@ -848,16 +848,16 @@ def generate_partition_summary_table(
 
     data = []
     for row_name, partition in row_specs:
-        skeys_partition = skeys_pts[partition]
-        n_cids_partition = count_unique_cids_from_skeys(skeys_partition)
-        n_samps_partition = len(skeys_partition)
+        ekeys_partition = ekeys_pts[partition]
+        n_cids_partition = count_unique_cids_from_ekeys(ekeys_partition)
+        n_examps_partition = len(ekeys_partition)
         data.append([
             row_name,
             f"{n_cids_partition:,} ({n_cids_partition / n_cids_total:.2%})",
-            f"{n_samps_partition:,} ({n_samps_partition / n_samps_total:.2%})",
+            f"{n_examps_partition:,} ({n_examps_partition / n_examps_total:.2%})",
         ])
 
-    render_partition_summary_table(
+    render_set_summary_table(
         labels_cols=labels_cols,
         data=data,
         title=title,
@@ -870,27 +870,27 @@ def generate_partition_summary_table(
 
 def generate_splits(
     cids,
-    skeys_pts,
-    skeys_pts_dev,
+    ekeys_pts,
+    ekeys_pts_dev,
     img_ptrs,
     penult_2_cids,
-    cid_2_n_samps,
+    cid_2_n_examps,
 ) -> None:
 
     # N-SHOT TRACKING
 
     print("Constructing n-shot tracking structures...")
-    nshot = build_nshot(skeys_pts)
+    nshot = build_nshot(ekeys_pts)
     print("n-shot tracking complete!")
 
     # GENERATE DATA INDEXES
 
     print("Generating data indexes...")
-    cid2enc = build_global_cid2enc(skeys_pts)
+    cid2enc = build_global_cid2enc(ekeys_pts)
     enc2cid = {enc: cid for cid, enc in cid2enc.items()}
-    skey2meta = build_skey2meta(skeys_pts, img_ptrs)
-    data_indexes = build_data_indexes(skeys_pts, img_ptrs, cid2enc, skey2meta)
-    data_indexes_dev = build_data_indexes(skeys_pts_dev, img_ptrs, cid2enc, skey2meta)
+    ekey2meta = build_ekey2meta(ekeys_pts, img_ptrs)
+    data_indexes = build_data_indexes(ekeys_pts, img_ptrs, cid2enc, ekey2meta)
+    data_indexes_dev = build_data_indexes(ekeys_pts_dev, img_ptrs, cid2enc, ekey2meta)
     print("Data indexes complete!")
 
     # CLASS COUNTS
@@ -926,7 +926,7 @@ def generate_splits(
     )
     print("Splits saved!")
 
-    generate_figures(cids, skeys_pts, penult_2_cids, cid_2_n_samps, nshot)
+    generate_figures(cids, ekeys_pts, penult_2_cids, cid_2_n_examps, nshot)
 
     # SPLIT GENERATION COMPLETE
 
@@ -934,16 +934,16 @@ def generate_splits(
 
 def generate_figures(
     cids,
-    skeys_pts,
+    ekeys_pts,
     penult_2_cids,
-    cid_2_n_samps,
+    cid_2_n_examps,
     nshot,
 ) -> None:
     """
     Draw the full split's figures into `GenSplitDataManager.dpath_figs`, replacing whatever the directory held.
 
-    The figures take only per-class sample counts off `skeys_pts` -- how many of a class's samples each
-    partition holds -- never a sample's index, so tools/regen_split_figs.py redraws them from a saved split.
+    The figures take only per-class example counts off `ekeys_pts` -- how many of a class's examples each
+    partition holds -- never an example's index, so tools/regen_split_figs.py redraws them from a saved split.
     Their render settings are the dataset's in config/render/split_figs.yaml, read at each call.
     """
 
@@ -960,7 +960,7 @@ def generate_figures(
     print("Generating OOD stratified sampling distribution plots...")
     gen_strat_sampling_dist_plots_ood(
         penult_2_cids,
-        skeys_pts,
+        ekeys_pts,
         cfg_figs["log"]["ood"]["marker-width"],
     )
     print("OOD stratified sampling distribution plots complete!")
@@ -969,25 +969,25 @@ def generate_figures(
 
     print("Generating ID stratified sampling distribution plots...")
     gen_strat_sampling_dist_plots_id(
-        cid_2_n_samps,
-        skeys_pts,
+        cid_2_n_examps,
+        ekeys_pts,
         cfg_figs["log"]["id"]["marker-width"],
     )
     print("ID stratified sampling distribution plots complete!")
 
-    # PARTITION SUMMARY TABLE
+    # SET SUMMARY TABLE
 
-    print("Generating partition summary table...")
+    print("Generating set summary table...")
     dataset_name = DATASET_ALIAS2NAME[GenSplitDataManager.dataset]
-    generate_partition_summary_table(
-        skeys_pts=skeys_pts,
+    generate_set_summary_table(
+        ekeys_pts=ekeys_pts,
         n_cids_total=len(cids),
-        title=f"{dataset_name} Partitions",
+        title=f"{dataset_name} Sets",
     )
-    print("Partition summary table complete!")
+    print("Set summary table complete!")
 
     # N-SHOT BUCKET SUMMARY TABLE
 
     print("Generating n-shot bucket summary table...")
-    generate_n_shot_table(nshot, skeys_pts)
+    generate_n_shot_table(nshot, ekeys_pts)
     print("n-shot tracking table complete!")

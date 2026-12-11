@@ -7,7 +7,7 @@ CURRENT utils/report.py plotting code and config/render/learning_curves.yaml set
 styling/layout edits take effect for an
 already-run study. Each trial's config is rebuilt exactly as on the study launch path (its study's frozen
 study_baseline_config.json snapshot + the coord's overrides.json, arm + coord overrides merged, against the SLURM alloc
-recorded in phase_metadata.json rather than a live one -- so no SLURM job is needed) to recover samps_per_epoch
+recorded in phase_metadata.json rather than a live one -- so no SLURM job is needed) to recover examps_per_epoch
 (the plots' epoch axis) and the split whose n-shot bucket names label the n-shot panels. Trials without a
 data_trial.pkl (never checkpointed) are skipped; a tqdm bar per phase tracks the rest. Each complete arm's arm_summary/best_coord/ mirror (screen/ and refine/) is
 re-copied from the re-rendered originals, so it never lags them.
@@ -82,7 +82,7 @@ def regen_learning_curves(camp_name, study_name):
                 if cfg.split["train-pt"] != "trainval"
                 else []
             )
-            plot_metrics(data_tracker, dpath_trial, nshot_bucket_names, cfg.samps_per_epoch,
+            plot_metrics(data_tracker, dpath_trial, nshot_bucket_names, cfg.examps_per_epoch,
                          cfg.reporting["learning-curves"]["hpsm"], eval_groups(cfg.reporting), dpi)
         # each arm's arm_summary/best_coord/ mirror is a copy of curves just re-rendered: re-copy it rather than leave
         # it on the old renders

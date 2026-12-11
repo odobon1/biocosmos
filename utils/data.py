@@ -267,40 +267,40 @@ class ChainShuffleDistributedSampler(DistributedSampler):
     """DistributedSampler for train sets smaller than cfg.general["chain-floor"]: batches are cut from ONE
     continuous stream of independently shuffled permutations of the dataset, decoupling epoch
     length (and max batch size) from dataset size. Epoch e yields the stream window
-    [e * samps_per_pass, (e + 1) * samps_per_pass), so the permutation tail that doesn't fit one
+    [e * examps_per_pass, (e + 1) * examps_per_pass), so the permutation tail that doesn't fit one
     epoch's batch-aligned window isn't dropped -- it leads the next epoch's window (when
     batch_size > len(dataset), whole permutations' worth can wrap). Every aligned block of
-    len(dataset) consecutive stream samples covers the dataset exactly once. Yields
+    len(dataset) consecutive stream examples covers the dataset exactly once. Yields
     stream-encoded indexes (idx_perm * len(dataset) + raw_idx) so ImageTextDataset derives a
     distinct augmentation seed for each copy of an item."""
 
-    def __init__(self, dataset, samps_per_pass, seed=0, num_replicas=None, rank=None):
+    def __init__(self, dataset, examps_per_pass, seed=0, num_replicas=None, rank=None):
         super().__init__(dataset, num_replicas=num_replicas, rank=rank, shuffle=True, seed=seed, drop_last=True)
-        # strided rank slicing needs equal per-rank counts; holds since samps_per_pass is a
+        # strided rank slicing needs equal per-rank counts; holds since examps_per_pass is a
         # multiple of batch_size, itself a multiple of world_size
-        assert samps_per_pass % self.num_replicas == 0
-        self.samps_per_pass = samps_per_pass
+        assert examps_per_pass % self.num_replicas == 0
+        self.examps_per_pass = examps_per_pass
 
     def __iter__(self):
         n = len(self.dataset)
-        start = self.epoch * self.samps_per_pass
+        start = self.epoch * self.examps_per_pass
         perms = []
-        for idx_perm in range(start // n, (start + self.samps_per_pass - 1) // n + 1):
+        for idx_perm in range(start // n, (start + self.examps_per_pass - 1) // n + 1):
             g = torch.Generator()
             g.manual_seed(self.seed + idx_perm)
             perms.append(torch.randperm(n, generator=g) + idx_perm * n)
-        window = torch.cat(perms)[start % n:start % n + self.samps_per_pass]
+        window = torch.cat(perms)[start % n:start % n + self.examps_per_pass]
         return iter(window[self.rank::self.num_replicas].tolist())
 
     def __len__(self) -> int:
-        return self.samps_per_pass // self.num_replicas
+        return self.examps_per_pass // self.num_replicas
 
 class ExactDistributedSampler(Sampler[int]):
     """
     Distributed sampler that assigns each dataset index to exactly one rank.
 
     Unlike torch's DistributedSampler(drop_last=False), this sampler does not pad
-    to make every rank see the same number of samples.
+    to make every rank see the same number of examples.
     """
 
     def __init__(
@@ -431,7 +431,7 @@ class ImageTextDataset(Dataset):
             # pages ever entering process RSS.
             self._cache_file = None
 
-        self.n_samples = len(self.index_data)
+        self.n_examples = len(self.index_data)
 
         self.class_data = load_pickle(paths["metadata"][self.dataset] / "class_data.pkl")
         self.rank_encs = load_pickle(paths["metadata"][self.dataset] / "rank_encs.pkl")
@@ -449,14 +449,14 @@ class ImageTextDataset(Dataset):
             )
 
     def __len__(self):
-        return self.n_samples
+        return self.n_examples
     
     def __getitem__(self, encoded_idx):
         """
         Get processed image tensor, class encoding, and generated text.
-        encoded_idx --> sample (preprocessed image, class encoding, text)
+        encoded_idx --> example (preprocessed image, class encoding, text)
 
-        encoded_idx encodes both the epoch and the item: encoded_idx = epoch * n_samples + raw_idx.
+        encoded_idx encodes both the epoch and the item: encoded_idx = epoch * n_examples + raw_idx.
         This allows augmentation to be seeded per (epoch, item) without passing epoch explicitly
         to workers, which is needed for cross-session reproducibility with persistent workers.
 
@@ -464,14 +464,14 @@ class ImageTextDataset(Dataset):
         processing batch N.
 
         Args:
-        - encoded_idx --- [int] --- Epoch-encoded sample index
+        - encoded_idx --- [int] --- Epoch-encoded example index
 
         Returns:
         - [torch.Tensor]
         - [int]
         - [str]
         """
-        idx = encoded_idx % self.n_samples
+        idx = encoded_idx % self.n_examples
 
         class_enc = self.index_data[idx]["class_enc"]
         cid = self.enc2cid[class_enc]
@@ -594,7 +594,7 @@ def spawn_dataloader(
                         3. prefetch_factor (int) ~ How many batches each worker 
                         will load in advance; Higher prefetch_factor increases throughput, higher RAM cost; Only 
                         takes effect when n_workers > 0
-    - shuffle --------- Whether to shuffle samples between cycles
+    - shuffle --------- Whether to shuffle examples between cycles
     - drop_last ------- Whether to drop partial batch at the end of epoch (only need this arg for train)
     - img_pp ---------- The image preprocessor          
     """
@@ -610,7 +610,7 @@ def spawn_dataloader(
     elif shuffle and config.chain_perms:
         sampler = ChainShuffleDistributedSampler(
             dataset,
-            samps_per_pass=config.samps_per_pass,
+            examps_per_pass=config.examps_per_pass,
             seed=shuffle_seed(config.seed),
         )
     else:

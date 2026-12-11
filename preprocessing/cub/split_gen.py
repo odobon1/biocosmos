@@ -7,7 +7,7 @@ import numpy as np
 
 from preprocessing.common.split_gen import (
     GenSplitDataManager,
-    build_dev_skeys_partitions,
+    build_dev_ekeys_partitions,
     build_penult_2_cids,
     add_trainval,
     strat_sample_ood_id,
@@ -39,29 +39,29 @@ def build_splits() -> None:
     rfpaths_test_id = rfpaths_all[idxs_test_id]
     rfpaths_test_ood = rfpaths_all[idxs_test_ood]
 
-    img_ptrs, rfpath_2_skey, _ = build_img_ptrs(rfpaths_all)
+    img_ptrs, rfpath_2_ekey, _ = build_img_ptrs(rfpaths_all)
     
-    cid_2_n_samps = {cid: len(img_ptrs[cid]) for cid in cids}
+    cid_2_n_examps = {cid: len(img_ptrs[cid]) for cid in cids}
 
     n_cids_all = len(cids)
-    n_samps_all = sum(cid_2_n_samps.values())
+    n_examps_all = sum(cid_2_n_examps.values())
 
     cid_2_penult = {cid: GenSplitDataManager.class_data[cid]["genus"] for cid in cids}
     penult_2_cids = build_penult_2_cids(cids, cid_2_penult)
 
     # TEST PARTITIONS
 
-    skeys_pool = {rfpath_2_skey[rfpath] for rfpath in rfpaths_pool}  # trainval skeys
-    skeys_test_id = {rfpath_2_skey[rfpath] for rfpath in rfpaths_test_id}
-    skeys_test_ood = {rfpath_2_skey[rfpath] for rfpath in rfpaths_test_ood}
+    ekeys_pool = {rfpath_2_ekey[rfpath] for rfpath in rfpaths_pool}  # trainval ekeys
+    ekeys_test_id = {rfpath_2_ekey[rfpath] for rfpath in rfpaths_test_id}
+    ekeys_test_ood = {rfpath_2_ekey[rfpath] for rfpath in rfpaths_test_ood}
 
     # VALIDATION PARTITIONS
 
     print("Constructing OOD + ID validation partitions...")
-    skeys_val_ood, skeys_val_id, skeys_train = strat_sample_ood_id(
-        skeys_pool,
+    ekeys_val_ood, ekeys_val_id, ekeys_train = strat_sample_ood_id(
+        ekeys_pool,
         n_cids_all,
-        n_samps_all,
+        n_examps_all,
         cid_2_penult,
         ood_tol_flag=False,
     )
@@ -69,25 +69,25 @@ def build_splits() -> None:
 
     #############################################################################
 
-    # PARTITION SKEYS (SAMPLE-KEYS)
+    # PARTITION EKEYS (EXAMPLE-KEYS)
 
-    skeys_pts = {
-        "train": skeys_train,
-        "val_id": skeys_val_id,
-        "test_id": skeys_test_id,
-        "val_ood": skeys_val_ood,
-        "test_ood": skeys_test_ood,
+    ekeys_pts = {
+        "train": ekeys_train,
+        "val_id": ekeys_val_id,
+        "test_id": ekeys_test_id,
+        "val_ood": ekeys_val_ood,
+        "test_ood": ekeys_test_ood,
     }
-    add_trainval(skeys_pts)
-    skeys_pts_dev = build_dev_skeys_partitions(skeys_pts)
+    add_trainval(ekeys_pts)
+    ekeys_pts_dev = build_dev_ekeys_partitions(ekeys_pts)
 
     generate_splits(
         cids,
-        skeys_pts,
-        skeys_pts_dev,
+        ekeys_pts,
+        ekeys_pts_dev,
         img_ptrs,
         penult_2_cids,
-        cid_2_n_samps,
+        cid_2_n_examps,
     )
 
 def main():

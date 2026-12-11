@@ -172,7 +172,7 @@ def test_an_attempt_that_advanced_before_it_died_with_its_session_is_no_strike(s
     sandbox.wait_for(f"ready.{job_a}")
     dpath_gen = _dpath_trial(sandbox, SP) / "chkpts" / "in_progress" / "gen-000001"  # the running attempt commits
     dpath_gen.mkdir(parents=True)
-    (dpath_gen / "manifest.tmp").write_text(json.dumps({"gen": 1, "n_samps_seen": 100, "files": {}}))
+    (dpath_gen / "manifest.tmp").write_text(json.dumps({"gen": 1, "n_examps_seen": 100, "files": {}}))
     os.replace(dpath_gen / "manifest.tmp", dpath_gen / "manifest.json")
     deadline = time.time() + 60
     while (state := queue.read_state(pool, SP))["progress"] != 100:  # A's heartbeat verifies the commit

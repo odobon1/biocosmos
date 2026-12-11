@@ -62,7 +62,7 @@ class PrintLog:
         redone; a trial with nothing to render goes straight to Completed) -- In Progress if it's the running one, Failed
         if it left an error.log behind, else Queued. Completed, Post-Render and Failed entries carry the trial's recorded
         wall-clock as 'trial_id --- D-HH:MM:SS', dash-aligned per section; a Completed / Post-Render trial that kill-thresh
-        cut short additionally carries ' --- ABANDON SHIP' (metadata's killed flag); Failed entries additionally carry sample
+        cut short additionally carries ' --- ABANDON SHIP' (metadata's killed flag); Failed entries additionally carry example
         progress as ' --- E/N' (epoch index / n_epochs) and the failure type as
         ' --- RAM|VRAM|Other|Mixed' (the aggregate cause over the fatal retry loop's crashes, parsed
         from error.log's 'failure=' marker written by campaign_runner._log_trial_error). A trial that
@@ -181,7 +181,7 @@ class PrintLog:
 
     @staticmethod
     @rank0
-    def epoch(time_train, time_train_avg, time_data_wait_ranks, loss_train_avg, loss_train_raw_avg, n_samps_seen, epoch_first, epoch_last, n_epochs):
+    def epoch(time_train, time_train_avg, time_data_wait_ranks, loss_train_avg, loss_train_raw_avg, n_examps_seen, epoch_first, epoch_last, n_epochs):
 
         SECTION_WIDTH = 66
 
@@ -190,7 +190,7 @@ class PrintLog:
             PrintLog._dash_aligned_lines((
                 ("Loss", f"{loss_train_avg:.3e}"),
                 ("Raw Loss", f"{loss_train_raw_avg:.3e}"),
-                ("Samples Seen", f"{n_samps_seen:,}"),
+                ("Examples Seen", f"{n_examps_seen:,}"),
                 ("Time", f"{time_train:.2f} s (avg: {time_train_avg:.2f} s)"),
                 ("Data Wait", " | ".join(f"r{i}: {w:.2f} s" for i, w in enumerate(time_data_wait_ranks))),
             )),
@@ -307,9 +307,9 @@ class PrintLog:
                     f"{batch_str:<10} "
                     f"min_toks={tt['min_toks']}/{tt['max_len']} "
                     f"max_toks={tt['max_toks']}/{tt['max_len']}"
-                    + (f" n_unk_samps={tt['n_unk_samps']}/{tt['batch_size']} "
+                    + (f" n_unk_examps={tt['n_unk_examps']}/{tt['batch_size']} "
                        f"min_unk_toks={tt['min_unk_toks']} "
-                       f"max_unk_toks={tt['max_unk_toks']}" if "n_unk_samps" in tt else "")
+                       f"max_unk_toks={tt['max_unk_toks']}" if "n_unk_examps" in tt else "")
                     + "\n"
                 )
             if batch_stats is not None:
@@ -346,7 +346,7 @@ class PrintLog:
         eval_groups: Dict[str, str],
         header: Optional[str] = None,
         banner_suffix: Optional[str] = None,
-        n_samps_seen: Optional[int] = None,
+        n_examps_seen: Optional[int] = None,
         time_eval: Optional[float] = None,
         time_eval_avg: Optional[float] = None,
     ) -> None:
@@ -395,8 +395,8 @@ class PrintLog:
 
         lines_info = ""
         info = []
-        if n_samps_seen is not None:
-            info.append(("Samples Seen", f"{n_samps_seen:,}"))
+        if n_examps_seen is not None:
+            info.append(("Examples Seen", f"{n_examps_seen:,}"))
         if time_eval is not None:
             time_str = f"{time_eval:.2f} s"
             if time_eval_avg is not None:
@@ -440,8 +440,8 @@ class PrintLog:
             )),
             "",
             PrintLog._dash_aligned_lines((
-                ("Epochs",      f"{cfg_train.general['n-epochs']} ({cfg_train.sample_volume:,} samples)"),
-                ("Checkpoints", f"{cfg_train.general['n-chkpts']} (every {cfg_train.chkpt_interval:,} samples)"),
+                ("Epochs",      f"{cfg_train.general['n-epochs']} ({cfg_train.example_volume:,} examples)"),
+                ("Checkpoints", f"{cfg_train.general['n-chkpts']} (every {cfg_train.chkpt_interval:,} examples)"),
                 ("Batch Size",  f"{cfg_train.general['batch-size']}"),
             )),
             "",

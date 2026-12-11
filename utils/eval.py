@@ -725,8 +725,8 @@ class EvaluationPipeline:
         embeddings): loss_raw, the mean raw loss per partition, and sim_targ, the chunk stats
         (VLMWrapper.eval_loss_chunked) averaged over the partition's full chunks per partition and, as comb, over
         every partition's chunks together -- ID and OOD never share a chunk, and the chunks being equal-size that
-        pools every evaluated pair, each partition weighing in by its chunk count (its sample count, less a
-        sub-chunk remainder). A partition without one full chunk (fewer samples than the global batch) reads
+        pools every evaluated pair, each partition weighing in by its chunk count (its example count, less a
+        sub-chunk remainder). A partition without one full chunk (fewer examples than the global batch) reads
         None in both."""
         modelw.model.eval()
         loss_raw, chunk_stats = {}, {}

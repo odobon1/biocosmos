@@ -40,7 +40,7 @@ Results
   records read           7,449: 3,004 read under another species than their directory's | 4,273 the release holds
                          under the directory's species | 11 a reviewed list reads as the directory's species | 124 the
                          release does not hold | 34 it holds as another author's | 1 no species name | 2 left out
-  main split             446,596 samples, each image once: True, and under its class: True
+  main split             446,596 examples, each image once: True, and under its class: True
                          train 267,974 | val id 44,660, ood 44,652 | test id 44,660, ood 44,650
 
 Tests

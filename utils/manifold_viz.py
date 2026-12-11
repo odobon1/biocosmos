@@ -332,14 +332,14 @@ def compute_tsne(embeddings, perplexity, init, chunk_elems, n_iter=1000):
     copy). `init` is the 2D starting layout (the reused PCA init). `chunk_elems`
     (2^hw.eval.tsne-chunk-log2) tiles the transient GPU buffers -- memory <-> speed only.
     """
-    _log(f"Running GPU t-SNE on {embeddings.shape[0]} samples (dim={embeddings.shape[1]}) at perplexity {perplexity}...")
+    _log(f"Running GPU t-SNE on {embeddings.shape[0]} examples (dim={embeddings.shape[1]}) at perplexity {perplexity}...")
     return _tsne_torch(embeddings, np.asarray(init), perplexity=perplexity, chunk_elems=chunk_elems, n_iter=n_iter)
 
 def compute_pca(embeddings):
     """Reduce embedding dimensionality to 2D via PCA. Uses the same solver/seed t-SNE uses for
     its internal `init="pca"`, so this projection can be fed straight back as the t-SNE init (see
     `_pca_init`) instead of computing the same PCA twice."""
-    _log(f"Running PCA on {embeddings.shape[0]} samples (dim={embeddings.shape[1]})...")
+    _log(f"Running PCA on {embeddings.shape[0]} examples (dim={embeddings.shape[1]})...")
     return PCA(n_components=2, svd_solver="randomized", random_state=42).fit_transform(embeddings)
 
 def _pca_init(pca_2d):
@@ -370,7 +370,7 @@ def compute_umap(embeddings, cfg_umap, init):
         # the embeddings are L2-normalized (models.py), so cosine is the distance the loss actually uses; on
         # normalized vectors cosine and euclidean induce the SAME neighbor sets, so this is a free change of units
         metric="cosine",
-        n_neighbors=min(cfg_umap["n-neighbors"], embeddings.shape[0] - 1),  # UMAP requires n-neighbors < n_samples
+        n_neighbors=min(cfg_umap["n-neighbors"], embeddings.shape[0] - 1),  # UMAP requires n-neighbors < n_examples
         min_dist=cfg_umap["min-dist"],
         n_epochs=cfg_umap["n-iter"],  # None -> UMAP's own default schedule
         init=np.ascontiguousarray(init, dtype=np.float32),
@@ -387,7 +387,7 @@ def _class_coms(proj, vals, rows):
     return {v: proj[r].mean(axis=0) for v, r in zip(vals, rows)}
 
 def _class_rows(labels):
-    """Group a label vector by class: (vals, counts, rows) -- the sorted classes, their sample counts, and each
+    """Group a label vector by class: (vals, counts, rows) -- the sorted classes, their example counts, and each
     class's row indices in ascending order. One stable sort, where a boolean mask per class costs
     O(N * classes) label compares -- minutes per eval sweep on leps (~94k points x ~5.7k classes)."""
     vals, inv, counts = np.unique(labels, return_inverse=True, return_counts=True)  # vals sorted -> deterministic tie-break
@@ -493,7 +493,7 @@ _BAND_STRIDE = math.sqrt(2) - 1       # independent low-discrepancy stride for t
 
 def assign_colors(labels, counts, cfg_color, hue_offset=0.0):
     """
-    One stable color per class, assigned in order of sample count so that classes with SIMILAR
+    One stable color per class, assigned in order of example count so that classes with SIMILAR
     counts get maximally different colors and near-identical colors only ever land on classes
     with very different counts. Classes are ranked by descending count (highest-cardinality class
     at rank 0, ties broken by label); each step in rank advances the hue by the golden ratio
@@ -1030,7 +1030,7 @@ def compute_umap_projections(dpath_evals, cfg_manifold_viz):
     never touches the training loop's collective GPU path.
 
     Evals are swept chronologically and each fit is initialized from the PREVIOUS eval's UMAP layout --
-    the eval set is in identical per-sample order at every threshold, so row i is the same sample in every
+    the eval set is in identical per-example order at every threshold, so row i is the same example in every
     frame and the previous layout is a valid starting point. The first eval seeds from its own cached PCA
     (the same projection t-SNE inits from). Chaining the init keeps the sequence in one basin at the
     source, which cross-eval orientation cannot do on its own: orientation removes residual rotation and
@@ -1157,12 +1157,12 @@ def _render_cached_eval(dpath_eval, cfg_manifold_viz, viz_context, tag, ref):
     bootstrap frame), applied to every method with the outgoing reference cached beside the projections."""
     projs_by_method, cids_id, cids_ood = _load_projections(dpath_eval)
     # color maps span the whole dataset so a class is colored identically in every plot; colors are
-    # assigned in order of how many plotted (ID+OOD) samples each class/penult-group has
+    # assigned in order of how many plotted (ID+OOD) examples each class/penult-group has
     color_leaf, color_penult, color_nshot, cid_2_penult, cid_2_nshot, nst_names = \
         _build_color_maps(viz_context, cids_id + cids_ood, cfg_manifold_viz["color"])
     penults_id = [cid_2_penult[c] for c in cids_id]
     penults_ood = [cid_2_penult[c] for c in cids_ood]
-    nshot_id = [cid_2_nshot[c] for c in cids_id]  # OOD samples are drawn black, not bucketed
+    nshot_id = [cid_2_nshot[c] for c in cids_id]  # OOD examples are drawn black, not bucketed
     ema_tau = cfg_manifold_viz["orient"]["ema-tau"]
     cids_by = _cids_by(cids_id, cids_ood)
     render_projs = {}

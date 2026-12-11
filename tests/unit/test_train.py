@@ -17,7 +17,7 @@ import torch.multiprocessing as mp
 
 import train
 from models import CLIP_MODELS, SIGLIP_MODELS
-from train import TrainPipeline, _deliver_base_model, kill_chkpt, pass_epoch_span, samps_stop
+from train import TrainPipeline, _deliver_base_model, kill_chkpt, pass_epoch_span, examps_stop
 from tests.unit.test_chunked_loss_ddp import _free_port
 from utils import chkpt, stop
 from utils.timing import TimeTracker
@@ -83,14 +83,14 @@ class _FakeCoordCfg:
 
     def __post_init__(self):
         # derived in TrainConfig.__post_init__, not config fields
-        self.sample_volume = 102_500
-        self.samps_per_epoch = 20_500
+        self.example_volume = 102_500
+        self.examps_per_epoch = 20_500
 
 
 def test_save_metadata_coord_splits_config_and_crash_count(tmp_path, monkeypatch) -> None:
     # coord-level config params go to config.json; coord_metadata.json holds the mutable state --
     # n_crashes (bumped by the campaign runner), sel_chkpt (rewritten at each trial end), and the
-    # precomputed horizon (sample/step totals with their LR-warmup shares). A later
+    # precomputed horizon (example/step totals with their LR-warmup shares). A later
     # trial of the same coord must re-assert config.json unchanged and must not reset the state.
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
     cfg = _FakeCoordCfg()
@@ -103,12 +103,12 @@ def test_save_metadata_coord_splits_config_and_crash_count(tmp_path, monkeypatch
     assert json.loads((tmp_path / "coord_metadata.json").read_text()) == {
         "n_crashes": {"ram": 0, "vram": 0, "other": 0},
         "horizon": {
-            # ceil(102_500 / 1_024): the batch that reaches sample_volume still steps; warmup is the share OF
-            # each total: round(0.04 x 102_500) = 4_100 samples, ceil'd to steps
+            # ceil(102_500 / 1_024): the batch that reaches example_volume still steps; warmup is the share OF
+            # each total: round(0.04 x 102_500) = 4_100 examples, ceil'd to steps
             "n_steps": {"total": 101, "warmup": 5},
-            # the samples those steps actually consume (101 x 1_024, 5 x 1_024), not the unaligned targets
-            "n_samps": {"total": 103_424, "warmup": 5_120},
-            "samps_per_epoch": 20_500,
+            # the examples those steps actually consume (101 x 1_024, 5 x 1_024), not the unaligned targets
+            "n_examps": {"total": 103_424, "warmup": 5_120},
+            "examps_per_epoch": 20_500,
         },
         "sel_chkpt": {},
     }
@@ -117,8 +117,8 @@ def test_save_metadata_coord_splits_config_and_crash_count(tmp_path, monkeypatch
         "n_crashes": {"ram": 1, "vram": 2, "other": 4},
         "horizon": {
             "n_steps": {"total": 101, "warmup": 5},
-            "n_samps": {"total": 103_424, "warmup": 5_120},
-            "samps_per_epoch": 20_500,
+            "n_examps": {"total": 103_424, "warmup": 5_120},
+            "examps_per_epoch": 20_500,
         },
         "sel_chkpt": {"idx": 3, "n_trials": 2, "mean_score": "0.5000"},
     }
@@ -342,7 +342,7 @@ def test_update_campaign_time_adds_the_time_since_its_own_sessions_last_stamp(tm
 
 
 def test_update_eval_appends_none_leaves_for_a_partition_without_a_loss_chunk(tmp_path) -> None:
-    # a partition with fewer samples than one loss chunk (the global batch) reads None in loss_raw and sim_targ at
+    # a partition with fewer examples than one loss chunk (the global batch) reads None in loss_raw and sim_targ at
     # every eval (EvaluationPipeline.loss_metrics); update_eval must append the bare None as a placeholder (not
     # crash on it) so the eval curves stay index-aligned, while a partition with chunks nests its stats' series
     data = TrialData(tmp_path)
@@ -354,7 +354,7 @@ def test_update_eval_appends_none_leaves_for_a_partition_without_a_loss_chunk(tm
                          "sim_targ": {"id": stats(0.11), "ood": None, "comb": stats(0.11)}}
     data.update_eval(1000)
 
-    assert data.data_eval["n_samps_seen"] == [0, 1000]
+    assert data.data_eval["n_examps_seen"] == [0, 1000]
     assert data.data_eval["loss_raw"] == {"id": [0.7, 0.6], "ood": [None, None]}
     assert data.data_eval["sim_targ"]["id"] == {"sim_mean": [0.09, 0.11], "sim_hist": [[0.5, 0.5]] * 2, "sim_margin": [[0.1]] * 2}
     assert data.data_eval["sim_targ"]["ood"] == [None, None]
@@ -590,11 +590,11 @@ def test_logit_scalar_values_read_the_scale_parameters_own_signed_grad() -> None
 
 def test_pass_epoch_span_shares_the_straddled_epoch_between_passes() -> None:
     # chain_floor 16_000, batch_size 512, train set 5_549, n_epochs 5 -> chain_perms 3, so a pass is
-    # 3 x 5_549 = 16_647 nominal, batch-aligned down to 16_384 (32 batches); the 263-sample tail of
-    # permutation 3 carries into pass 2. Pass 1 therefore covers epochs 1-3 (ending 263 samples shy
+    # 3 x 5_549 = 16_647 nominal, batch-aligned down to 16_384 (32 batches); the 263-example tail of
+    # permutation 3 carries into pass 2. Pass 1 therefore covers epochs 1-3 (ending 263 examples shy
     # of epoch 3's end) and pass 2 picks epoch 3 back up and runs to 5 -- the boundary epoch counted
     # in BOTH passes, not skipped.
-    cfg = SimpleNamespace(samps_per_pass=16_384, samps_per_epoch=5_549, sample_volume=27_745)
+    cfg = SimpleNamespace(examps_per_pass=16_384, examps_per_epoch=5_549, example_volume=27_745)
 
     assert pass_epoch_span(cfg, 1) == (1, 3)
     assert pass_epoch_span(cfg, 2) == (3, 5)
@@ -602,7 +602,7 @@ def test_pass_epoch_span_shares_the_straddled_epoch_between_passes() -> None:
 
 def test_pass_epoch_span_without_chaining_is_one_epoch_per_pass() -> None:
     # no chain-shuffle: an epoch IS a batch-truncated pass, so every pass spans exactly its own epoch
-    cfg = SimpleNamespace(samps_per_pass=5_536, samps_per_epoch=5_536, sample_volume=27_680)
+    cfg = SimpleNamespace(examps_per_pass=5_536, examps_per_epoch=5_536, example_volume=27_680)
 
     assert [pass_epoch_span(cfg, p) for p in range(1, 6)] == [(1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]
 
@@ -622,7 +622,7 @@ def test_record_train_batch_curves_the_targ_hist_and_drops_the_targ_point_stats(
 def _record_pipe(recorded, block_stats):
     # a pipeline stub for _record_train_batch: the criterion's block-res record and the tally it feeds
     return SimpleNamespace(
-        n_samps_seen=64, data=SimpleNamespace(update_train_batch=lambda n_samps_seen, **series: recorded.update(series)),
+        n_examps_seen=64, data=SimpleNamespace(update_train_batch=lambda n_examps_seen, **series: recorded.update(series)),
         modelw=SimpleNamespace(crit=SimpleNamespace(block_stats=block_stats)),
         _block_tally={"batches": 0, "batches_skipped": 0, "coverage": {}},
     )
@@ -650,15 +650,15 @@ def test_record_train_batch_records_the_block_res_record_without_the_diagnostics
     assert capsys.readouterr().out == ""  # nothing tallied, nothing printed
 
 
-def test_samps_stop_is_the_selected_checkpoint_threshold() -> None:
+def test_examps_stop_is_the_selected_checkpoint_threshold() -> None:
     # the trainval phase stops at chkpt_stop's threshold; null (every other phase) and the last index run to
-    # sample_volume itself, which covers the skipped last mid-train threshold the way the final eval does
-    cfg = SimpleNamespace(sample_volume=1_000, general={"n-chkpts": 10}, chkpt_interval=100, chkpt_stop=None)
-    assert samps_stop(cfg) == 1_000
+    # example_volume itself, which covers the skipped last mid-train threshold the way the final eval does
+    cfg = SimpleNamespace(example_volume=1_000, general={"n-chkpts": 10}, chkpt_interval=100, chkpt_stop=None)
+    assert examps_stop(cfg) == 1_000
     cfg.chkpt_stop = 3
-    assert samps_stop(cfg) == 300
+    assert examps_stop(cfg) == 300
     cfg.chkpt_stop = 10
-    assert samps_stop(cfg) == 1_000
+    assert examps_stop(cfg) == 1_000
 
 
 def test_kill_chkpt_rounds_the_threshold_up_to_the_nearest_eval() -> None:
@@ -690,7 +690,7 @@ def test_deliver_base_model_fills_the_trial_dir_with_untrained_weights(tmp_path,
     model = torch.nn.Linear(2, 1)
     cfg = SimpleNamespace(
         general={"n-epochs": 5, "n-chkpts": 3},
-        samps_per_epoch=1_000,
+        examps_per_epoch=1_000,
         reporting={"eval": {"native-macro": False, "joint": False, "joint-macro": False},
                    "learning-curves": {"hpsm": {"kappas": [0.0], "multimodal": False}}},
     )
@@ -702,7 +702,7 @@ def test_deliver_base_model_fills_the_trial_dir_with_untrained_weights(tmp_path,
     metadata = json.loads((dpath_trial / "trial_metadata.json").read_text())
     assert metadata["base_selected"] is True and metadata["killed"] is False
     assert metadata["complete"] is False  # the runner flips it once the subprocess exits cleanly
-    assert metadata["progress"] == {"epoch": 0, "n_epochs": 5, "n_samps_seen": 0}
+    assert metadata["progress"] == {"epoch": 0, "n_epochs": 5, "n_examps_seen": 0}
     assert all(not series for series in load_pickle(dpath_trial / "data_trial.pkl")["epoch"].values())
     # the optim figure is rendered blank off that empty data (its loss and LR panels always draw); the rest record no series, so -- as
     # for any trial not recording them -- they get no figure
@@ -748,8 +748,8 @@ def test_rng_untouched_puts_every_generator_back() -> None:
 
 @pytest.mark.parametrize("lr_warmup", [1_500, 4_100])  # a warmup ending one batch in; one ending on a near-full batch
 def test_lr_warmup_hands_the_full_base_lrs_to_the_cosine(lr_warmup) -> None:
-    # the train loop's LR sequence: each batch adds B to n_samps_seen, sets the warmup LR, and steps the cosine
-    # once n_samps_seen >= lr_warmup. The batch that reaches lr_warmup must run at the full base LRs (the logit
+    # the train loop's LR sequence: each batch adds B to n_examps_seen, sets the warmup LR, and steps the cosine
+    # once n_examps_seen >= lr_warmup. The batch that reaches lr_warmup must run at the full base LRs (the logit
     # scalars' group at its lr-factor), and the cosine -- whose recursive form scales its whole curve by
     # the LR it starts from -- must then follow its closed form from those bases
     B, n_steps, lr_init, factor = 1_024, 20, 1.0e-4, 10.0
@@ -757,17 +757,17 @@ def test_lr_warmup_hands_the_full_base_lrs_to_the_cosine(lr_warmup) -> None:
                              {"params": [torch.nn.Parameter(torch.zeros(1))], "lr": lr_init * factor}])
     n_warmup = -(-lr_warmup // B)
     t_max = n_steps - n_warmup
-    pipe = SimpleNamespace(opt=opt, lr_warmup=lr_warmup, lr_init_nom=lr_init, n_samps_seen=0,
+    pipe = SimpleNamespace(opt=opt, lr_warmup=lr_warmup, lr_init_nom=lr_init, n_examps_seen=0,
                            lr_sched=torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=t_max, eta_min=0.0))
 
     lrs = []
     for _ in range(n_steps):
-        pipe.n_samps_seen += B
+        pipe.n_examps_seen += B
         lr = TrainPipeline._update_lr_warmup(pipe)
         assert lr == opt.param_groups[0]["lr"]
         lrs.append([pg["lr"] for pg in opt.param_groups])
         opt.step()
-        if pipe.n_samps_seen >= lr_warmup:
+        if pipe.n_examps_seen >= lr_warmup:
             pipe.lr_sched.step()
 
     for k, (lr, lr_scalar) in enumerate(lrs, start=1):
@@ -799,7 +799,7 @@ def _opt_groups(model, text_vocab=True, pooling_query=True):
     opt = {"wd": 0.2, "wd-excl": {"text-vocab": text_vocab, "siglip": {"pooling-query": pooling_query}},
            "beta1": 0.9, "beta2": 0.98, "eps": 1.0e-6}
     cfg = SimpleNamespace(loss={"logits": {"scalars": {"lr-factor": 10.0}}}, lr={"init": 1.0e-4, "decay-factor": None},
-                          opt=opt, sample_volume=10_000, general={"batch-size": 1_000})
+                          opt=opt, example_volume=10_000, general={"batch-size": 1_000})
     pipe = SimpleNamespace(cfg=cfg, modelw=SimpleNamespace(model=ddp), lr_warmup=0)
 
     TrainPipeline.init_opt_and_lr_sched(pipe)
@@ -853,7 +853,7 @@ def test_wd_excl_toggles_put_their_embedding_under_weight_decay(model_type) -> N
 # ---- checkpoint path: a TrainPipeline carrying just the state that path touches, over a real trial dir
 
 _CHKPT_CFG = dict(campaign="cmp", study="study", phase="screen", dataset="cub", arm="sp", coord="base", idx_seed=0,
-                  split={"split": "main7", "train-pt": "train"}, general={"n-chkpts": 5, "n-epochs": 5}, samps_per_epoch=1_000,
+                  split={"split": "main7", "train-pt": "train"}, general={"n-chkpts": 5, "n-epochs": 5}, examps_per_epoch=1_000,
                   device=torch.device("cpu"),
                   reporting={"plot-every": "chkpt", "learning-curves": {"hpsm": {"kappas": [0.0], "multimodal": False}},
                              "eval": {"native-macro": False, "joint": False, "joint-macro": False}})
@@ -910,11 +910,11 @@ def _launch(cfg):
     pipe._block_tally = {"batches": 0, "batches_skipped": 0, "coverage": {}}
     pipe._chkpt_gen = ArtifactManager.resume_gen
     pipe._n_batches_chkpt = None
-    pipe.n_samps_seen, pipe.n_batches_seen, pipe.idx_epoch, pipe.chkpt_thresh = 0, 0, 0, 1_000
+    pipe.n_examps_seen, pipe.n_batches_seen, pipe.idx_epoch, pipe.chkpt_thresh = 0, 0, 0, 1_000
     if ArtifactManager.resuming:
         state = ArtifactManager.load_train_state()
         model.load_state_dict(state["model"])
-        pipe.n_samps_seen, pipe.n_batches_seen, pipe.idx_epoch = state["n_samps_seen"], state["n_batches_seen"], state["idx_epoch"]
+        pipe.n_examps_seen, pipe.n_batches_seen, pipe.idx_epoch = state["n_examps_seen"], state["n_batches_seen"], state["idx_epoch"]
         pipe.data = TrialData.resume(ArtifactManager.dpath_trial, ArtifactManager.load_trial_state())
     else:
         pipe.data = TrialData(ArtifactManager.dpath_trial)
@@ -923,16 +923,16 @@ def _launch(cfg):
     return pipe
 
 
-def _train_to(pipe, n_samps_seen):
-    """Stand-in for training up to `n_samps_seen`: the counters move, one batch is recorded, the weights change."""
-    pipe.n_samps_seen, pipe.n_batches_seen, pipe.idx_epoch = n_samps_seen, n_samps_seen // 100, 1
-    pipe.data.update_train_batch(n_samps_seen, loss_train=1.0 / n_samps_seen)
+def _train_to(pipe, n_examps_seen):
+    """Stand-in for training up to `n_examps_seen`: the counters move, one batch is recorded, the weights change."""
+    pipe.n_examps_seen, pipe.n_batches_seen, pipe.idx_epoch = n_examps_seen, n_examps_seen // 100, 1
+    pipe.data.update_train_batch(n_examps_seen, loss_train=1.0 / n_examps_seen)
     with torch.no_grad():
-        pipe.modelw._unwrapped_model.weight.fill_(float(n_samps_seen))
+        pipe.modelw._unwrapped_model.weight.fill_(float(n_examps_seen))
 
 
 def _progress(dpath_trial):
-    return json.loads((dpath_trial / "trial_metadata.json").read_text())["progress"]["n_samps_seen"]
+    return json.loads((dpath_trial / "trial_metadata.json").read_text())["progress"]["n_examps_seen"]
 
 
 def test_a_trials_metadata_records_the_commit_of_its_last_launch(trial, monkeypatch) -> None:
@@ -997,16 +997,16 @@ def test_checkpoint_is_one_committed_generation_and_a_resume_loads_all_of_it(tri
     dpath_chkpt = dpath_trial / "chkpts" / "in_progress"
     assert [p.name for p in dpath_chkpt.iterdir()] == ["gen-000001"]
     manifest = json.loads((dpath_chkpt / "gen-000001" / "manifest.json").read_text())
-    assert manifest["n_samps_seen"] == 1_000
+    assert manifest["n_examps_seen"] == 1_000
     assert sorted(manifest["files"]) == ["rng_state_rank0.pt", "train_state.pt", "trial_state.pkl"]  # rank 0's state + every rank's RNG
     assert _progress(dpath_trial) == 1_000  # the metadata's progress follows the commit
     assert len(plots) == 1  # plot-every: chkpt
 
     pipe = _launch(cfg)  # a relaunch resumes it
     assert ArtifactManager.resuming and ArtifactManager.dpath_resume == dpath_chkpt / "gen-000001"
-    assert (pipe.n_samps_seen, pipe.n_batches_seen, pipe._chkpt_gen) == (1_000, 10, 1)
+    assert (pipe.n_examps_seen, pipe.n_batches_seen, pipe._chkpt_gen) == (1_000, 10, 1)
     assert pipe.modelw._unwrapped_model.weight.tolist() == [[1_000.0, 1_000.0]]
-    assert pipe.data.data["epoch"]["n_samps_seen"] == [1_000]
+    assert pipe.data.data["epoch"]["n_examps_seen"] == [1_000]
     assert set(ArtifactManager.load_rng_state(0)) == {"rng_cpu", "rng_cuda", "rng_numpy", "rng_random"}
 
     _train_to(pipe, 2_000)
@@ -1037,12 +1037,12 @@ def test_failed_checkpoint_write_leaves_the_last_checkpoint_as_the_resume_point(
 
     assert chkpt.resume_point(dpath_trial / "chkpts" / "in_progress") == (dpath_trial / "chkpts" / "in_progress" / "gen-000001", 1)
     assert _progress(dpath_trial) == 1_000  # still the committed checkpoint's
-    assert load_pickle(dpath_trial / "data_trial.pkl")["epoch"]["n_samps_seen"] == [1_000, 2_000]  # the reports' copy ran ahead
+    assert load_pickle(dpath_trial / "data_trial.pkl")["epoch"]["n_examps_seen"] == [1_000, 2_000]  # the reports' copy ran ahead
 
     pipe = _launch(cfg)
-    assert (pipe.n_samps_seen, pipe.n_batches_seen, pipe._chkpt_gen) == (1_000, 10, 1)
+    assert (pipe.n_examps_seen, pipe.n_batches_seen, pipe._chkpt_gen) == (1_000, 10, 1)
     assert pipe.modelw._unwrapped_model.weight.tolist() == [[1_000.0, 1_000.0]]
-    assert pipe.data.data["epoch"]["n_samps_seen"] == [1_000]  # the checkpoint's own series, not data_trial.pkl's
+    assert pipe.data.data["epoch"]["n_examps_seen"] == [1_000]  # the checkpoint's own series, not data_trial.pkl's
 
 
 def test_stop_checkpoint_saves_the_resume_state_and_nothing_else(trial) -> None:
@@ -1057,17 +1057,17 @@ def test_stop_checkpoint_saves_the_resume_state_and_nothing_else(trial) -> None:
     pipe._checkpoint(header=None, idx_batch=6, stop=True)
 
     assert plots == []
-    assert pipe.data.n_evals == 0 and pipe.data.data["eval"] == {"n_samps_seen": []}
+    assert pipe.data.n_evals == 0 and pipe.data.data["eval"] == {"n_examps_seen": []}
     dpath_gen = dpath_trial / "chkpts" / "in_progress" / "gen-000001"
     assert sorted(p.name for p in dpath_gen.iterdir()) == ["manifest.json", "rng_state_rank0.pt", "train_state.pt", "trial_state.pkl"]
     metadata = json.loads((dpath_trial / "trial_metadata.json").read_text())
-    assert metadata["progress"]["n_samps_seen"] == 700 and metadata["complete"] is False and metadata["killed"] is False
+    assert metadata["progress"]["n_examps_seen"] == 700 and metadata["complete"] is False and metadata["killed"] is False
     assert pipe._n_batches_chkpt == pipe.n_batches_seen  # nothing new to save: a stop at this batch writes no second checkpoint
 
     pipe = _launch(cfg)
     state = ArtifactManager.load_train_state()
-    assert (state["n_samps_seen"], state["idx_epoch"], state["idx_batch"]) == (700, 1, 6)  # mid-pass, where the resume replays to
-    assert pipe.data.data["epoch"]["n_samps_seen"] == [700]
+    assert (state["n_examps_seen"], state["idx_epoch"], state["idx_batch"]) == (700, 1, 6)  # mid-pass, where the resume replays to
+    assert pipe.data.data["epoch"]["n_examps_seen"] == [700]
 
 
 def test_resume_takes_a_checkpoint_written_on_another_number_of_gpus(trial, monkeypatch) -> None:
@@ -1155,7 +1155,7 @@ def test_trial_that_never_checkpointed_is_restarted_in_place(trial) -> None:
 
     pipe = _launch(cfg)  # the next launch
 
-    assert not ArtifactManager.resuming and (pipe.n_samps_seen, pipe._chkpt_gen) == (0, 0)
+    assert not ArtifactManager.resuming and (pipe.n_examps_seen, pipe._chkpt_gen) == (0, 0)
     assert sorted(p.relative_to(dpath_trial) for p in dpath_trial.rglob("*")) == before
     assert (dpath_trial / "logs" / "epoch.log").read_text() == "the dead attempt's"
 
@@ -1163,7 +1163,7 @@ def test_trial_that_never_checkpointed_is_restarted_in_place(trial) -> None:
     _train_to(pipe, 1_000)
     pipe._checkpoint(header="1/5", idx_batch=9)
     pipe = _launch(cfg)
-    assert ArtifactManager.resuming and pipe.n_samps_seen == 1_000
+    assert ArtifactManager.resuming and pipe.n_examps_seen == 1_000
 
 
 def test_first_commit_removes_the_fresh_marker_before_it_publishes(trial, monkeypatch) -> None:
@@ -1262,8 +1262,8 @@ def test_trial_with_progress_but_no_checkpoint_is_left_alone(trial, left) -> Non
         (dpath_trial / "chkpts").rmdir()
     before = sorted(p.relative_to(dpath_trial) for p in dpath_trial.rglob("*"))
 
-    with pytest.raises(chkpt.ChkptError, match="records progress .1,000 samples. but holds no checkpoint"):
+    with pytest.raises(chkpt.ChkptError, match="records progress .1,000 examples. but holds no checkpoint"):
         ArtifactManager.set_paths(cfg)
 
     assert sorted(p.relative_to(dpath_trial) for p in dpath_trial.rglob("*")) == before
-    assert load_pickle(dpath_trial / "data_trial.pkl")["epoch"]["n_samps_seen"] == [1_000]
+    assert load_pickle(dpath_trial / "data_trial.pkl")["epoch"]["n_examps_seen"] == [1_000]

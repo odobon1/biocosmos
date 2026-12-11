@@ -616,7 +616,7 @@ def _block_resid_record(logit_scale, clamp, alpha, resid, coeff, B, type_res):
 
 class InfoNCECriterion(Criterion):
     """
-    InfoNCE weighted by 1D per-class weights, applied to per-sample cross-entropy terms.
+    InfoNCE weighted by 1D per-class weights, applied to per-example cross-entropy terms.
 
     Note: may need to be adjusted for multiple GPUs (wrt reduction)
     """

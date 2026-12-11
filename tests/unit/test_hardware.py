@@ -61,7 +61,7 @@ def test_auto_n_workers_cpu_bound_at_small_batch():
 
 
 def test_auto_n_workers_ram_bound_at_large_batch():
-    # 64k global on 2 GPUs, 128 GiB, prefetch 1: sub-batch = 32768 uint8 samples (~4.9 GB),
+    # 64k global on 2 GPUs, 128 GiB, prefetch 1: sub-batch = 32768 uint8 examples (~4.9 GB),
     # worker cost = 3 sub-batches (~14.8 GB) x2 for the train+eval loader overlap; the 0.85
     # budget less the main processes' 3 sub-batches each fits 1 worker/GPU -- the CPU
     # bound (6) would OOM
@@ -73,7 +73,7 @@ def test_auto_n_workers_ram_bound_at_large_batch():
 
 
 def test_auto_n_workers_scales_with_model_resolution():
-    # 384px samples are ~2.94x the 224px bytes: the same 16k config drops from 6 workers to 2
+    # 384px examples are ~2.94x the 224px bytes: the same 16k config drops from 6 workers to 2
     assert _auto_n_workers(n_cpus=16, n_gpus=2, ram_gib=128, batch_size=16_384, prefetch_factor=1, model_type="siglip-vitb16-384") == 2
     # trailing _<res> is the marker; other digits in the name don't parse as a resolution
     assert _auto_n_workers(n_cpus=16, n_gpus=2, ram_gib=128, batch_size=16_384, prefetch_factor=1, model_type="siglip-vitso400m14") == 6

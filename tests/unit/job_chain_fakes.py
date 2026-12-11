@@ -244,7 +244,7 @@ ROOT = Path(__file__).resolve().parents[2]
 #   stop             run until this execution's stop file appears, commit a checkpoint, exit 75 (EXIT_STOPPED)
 #   hang             run until killed
 #   orphan           leave a detached process behind (its pid in <sandbox>/orphan.pid), then complete
-# A checkpoint is a generation dir published by its manifest, as utils.chkpt lays them out, 100 samples on from the last.
+# A checkpoint is a generation dir published by its manifest, as utils.chkpt lays them out, 100 examples on from the last.
 _FAKE_DRIVER = r'''
 import fcntl, json, os, shutil, subprocess, sys, time
 
@@ -283,14 +283,14 @@ def progress():
     if not gens:
         return -1
     with open(os.path.join(dpath_chkpt, gens[-1], "manifest.json")) as f:
-        return json.load(f)["n_samps_seen"]
+        return json.load(f)["n_examps_seen"]
 
 def commit():
     n = max(progress(), 0) + 100
     dpath_gen = os.path.join(dpath_chkpt, "gen-%06d" % (n // 100))
     os.makedirs(dpath_gen, exist_ok=True)
     with open(os.path.join(dpath_gen, "manifest.tmp"), "w") as f:
-        json.dump({"gen": n // 100, "n_samps_seen": n, "files": {}}, f)
+        json.dump({"gen": n // 100, "n_examps_seen": n, "files": {}}, f)
     os.replace(os.path.join(dpath_gen, "manifest.tmp"), os.path.join(dpath_gen, "manifest.json"))
     for other in os.listdir(dpath_chkpt):
         if other != os.path.basename(dpath_gen):
@@ -304,7 +304,7 @@ os.makedirs(dpath_chkpt, exist_ok=True)
 if not os.path.exists(os.path.join(dpath_trial, "trial_metadata.json")):
     with open(os.path.join(dpath_trial, "trial_metadata.json"), "w") as f:
         json.dump({"dataset": cfg["dataset"], "complete": False, "killed": False, "runtime": {"trial": "3661.0"},
-                   "progress": {"epoch": 1, "n_epochs": 35, "n_samps_seen": 0}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
+                   "progress": {"epoch": 1, "n_epochs": 35, "n_examps_seen": 0}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
 time.sleep(step.get("sleep", 0))
 if step["do"] in ("crash", "progress-crash"):
     if step["do"] == "progress-crash":

@@ -867,8 +867,15 @@ def _deliver_base_model(cfg, modelw, mem):
     plot_metrics(data, ArtifactManager.dpath_trial, [], cfg.samps_per_epoch,
                  cfg.reporting["learning-curves"]["hpsm"], eval_groups(cfg.reporting), load_learning_curves_config_dict()["dpi"])
 
+def _stamp(msg):
+    """Rank-tagged, flushed startup breadcrumb. Trial startup has hung with ranks stuck at different steps
+    (ranks stalled in the model load while the rest timed out in DDP init's param-verify allgather), so each
+    rank stamps every startup step: in a hung trial, a rank's last stamp in the slurm log names its stuck step."""
+    print(f"[rank {dist.get_rank()} | {time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
 def run_training(cfg):
     local_gpu_rank, device = setup_ddp(cfg.hw.pg_timeout)
+    _stamp("startup: process group up")
     start_ram_peak_tracker(cfg.hw.ram_poll_interval)
     cfg.device = device  # set local device
     seed_libs(cfg.seed)
@@ -886,7 +893,9 @@ def run_training(cfg):
                              cfg.reporting["batch-diagnostics"], cfg.loss["crit"] == "xnce")
     PrintLog.init_train(cfg)
 
+    _stamp("startup: building model")
     modelw = VLMWrapper.build(cfg, verbose=(dist.get_rank() == 0))
+    _stamp("startup: model built")
 
     if cfg.chkpt_stop == 0:
         _deliver_base_model(cfg, modelw, snapshot_memory(device))  # COLLECTIVE snapshot -- every rank must enter
@@ -898,6 +907,7 @@ def run_training(cfg):
     resume_state = None
     trial_state = None
     if ArtifactManager.resuming:
+        _stamp("startup: loading resume checkpoint")
         resume_state = ArtifactManager.load_train_state()
         modelw._unwrapped_model.load_state_dict(resume_state["model"])
         trial_state = ArtifactManager.load_trial_state()
@@ -907,8 +917,10 @@ def run_training(cfg):
     # the wrap never reports its grads ready, so the next backward errors; with the logit scalars frozen
     # too there is nothing left to train and DDP refuses to wrap at all
     modelw.freeze(cfg.model["freeze"]["text"], cfg.model["freeze"]["image"])
+    _stamp("startup: wrapping DDP")
     modelw.model = DDP(modelw.model, device_ids=[local_gpu_rank], output_device=local_gpu_rank)
 
+    _stamp("startup: building train pipeline (dataloaders + evaluators)")
     train_pipe = TrainPipeline(
         modelw, 
         cfg, 
@@ -916,6 +928,7 @@ def run_training(cfg):
         trial_state=trial_state, 
         local_rank=local_gpu_rank,
     )
+    _stamp("startup: ready, training begins")
     try:
         train_pipe.train()
     except TrialStopped:  # a requested stop, checkpointed: the trial is neither finished nor failed (utils.stop)

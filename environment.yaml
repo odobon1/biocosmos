@@ -14,10 +14,13 @@ dependencies:
   - openpyxl
   - pandas
   - pytest
+  - psutil
+  - pyyaml
   - scikit-learn
   - tqdm
   - umap-learn
   - requests
+  - urllib3
   - pip:
       - --extra-index-url https://download.pytorch.org/whl/cu128
       - torch==2.7.1+cu128
@@ -33,5 +36,8 @@ dependencies:
       - huggingface_hub
       - pillow
       - pygbif
+      - matplotlib
+      - scipy
       - seaborn
       - tensorboard
+      - py-spy

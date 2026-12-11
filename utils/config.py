@@ -1004,6 +1004,7 @@ class HardwareConfig:
     max_n_workers_gpu: int | None
     pin_memory: bool  # dataloader pinned host RAM for faster host -> GPU copies
     persistent_workers: dict  # {train: bool, eval: bool}; keep dataloader workers alive across epochs
+    dataloader_timeout: int  # seconds a batch fetch may block before the DataLoader raises (0 = wait forever); a stuck fetch then crashes the trial -- retried from checkpoint -- instead of idling the GPUs until the cluster watchdog kills the job
     use_img_cache: bool  # read images from the prebuilt pack (tools/build_img_cache.py), staged to node-local scratch, instead of per-sample files on the shared FS
     eval: dict  # {map-chunk-size: {img2img, cross-modal}, tsne-chunk-log2: int} -- mAP sim-matrix chunking + t-SNE GPU-buffer tiling (buffer = 2^X fp32)
     ram_poll_interval: float  # seconds between cgroup RAM polls by the peak-RAM tracker (utils/hardware.py)

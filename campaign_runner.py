@@ -19,6 +19,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta
 from typing import NamedTuple
 import ctypes
+import faulthandler
 import itertools
 import json
 import os
@@ -102,6 +103,11 @@ os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 # No core dumps (inherited by the trial subprocesses): a rank the NCCL watchdog SIGABRTs otherwise
 # writes a ~3 GB core file into the repo root.
 resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))
+
+# SIGUSR2 -> dump every thread's stack to stderr. The runner itself has hung post-crash before (wedged in
+# trial teardown while the GPUs sat idle), so it gets the same from-outside diagnosis hook as the ranks
+# (campaign_trial_runner registers its own; tools/babysit_gpus.py signals both).
+faulthandler.register(signal.SIGUSR2, all_threads=True)
 
 # This process's session -- a campaign_runner launch or a job-chain worker, with everything it starts: its trial
 # subprocesses inherit the id and stamp their phase's clock under it (_start_clock). setdefault so a process started
@@ -864,12 +870,18 @@ def _run_trial_subprocess(cfg_dict: dict, spare_render_pid: int | None = None) -
         # memory budget of later trials) and Ctrl-C / SIGTERM of the study
         # (the detached trial would otherwise keep running). A process-group
         # kill is insufficient: elastic puts each rank in its own session.
+        # Each step is stamped: the runner has wedged somewhere in this teardown before (job idle until
+        # the cluster watchdog killed it, nothing in the log), so the last stamp pins the frozen step.
+        print(f"trial_teardown: reaping subtree [{central_now()}]", flush=True)
         _reap_subtree(spare_root=spare_render_pid)
+        print(f"trial_teardown: stashing nccl dumps [{central_now()}]", flush=True)
         _stash_nccl_dumps(dpath_phase)
 
     # Bounded: don't re-hang if a worker is wedged in uninterruptible sleep and
     # still holding the pipe; the daemon thread is torn down at interpreter exit.
+    print(f"trial_teardown: joining stderr reader [{central_now()}]", flush=True)
     reader.join(timeout=30)
+    print(f"trial_teardown: done [{central_now()}]", flush=True)
 
     if return_code != 0:
         stderr_data = b"".join(stderr_chunks)

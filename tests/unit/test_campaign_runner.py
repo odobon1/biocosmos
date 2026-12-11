@@ -127,13 +127,13 @@ def _dpath_trial(tmp_path, cfg_dict) -> Path:
             / "_arm" / cfg_dict["arm"] / "_coord" / cfg_dict["coord"] / "_trial" / str(cfg_dict["idx-seed"] + 1))
 
 
-def _commit_gen(dpath_chkpt, gen, n_samps_seen) -> None:
+def _commit_gen(dpath_chkpt, gen, n_examps_seen) -> None:
     """Commit checkpoint generation `gen` under a trial's chkpts/in_progress/, the way a trial subprocess does
-    (utils.chkpt): one stand-in state file, published by its manifest at training position `n_samps_seen`."""
+    (utils.chkpt): one stand-in state file, published by its manifest at training position `n_examps_seen`."""
     dpath_gen = chkpt.dpath_gen(dpath_chkpt, gen)
     dpath_gen.mkdir(parents=True, exist_ok=True)
     (dpath_gen / "train_state.pt").write_text(f"state-{gen}")
-    chkpt.commit(dpath_chkpt, gen, ["train_state.pt"], n_samps_seen)
+    chkpt.commit(dpath_chkpt, gen, ["train_state.pt"], n_examps_seen)
 
 
 def _leave_completed_trial(tmp_path, cfg_dict) -> None:
@@ -142,7 +142,7 @@ def _leave_completed_trial(tmp_path, cfg_dict) -> None:
     d = _dpath_trial(tmp_path, cfg_dict)
     (d / "chkpts" / "in_progress").mkdir(parents=True, exist_ok=True)
     with open(d / "trial_metadata.json", "w") as f:
-        json.dump({"dataset": cfg_dict["dataset"], "complete": False, "killed": False, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_samps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
+        json.dump({"dataset": cfg_dict["dataset"], "complete": False, "killed": False, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_examps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
 
 
 def _setup_completing_study(tmp_path, monkeypatch) -> list:
@@ -185,7 +185,7 @@ def _setup_completing_study(tmp_path, monkeypatch) -> list:
         d = _dpath_trial(tmp_path, cfg_dict)
         (d / "chkpts" / "in_progress").mkdir(parents=True)
         with open(d / "trial_metadata.json", "w") as f:
-            json.dump({"dataset": cfg_dict["dataset"], "complete": False, "killed": False, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_samps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
+            json.dump({"dataset": cfg_dict["dataset"], "complete": False, "killed": False, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_examps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
 
     monkeypatch.setattr(cr, "_run_trial_subprocess", _fake_run_trial_subprocess)
     return scheduled
@@ -611,7 +611,7 @@ def test_run_study_marks_complete_after_successful_trial(tmp_path, monkeypatch) 
     def _fake_run_trial_subprocess(cfg_dict: dict, spare_render_pid=None):
         (dpath_trial / "chkpts" / "in_progress").mkdir(parents=True)
         with open(dpath_trial / "trial_metadata.json", "w") as f:
-            json.dump({"dataset": "cub", "complete": False, "killed": False, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_samps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
+            json.dump({"dataset": "cub", "complete": False, "killed": False, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_examps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
 
     monkeypatch.setattr(cr, "_run_trial_subprocess", _fake_run_trial_subprocess)
 
@@ -664,7 +664,7 @@ def test_run_study_hands_back_inflight_render_instead_of_draining(tmp_path, monk
         with open(dpath_trial / "trial_metadata.json", "w") as f:
             # n_chkpts above the eval dir's index: the aggregations treat the trial as not-yet-final and
             # skip it (_chkpt_dpaths), as in the no-eval fixtures -- only the render spawn is in play here
-            json.dump({"dataset": "cub", "complete": False, "killed": False, "n_chkpts": 2, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_samps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
+            json.dump({"dataset": "cub", "complete": False, "killed": False, "n_chkpts": 2, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_examps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
         # a manifold cache, so the runner spawns the post-trial render
         dpath_cache = dpath_trial / "eval" / "all" / "1" / "viz" / "cache"
         dpath_cache.mkdir(parents=True)
@@ -749,7 +749,7 @@ def _setup_replan_with_render_inflight(tmp_path, monkeypatch, coords_after) -> t
         with open(d / "trial_metadata.json", "w") as f:
             # n_chkpts above the eval dir's index: the aggregations treat the trial as not-yet-final and
             # skip it (_chkpt_dpaths) -- only the render / re-plan interplay is in play here
-            json.dump({"dataset": "cub", "complete": False, "killed": False, "n_chkpts": 2, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_samps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
+            json.dump({"dataset": "cub", "complete": False, "killed": False, "n_chkpts": 2, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_examps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
         if not scheduled[1:]:  # first trial only: a manifold cache (so the render spawns) + the mid-trial edit
             dpath_cache = d / "eval" / "all" / "1" / "viz" / "cache"
             dpath_cache.mkdir(parents=True)
@@ -1173,7 +1173,7 @@ def test_run_study_retries_then_fails_trial_without_progress(tmp_path, monkeypat
         calls.append((cfg_dict["arm"], cfg_dict["coord"], cfg_dict["dataset"], cfg_dict["seed"]))
         dpath_trial.mkdir(parents=True, exist_ok=True)
         with open(dpath_trial / "trial_metadata.json", "w") as f:
-            json.dump({"dataset": "cub", "complete": False, "killed": False, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_samps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
+            json.dump({"dataset": "cub", "complete": False, "killed": False, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_examps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
         raise subprocess.CalledProcessError(1, ["torchrun"], stderr=crash_stderrs[len(calls) - 1])
 
     monkeypatch.setattr(cr, "_run_trial_subprocess", _fake_run_trial_subprocess)
@@ -1277,9 +1277,9 @@ def test_run_study_retries_recover_across_flakes_that_make_progress(tmp_path, mo
     calls = {"n": 0}
     def _fake_run_trial_subprocess(cfg_dict: dict, spare_render_pid=None):
         calls["n"] += 1
-        _commit_gen(dpath_chkpt, calls["n"], n_samps_seen=calls["n"] * 1000)  # a newer checkpoint, further along = progress
+        _commit_gen(dpath_chkpt, calls["n"], n_examps_seen=calls["n"] * 1000)  # a newer checkpoint, further along = progress
         with open(dpath_trial / "trial_metadata.json", "w") as f:
-            json.dump({"dataset": "cub", "complete": False, "killed": False, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_samps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
+            json.dump({"dataset": "cub", "complete": False, "killed": False, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_examps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
         if calls["n"] <= n_flakes:
             raise subprocess.CalledProcessError(1, ["torchrun"], stderr="boom")
 
@@ -1304,7 +1304,7 @@ def test_run_study_retries_recover_across_flakes_that_make_progress(tmp_path, mo
 
 
 _TRIAL_METADATA = {"dataset": "cub", "complete": False, "killed": False, "runtime": {"trial": "3661.0"},
-                   "progress": {"epoch": 1, "n_epochs": 35, "n_samps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}
+                   "progress": {"epoch": 1, "n_epochs": 35, "n_examps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}
 
 
 def _two_trial_study(tmp_path, monkeypatch, study_name) -> Path:
@@ -1335,7 +1335,7 @@ def test_run_study_records_completion_before_deleting_the_checkpoints(tmp_path, 
 
     def _fake_run_trial_subprocess(cfg_dict: dict, spare_render_pid=None):
         d = _dpath_trial(tmp_path, cfg_dict)
-        _commit_gen(d / "chkpts" / "in_progress", 1, n_samps_seen=200_000)
+        _commit_gen(d / "chkpts" / "in_progress", 1, n_examps_seen=200_000)
         save_json(_TRIAL_METADATA, d / "trial_metadata.json")
 
     monkeypatch.setattr(cr, "_run_trial_subprocess", _fake_run_trial_subprocess)
@@ -1363,7 +1363,7 @@ def test_run_study_failed_cleanup_does_not_restart_the_completed_trial(tmp_path,
     def _fake_run_trial_subprocess(cfg_dict: dict, spare_render_pid=None):
         calls.append(cfg_dict["dataset"])
         d = _dpath_trial(tmp_path, cfg_dict)
-        _commit_gen(d / "chkpts" / "in_progress", 1, n_samps_seen=200_000)
+        _commit_gen(d / "chkpts" / "in_progress", 1, n_examps_seen=200_000)
         save_json(_TRIAL_METADATA, d / "trial_metadata.json")
 
     monkeypatch.setattr(cr, "_run_trial_subprocess", _fake_run_trial_subprocess)
@@ -1403,7 +1403,7 @@ def test_run_study_halts_on_a_full_disk_without_retrying(tmp_path, monkeypatch, 
 
     def _fake_run_trial_subprocess(cfg_dict: dict, spare_render_pid=None):
         calls.append(cfg_dict["dataset"])
-        _commit_gen(dpath_chkpt, 1, n_samps_seen=200_000)
+        _commit_gen(dpath_chkpt, 1, n_examps_seen=200_000)
         save_json(_TRIAL_METADATA, dpath_trial / "trial_metadata.json")
         chkpt.dpath_gen(dpath_chkpt, 2).mkdir()  # the checkpoint the disk filled under
         raise subprocess.CalledProcessError(1, ["torchrun"], stderr=(
@@ -1482,10 +1482,10 @@ def test_run_study_checkpointed_stop_is_neither_completion_nor_failure(tmp_path,
 
     def _fake_run_trial_subprocess(cfg_dict: dict, spare_render_pid=None):
         calls.append(cfg_dict["dataset"])
-        _commit_gen(dpath_chkpt, 1, n_samps_seen=200_000)
+        _commit_gen(dpath_chkpt, 1, n_examps_seen=200_000)
         save_json(_TRIAL_METADATA, dpath_trial / "trial_metadata.json")
         (tmp_path / "stop").touch()  # the request arrives mid-trial...
-        _commit_gen(dpath_chkpt, 2, n_samps_seen=260_000)  # ...and the trial checkpoints where it is
+        _commit_gen(dpath_chkpt, 2, n_examps_seen=260_000)  # ...and the trial checkpoints where it is
         raise subprocess.CalledProcessError(1, ["torchrun"], stderr=f"{stop.MARKER_STOPPED}\nChildFailedError: exitcode  : 75")
 
     monkeypatch.setattr(cr, "_run_trial_subprocess", _fake_run_trial_subprocess)
@@ -1645,7 +1645,7 @@ def test_shared_metadata_loses_no_update_to_concurrent_writers(tmp_path) -> None
     save_json({**stamps, "duration": "0-00:00:00", "memory": {"ram": None, "vram": None}, "n_crashes": dict(zeros),
                "seeds": [42], "matrix": {"cub": {"sp": ["base"]}}}, dpath_phase / "phase_metadata.json")
     save_pickle({"last_updated": {os.environ[cr.ENV_SESSION]: time.time() - 3661.0}, "elapsed": 0.0}, dpath_phase / "time.pkl")
-    save_json({"n_crashes": dict(zeros), "horizon": {"samps_per_epoch": 1_000}, "sel_chkpt": {}}, dpath_trial.parents[1] / "coord_metadata.json")
+    save_json({"n_crashes": dict(zeros), "horizon": {"examps_per_epoch": 1_000}, "sel_chkpt": {}}, dpath_trial.parents[1] / "coord_metadata.json")
     save_json({**_TRIAL_METADATA, "chkpt": {"sel": None, "best": None}}, dpath_trial / "trial_metadata.json")
 
     n = 100
@@ -1672,7 +1672,7 @@ def test_shared_metadata_loses_no_update_to_concurrent_writers(tmp_path) -> None
     assert len(phase["gpus"]) == 1  # the stamping session's, once
     assert load_pickle(dpath_phase / "time.pkl")["elapsed"] >= 3661.0
     coord = json.loads((dpath_trial.parents[1] / "coord_metadata.json").read_text())
-    assert coord == {"n_crashes": counts, "horizon": {"samps_per_epoch": 1_000},
+    assert coord == {"n_crashes": counts, "horizon": {"examps_per_epoch": 1_000},
                      "sel_chkpt": {"idx": n - 1, "n_trials": 1, "mean_score": "0.5000"}}
     trial = json.loads((dpath_trial / "trial_metadata.json").read_text())
     assert trial == {**_TRIAL_METADATA, "n_crashes": counts, "chkpt": {"sel": n - 1, "best": n - 1}}
@@ -2159,7 +2159,7 @@ def test_log_trial_error_strips_precrash_noise(tmp_path, monkeypatch) -> None:
     assert "it/s" not in text
 
 
-def test_log_crash_writes_per_crash_files_indexed_by_samples(tmp_path, monkeypatch) -> None:
+def test_log_crash_writes_per_crash_files_indexed_by_examples(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(cr, "paths", {"artifacts": tmp_path, "config": tmp_path / "config", "imgs": {}, "img_cache": tmp_path / "img_cache"})
 
     dpath_trial = cr._dpath_study(_CAMP, "cmp_c") / "sp" / "base" / "cub" / "42"
@@ -2172,10 +2172,10 @@ def test_log_crash_writes_per_crash_files_indexed_by_samples(tmp_path, monkeypat
     assert (dpath_trial / "errors" / "error-0-0.log").exists()
     assert "boom-early" in (dpath_trial / "errors" / "error-0-0.log").read_text()
 
-    # once a checkpoint advances progress, crashes are keyed by samples seen; repeated crashes at the same
-    # sample count get incrementing indices instead of clobbering
+    # once a checkpoint advances progress, crashes are keyed by examples seen; repeated crashes at the same
+    # example count get incrementing indices instead of clobbering
     with open(dpath_trial / "trial_metadata.json", "w") as f:
-        json.dump({"progress": {"epoch": 3, "n_epochs": 35, "n_samps_seen": 1_058_816}}, f)
+        json.dump({"progress": {"epoch": 3, "n_epochs": 35, "n_examps_seen": 1_058_816}}, f)
     cr._log_crash(dpath_trial, subprocess.CalledProcessError(1, ["torchrun"], stderr="boom-a"))
     cr._log_crash(dpath_trial, subprocess.CalledProcessError(1, ["torchrun"], stderr="boom-b"))
 
@@ -2197,7 +2197,7 @@ def test_manifest_buckets_and_formats(tmp_path) -> None:
                     "killed": killed,
                     **({"render_owed": render_owed} if complete else {}),  # on record with `complete` (_mark_trial_complete)
                     "runtime": {"trial": runtime},
-                    "progress": {"epoch": epoch, "n_epochs": 35, "n_samps_seen": 0},
+                    "progress": {"epoch": epoch, "n_epochs": 35, "n_examps_seen": 0},
                 }, f)
         if failure is not None:  # errored, with the failure= marker _log_trial_error writes
             (d / "error.log").write_text(f"TRIAL FAILED\n  trial={d.name}, dataset={dataset}, arm={arm}, coord={coord}, failure={failure}\nboom")
@@ -2259,7 +2259,7 @@ def test_manifest_keeps_a_trial_under_post_render_until_its_render_is_done(tmp_p
         d = dpath_phase / "_dataset" / dataset / "_arm" / "hp" / "_coord" / "c0" / "_trial" / "1"
         d.mkdir(parents=True)
         save_json({"dataset": dataset, "complete": True, "killed": False, "render_owed": render_owed, "runtime": {"trial": "45296.0"},
-                   "progress": {"epoch": 35, "n_epochs": 35, "n_samps_seen": 4_000_000}}, d / "trial_metadata.json")
+                   "progress": {"epoch": 35, "n_epochs": 35, "n_examps_seen": 4_000_000}}, d / "trial_metadata.json")
     trials = [("cub", "hp", "c0", 42), ("leps", "hp", "c0", 42), ("ant", "hp", "c0", 42)]
 
     PrintLog.manifest(dpath_phase, trials, [42], in_progress=[("ant", "hp", "c0", 42)])
@@ -2311,7 +2311,7 @@ def test_manifest_completed_beats_stale_error_log(tmp_path) -> None:
             "killed": False,
             "render_owed": False,
             "runtime": {"trial": "45296.0"},
-            "progress": {"epoch": 35, "n_epochs": 35, "n_samps_seen": 4_000_000},
+            "progress": {"epoch": 35, "n_epochs": 35, "n_examps_seen": 4_000_000},
         }, f)
     (d / "error.log").write_text("old failure")
 
@@ -2432,7 +2432,7 @@ def test_run_study_writes_manifest_tracking_outcomes(tmp_path, monkeypatch) -> N
         d = _dpath_trial(tmp_path, cfg_dict)
         (d / "chkpts" / "in_progress").mkdir(parents=True, exist_ok=True)
         with open(d / "trial_metadata.json", "w") as f:
-            json.dump({"dataset": cfg_dict["dataset"], "complete": False, "killed": False, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_samps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
+            json.dump({"dataset": cfg_dict["dataset"], "complete": False, "killed": False, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_examps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
         if cfg_dict["dataset"] == "leps":
             raise subprocess.CalledProcessError(1, ["torchrun"], stderr="boom")
 
@@ -2483,7 +2483,7 @@ def test_run_study_clears_in_progress_on_interrupt(tmp_path, monkeypatch) -> Non
         d = _dpath_trial(tmp_path, cfg_dict)
         (d / "chkpts" / "in_progress").mkdir(parents=True)
         with open(d / "trial_metadata.json", "w") as f:
-            json.dump({"dataset": cfg_dict["dataset"], "complete": False, "killed": False, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_samps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
+            json.dump({"dataset": cfg_dict["dataset"], "complete": False, "killed": False, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_examps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
         raise KeyboardInterrupt
 
     monkeypatch.setattr(cr, "_run_trial_subprocess", _fake_run_trial_subprocess)
@@ -3604,7 +3604,7 @@ def test_plan_changed_stops_at_an_incomplete_earlier_phase(tmp_path, monkeypatch
         d = _dpath_trial(tmp_path, cfg_dict)
         d.mkdir(parents=True, exist_ok=True)
         with open(d / "trial_metadata.json", "w") as f:
-            json.dump({"dataset": "cub", "complete": False, "killed": False, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_samps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
+            json.dump({"dataset": "cub", "complete": False, "killed": False, "runtime": {"trial": "3661.0"}, "progress": {"epoch": 1, "n_epochs": 35, "n_examps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}, f)
         raise subprocess.CalledProcessError(1, ["torchrun"], stderr="boom")
 
     monkeypatch.setattr(cr, "_run_trial_subprocess", _fail_hp)

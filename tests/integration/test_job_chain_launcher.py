@@ -50,12 +50,12 @@ def main():
                    / "_arm" / cfg["arm"] / "_coord" / cfg["coord"] / "_trial" / str(cfg["idx-seed"] + 1))
     dpath_chkpt = dpath_trial / "chkpts" / "in_progress"
 
-    def commit():  # a checkpoint generation, published by its manifest (utils.chkpt's layout), 100 samples on
+    def commit():  # a checkpoint generation, published by its manifest (utils.chkpt's layout), 100 examples on
         gens = sorted(p for p in dpath_chkpt.iterdir() if (p / "manifest.json").exists())
-        n = (json.loads((gens[-1] / "manifest.json").read_text())["n_samps_seen"] if gens else 0) + 100
+        n = (json.loads((gens[-1] / "manifest.json").read_text())["n_examps_seen"] if gens else 0) + 100
         dpath_gen = dpath_chkpt / f"gen-{n // 100:06d}"
         dpath_gen.mkdir()
-        (dpath_gen / "manifest.tmp").write_text(json.dumps({"gen": n // 100, "n_samps_seen": n, "files": {}}))
+        (dpath_gen / "manifest.tmp").write_text(json.dumps({"gen": n // 100, "n_examps_seen": n, "files": {}}))
         os.replace(dpath_gen / "manifest.tmp", dpath_gen / "manifest.json")
         for other in gens:
             shutil.rmtree(other)
@@ -64,7 +64,7 @@ def main():
         dpath_chkpt.mkdir(parents=True)
         (dpath_trial / "trial_metadata.json").write_text(json.dumps(
             {"dataset": cfg["dataset"], "complete": False, "killed": False, "runtime": {"trial": "3661.0"},
-             "progress": {"epoch": 1, "n_epochs": 35, "n_samps_seen": 0}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}))
+             "progress": {"epoch": 1, "n_epochs": 35, "n_examps_seen": 0}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}))
     if mode == "storage":
         raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), "train_state.pt")
     if mode == "stop":

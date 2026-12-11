@@ -2,16 +2,16 @@
 # edits never reach an existing campaign; every trial of it, original or added later, reads this snapshot.
 # Except the params config/harness/live.yaml lists: those a campaign re-reads from here before every trial.
 
-n-epochs: null  # {null, [int]} > 0; Trial duration in train-set epochs (sample volume = n-epochs * epoch size, where
+n-epochs: null  # {null, [int]} > 0; Trial duration in train-set epochs (example volume = n-epochs * epoch size, where
 # epoch size is the batch-truncated train set floor(train_set_size / batch-size) * batch-size; (null) Resolved from
 # config/train/dataset_specific.yaml as per the dataset being run on
-chain-floor: 100_000  # {null, [int]}; Min samples per dataloader pass: when train set < chain-floor, each pass consumes
+chain-floor: 100_000  # {null, [int]}; Min examples per dataloader pass: when train set < chain-floor, each pass consumes
 # ceil(chain-floor / train_set_size) permutations' worth of one continuous stream of full shuffled permutations of the
 # train set (partial-batch permutation tails carry into the next pass rather than dropping), decoupling pass length
-# (and max batch-size) from dataset size; epochs are credited per pass as ceil(consumed_samples / train_set_size);
+# (and max batch-size) from dataset size; epochs are credited per pass as ceil(consumed_examples / train_set_size);
 # (null | train set >= chain-floor) One pass per epoch
 n-chkpts: null  # {null, [int]} > 0; Number of train-time checkpoints/evals (final included, base excluded), evenly
-# spaced every sample_volume / n-chkpts samples; a multiple or a divisor of n-epochs, so checkpoints land on whole epochs
+# spaced every example_volume / n-chkpts examples; a multiple or a divisor of n-epochs, so checkpoints land on whole epochs
 # (the mean-curve plots tick those); (null) Resolved from config/train/dataset_specific.yaml as per the dataset
 # being run on
 batch-size: 2_048  # {16, 32, 64, 128, 256, 512, 1_024, 2_048, 4_096, 8_192, 16_384, 32_768}; pretrain batch size for 

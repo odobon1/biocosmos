@@ -55,26 +55,26 @@ def test_build_classdir_to_cid_maps_each_class_dir_to_its_species_cid():
     assert len(result) == 2
 
 
-def test_build_img_ptrs_rfpath_2_skey_covers_all_rfpaths():
+def test_build_img_ptrs_rfpath_2_ekey_covers_all_rfpaths():
     class_data, rfpaths = _make_class_data_and_rfpaths([
         ("001.Albatross", "diomedea_nigripes", 2),
         ("002.Laysan", "phoebastria_immutabilis", 3),
     ])
-    _, rfpath_2_skey, cids = build_img_ptrs(rfpaths, class_data=class_data)
+    _, rfpath_2_ekey, cids = build_img_ptrs(rfpaths, class_data=class_data)
 
-    assert set(rfpath_2_skey.keys()) == set(rfpaths)
+    assert set(rfpath_2_ekey.keys()) == set(rfpaths)
     assert set(cids) == {"diomedea_nigripes", "phoebastria_immutabilis"}
 
 
-def test_build_img_ptrs_skey_values_are_unique():
+def test_build_img_ptrs_ekey_values_are_unique():
     class_data, rfpaths = _make_class_data_and_rfpaths([
         ("001.Albatross", "diomedea_nigripes", 4),
         ("002.Laysan", "phoebastria_immutabilis", 4),
     ])
-    _, rfpath_2_skey, _ = build_img_ptrs(rfpaths, class_data=class_data)
+    _, rfpath_2_ekey, _ = build_img_ptrs(rfpaths, class_data=class_data)
 
-    skeys = list(rfpath_2_skey.values())
-    assert len(skeys) == len(set(skeys))
+    ekeys = list(rfpath_2_ekey.values())
+    assert len(ekeys) == len(set(ekeys))
 
 
 def test_build_img_ptrs_raises_on_unknown_class_dir():

@@ -4,4 +4,4 @@
 
 init: 2.0e-5
 decay-factor: null  # {null, [float]}; Cosine scheduler eta_min = lr.init * decay-factor; (null) Decay to 0.0
-warmup: 0.05  # [0.0, 1.0]; Linear LR warmup duration as a fraction of sample_volume (e.g. 0.02 -> 2% of sample_volume)
+warmup: 0.05  # [0.0, 1.0]; Linear LR warmup duration as a fraction of example_volume (e.g. 0.02 -> 2% of example_volume)

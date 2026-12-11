@@ -160,20 +160,20 @@ def _log_trial_error(dpath_trial: Path, idx_trial: int, n_trials: int, dataset: 
 def _log_crash(dpath_trial: Path, exc: Exception) -> None:
     """Write a per-crash error log under TRIAL_IDX/errors/, one file per crash (recovered *or* fatal),
     creating the dir on demand so it exists only once a crash has actually happened. Files are named
-    error-<n_samps_seen>-<k>.log: <n_samps_seen> is the trial's last-checkpointed sample count read from
+    error-<n_examps_seen>-<k>.log: <n_examps_seen> is the trial's last-checkpointed example count read from
     trial_metadata.json (the crashed subprocess is gone, so progress comes off disk; 0 before the first
     checkpoint), and <k> is the next free index for that count (0 for the first crash there, so repeated
     crashes at the same checkpoint don't clobber). The fatal crash is additionally summarized in the
     trial-root error.log by _log_trial_error, which the manifest keys the 'Failed' bucket off of."""
     fpath_meta = dpath_trial / "trial_metadata.json"
-    n_samps = load_json(fpath_meta)["progress"]["n_samps_seen"] if fpath_meta.exists() else 0
+    n_examps = load_json(fpath_meta)["progress"]["n_examps_seen"] if fpath_meta.exists() else 0
     dpath_errors = dpath_trial / "errors"
     dpath_errors.mkdir(parents=True, exist_ok=True)
-    idxs = [int(p.stem.rsplit("-", 1)[1]) for p in dpath_errors.glob(f"error-{n_samps}-*.log")]
+    idxs = [int(p.stem.rsplit("-", 1)[1]) for p in dpath_errors.glob(f"error-{n_examps}-*.log")]
     k = max(idxs) + 1 if idxs else 0
     stderr = exc.stderr if isinstance(exc, subprocess.CalledProcessError) else None
     body = _relevant_stderr(stderr) if stderr else traceback.format_exc()
-    (dpath_errors / f"error-{n_samps}-{k}.log").write_text(body + "\n")
+    (dpath_errors / f"error-{n_examps}-{k}.log").write_text(body + "\n")
 
 def _classify_crash(exc: Exception) -> str:
     """Bucket a trial crash by cause, from the subprocess's captured stderr (falls back to the
@@ -1450,7 +1450,7 @@ def _phase_steps(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict
         dpath_trial = _dpath_trial(dpath_phase, dataset, arm, coord, seed)
         trial_id = f"{dataset}/{arm}/{coord}/{plan.seeds.index(seed) + 1}"
         # the trainval phase trains every combo on the trainval partition and stops it at its refine-selected checkpoint
-        # (TrainConfig.chkpt_stop) instead of running to sample_volume
+        # (TrainConfig.chkpt_stop) instead of running to example_volume
         chkpt_stop = plan.chkpt_stops[(dataset, arm, coord)] if plan.chkpt_stops is not None else None
 
         # the coord dir (and with it the arm dir) is created here, at trial launch, not when the plan is

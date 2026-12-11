@@ -11,7 +11,7 @@ runs wherever metadata/ is -- the raw dataset is not needed.
 DATASET     cub | leps -- that dataset's split alone; omitted, every dataset's
 
 The figures are drawn by the function split generation draws them with (split_gen.generate_figures), from the same
-inputs, read back off the split: how many samples of each class every partition holds, the n-shot buckets, and each
+inputs, read back off the split: how many examples of each class every partition holds, the n-shot buckets, and each
 class's penultimate rank (metadata/DATASET/class_data.pkl). The figures directory is deleted and redrawn whole.
 """
 
@@ -25,35 +25,35 @@ from utils.paths import paths
 from utils.utils import load_split
 
 
-def split_skeys(split):
-    """A split's partition sample keys as the figure code takes them, {partition: {(cid, samp_idx)}} (trainval
-    included), and its classes' sample counts over the whole split, {cid: n}. A split.pkl keeps no sample index, so
-    a class's samples are numbered as they are read -- the figures count a class's samples per partition and never
+def split_ekeys(split):
+    """A split's partition example keys as the figure code takes them, {partition: {(cid, examp_idx)}} (trainval
+    included), and its classes' example counts over the whole split, {cid: n}. A split.pkl keeps no example index, so
+    a class's examples are numbered as they are read -- the figures count a class's examples per partition and never
     look one up. Every image of a split's classes is in one of its partitions, so the counts are the image counts
     the split was generated from."""
-    cid_2_n_samps = defaultdict(int)
-    skeys_pts = {}
+    cid_2_n_examps = defaultdict(int)
+    ekeys_pts = {}
     for pt in ("train", "val_id", "test_id", "val_ood", "test_ood"):
-        skeys_pts[pt] = set()
+        ekeys_pts[pt] = set()
         for datum in split.get_data(pt):
             cid = split.enc2cid[datum["class_enc"]]
-            skeys_pts[pt].add((cid, cid_2_n_samps[cid]))
-            cid_2_n_samps[cid] += 1
-    add_trainval(skeys_pts)
-    return skeys_pts, dict(cid_2_n_samps)
+            ekeys_pts[pt].add((cid, cid_2_n_examps[cid]))
+            cid_2_n_examps[cid] += 1
+    add_trainval(ekeys_pts)
+    return ekeys_pts, dict(cid_2_n_examps)
 
 def regen_split_figs(dataset):
     split_name = get_config_splits().split
     split = load_split(dataset, split_name)
-    skeys_pts, cid_2_n_samps = split_skeys(split)
-    cids = sorted(cid_2_n_samps)
+    ekeys_pts, cid_2_n_examps = split_ekeys(split)
+    cids = sorted(cid_2_n_examps)
     penult_2_cids = build_penult_2_cids(cids, load_cid_2_penult(dataset))
 
     # the two fields of the manager the figure code reads; GenSplitDataManager.setup() is split generation's (it
     # announces a generation and seeds one)
     GenSplitDataManager.dataset = dataset
     GenSplitDataManager.dpath_figs = paths["metadata"][dataset] / f"splits/{split_name}/figures"
-    generate_figures(cids, skeys_pts, penult_2_cids, cid_2_n_samps, split.nshot)
+    generate_figures(cids, ekeys_pts, penult_2_cids, cid_2_n_examps, split.nshot)
 
 def main():
     args = sys.argv[1:]

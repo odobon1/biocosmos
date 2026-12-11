@@ -17,8 +17,8 @@ def build_wting(cfg_wting, dataset, split, train_pt, dim, batch_size):
     - batch_size --- Global train batch size; only consumed by the 2D (pair-probability) path
 
     Returns:
-    - counts ---- Per-class sample counts for the train partition, NaN for absent classes; pt[n_classes]
-    - wt_mean --- Frequency-weighted mean weight (the average drawn sample (pair) has unit weight after
+    - counts ---- Per-class example counts for the train partition, NaN for absent classes; pt[n_classes]
+    - wt_mean --- Frequency-weighted mean weight (the average drawn example (pair) has unit weight after
       normalization, keeping expected batch weight mass ~B); dataset-level constant, computed once at startup
     """
     counts = torch.tensor(load_split(dataset, split).class_counts[train_pt], dtype=torch.float64)

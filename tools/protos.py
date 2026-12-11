@@ -83,12 +83,12 @@ for i in tqdm(range(len(cids) // cfg.general["batch-size"] + 1)):
 for partition_k in tqdm(protos.keys()):
     for cid_k in protos[partition_k].keys():
 
-        n_samps = protos[partition_k][cid_k]["count"]
+        n_examps = protos[partition_k][cid_k]["count"]
         embs_k = torch.stack(protos[partition_k][cid_k]["embs"])  # pt[N, D]
         proto_k = torch.mean(embs_k, dim=0)  # pt[D]
         proto_k = F.normalize(proto_k, p=2, dim=0)  # normalized to unit length
 
-        protos[partition_k][cid_k] = {"prototype": proto_k, "n_samples": n_samps}
+        protos[partition_k][cid_k] = {"prototype": proto_k, "n_examples": n_examps}
 
 save_pickle(protos, f"prototypes_{cfg.dataset}_cos-cos_1-0.pkl")
 

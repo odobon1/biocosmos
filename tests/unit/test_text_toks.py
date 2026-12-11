@@ -58,14 +58,14 @@ def test_batch_stats_and_log_line(tmp_path):
                          [2, 6, 7, 8, 9, 10, 11, 1]])
     wrapper = SimpleNamespace(tokenizer=_hf_tokenizer(pad=1, eos=1, unk=2), world_size=1)
     stats = VLMWrapper._text_toks(wrapper, toks)
-    assert stats == dict(min_toks=3, max_toks=8, max_len=8, n_unk_samps=2, batch_size=3, min_unk_toks=0, max_unk_toks=2)
+    assert stats == dict(min_toks=3, max_toks=8, max_len=8, n_unk_examps=2, batch_size=3, min_unk_toks=0, max_unk_toks=2)
 
     diag = {"emb-logit-grads": False, "grad-norm-model": False, "delta-norm-model": False, "sim-targ-stats": False,
             "text-toks": True}
     _log_batch(tmp_path / "on", diag, stats)
     assert (tmp_path / "on" / "batch" / "text_toks.log").read_text() == (
         "#" * 32 + " Epoch 1/2 " + "#" * 32 + "\n"
-        "batch 4:   min_toks=3/8 max_toks=8/8 n_unk_samps=2/3 min_unk_toks=0 max_unk_toks=2\n"
+        "batch 4:   min_toks=3/8 max_toks=8/8 n_unk_examps=2/3 min_unk_toks=0 max_unk_toks=2\n"
     )
     # only the logs something writes to exist: the other diagnostics are off, and so are their logs
     assert sorted(p.name for p in (tmp_path / "on" / "batch").iterdir()) == ["general.log", "scale_bias.log", "text_toks.log"]

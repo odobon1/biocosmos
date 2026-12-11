@@ -43,7 +43,7 @@ dataloader-timeout: 600
 
 # read images from the prebuilt per-dataset pack (tools/build_img_cache.py),
 # staged once per node to node-local scratch (SLURM_TMPDIR/TMPDIR//tmp) -- replaces
-# per-sample reads from the shared FS. Errors at startup if the pack hasn't been built.
+# per-example reads from the shared FS. Errors at startup if the pack hasn't been built.
 use-img-cache: true  # {true, false}
 
 eval:

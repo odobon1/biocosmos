@@ -207,10 +207,10 @@ def test_train_config_rejects_yaml_string_scientific_notation(monkeypatch: pytes
 
 
 def test_train_config_rejects_warmup_out_of_range(monkeypatch: pytest.MonkeyPatch) -> None:
-    # lr.warmup is a fraction of sample_volume -- a stale absolute sample count must fail loudly
+    # lr.warmup is a fraction of example_volume -- a stale absolute example count must fail loudly
     patch_hw(monkeypatch)
 
-    with pytest.raises(ValueError, match="lr.warmup must be a fraction of sample_volume"):
+    with pytest.raises(ValueError, match="lr.warmup must be a fraction of example_volume"):
         TrainConfig(**field_kwargs(make_train_config_dummy(lr={"init": 1.0e-5, "decay-factor": 1.0e-3, "warmup": 200_000})))
 
 
@@ -683,30 +683,30 @@ def test_dataset_specific_defaults_use_passed_snapshot(monkeypatch: pytest.Monke
     assert (out["general"]["n-epochs"], out["general"]["n-chkpts"]) == (100, 50)
 
 
-# cub main7 train split has 5_549 samples (the dummy's dataset/split)
+# cub main7 train split has 5_549 examples (the dummy's dataset/split)
 def test_train_config_chain_floor_null_disables_chaining(monkeypatch: pytest.MonkeyPatch) -> None:
     patch_hw(monkeypatch)
 
     cfg = TrainConfig(**field_kwargs(make_train_config_dummy()))
 
     assert cfg.chain_perms is None
-    assert cfg.samps_per_pass == 5_544  # 693 batches of 8 (drop_last trims the 5-sample remainder)
-    assert cfg.samps_per_epoch == 5_544  # no chaining: an epoch is one batch-truncated pass
-    assert cfg.sample_volume == 5_544  # n_epochs 1 x samps_per_epoch
+    assert cfg.examps_per_pass == 5_544  # 693 batches of 8 (drop_last trims the 5-example remainder)
+    assert cfg.examps_per_epoch == 5_544  # no chaining: an epoch is one batch-truncated pass
+    assert cfg.example_volume == 5_544  # n_epochs 1 x examps_per_epoch
     assert cfg.epochs_per_pass == 1
     assert cfg.n_passes == 1
 
 
 def test_train_config_truncated_volume_prevents_extra_pass(monkeypatch: pytest.MonkeyPatch) -> None:
-    # batch_size 32 doesn't divide the 5_549-sample train set: drop_last trims each pass to 5_536,
-    # and dropped samples don't count toward sample_volume, so 5 epochs = exactly 5 passes
+    # batch_size 32 doesn't divide the 5_549-example train set: drop_last trims each pass to 5_536,
+    # and dropped examples don't count toward example_volume, so 5 epochs = exactly 5 passes
     patch_hw(monkeypatch)
 
     cfg = TrainConfig(**field_kwargs(make_train_config_dummy(n_epochs=5, batch_size=32)))
 
-    assert cfg.samps_per_pass == 5_536  # 173 batches of 32
-    assert cfg.samps_per_epoch == 5_536
-    assert cfg.sample_volume == 27_680  # 5 x 5_536
+    assert cfg.examps_per_pass == 5_536  # 173 batches of 32
+    assert cfg.examps_per_epoch == 5_536
+    assert cfg.example_volume == 27_680  # 5 x 5_536
     assert cfg.n_passes == 5  # no bleed into a 6th pass
 
 
@@ -724,16 +724,16 @@ def test_train_config_chain_floor_chains_permutations(monkeypatch: pytest.Monkey
     cfg = TrainConfig(**field_kwargs(make_train_config_dummy(chain_floor=100_000, n_epochs=202, n_chkpts=2)))  # n_chkpts a divisor of n_epochs
 
     assert cfg.chain_perms == 19  # E_chain_nom = ceil(100_000 / 5_549)
-    assert cfg.samps_per_pass == 105_424  # X_chain = 19 x 5_549 batch-aligned (the 7-sample tail carries into the next pass)
-    assert cfg.epochs_per_pass == 19  # E_chain: the 7-sample carry (< 5_549) doesn't shift a permutation out of the window
-    assert cfg.samps_per_epoch == 5_549  # chained: epochs stay nominal train-set permutations
-    assert cfg.sample_volume == 1_120_898  # 202 x 5_549
+    assert cfg.examps_per_pass == 105_424  # X_chain = 19 x 5_549 batch-aligned (the 7-example tail carries into the next pass)
+    assert cfg.epochs_per_pass == 19  # E_chain: the 7-example carry (< 5_549) doesn't shift a permutation out of the window
+    assert cfg.examps_per_epoch == 5_549  # chained: epochs stay nominal train-set permutations
+    assert cfg.example_volume == 1_120_898  # 202 x 5_549
     assert cfg.n_passes == 11  # ceil(1_120_898 / 105_424)
 
 
 def test_train_config_chaining_credits_epochs_touched_by_truncated_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     # batch_size > train set size: batch alignment cuts more than a full permutation off the
-    # nominal window (105_431 -> 98_304 consumed; the 7_127-sample tail > 5_549 leads the next
+    # nominal window (105_431 -> 98_304 consumed; the 7_127-example tail > 5_549 leads the next
     # pass), so the pass credits only the permutations' worth it actually consumes:
     # ceil(98_304 / 5_549) = 18 < chain_perms 19
     patch_hw(monkeypatch)
@@ -741,7 +741,7 @@ def test_train_config_chaining_credits_epochs_touched_by_truncated_pass(monkeypa
     cfg = TrainConfig(**field_kwargs(make_train_config_dummy(chain_floor=100_000, batch_size=8_192)))
 
     assert cfg.chain_perms == 19
-    assert cfg.samps_per_pass == 98_304  # 12 batches of 8_192
+    assert cfg.examps_per_pass == 98_304  # 12 batches of 8_192
     assert cfg.epochs_per_pass == 18
 
 
@@ -1721,7 +1721,7 @@ def test_get_config_train_checks_baseline_overrides_for_inert_ones_with_the_arms
 
 
 def test_train_config_rejects_chkpt_stop_out_of_range(monkeypatch: pytest.MonkeyPatch) -> None:
-    # chkpt_stop is a checkpoint index, 0..n_chkpts (the dummy's n_chkpts is 10); null runs to sample_volume
+    # chkpt_stop is a checkpoint index, 0..n_chkpts (the dummy's n_chkpts is 10); null runs to example_volume
     patch_hw(monkeypatch)
 
     for chkpt_stop in (-1, 11):

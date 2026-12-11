@@ -139,7 +139,7 @@ class PhyloVCV:
     
     def get_targ(self, cid_a: str, cid_b: str) -> float:
         """
-        Returns the phylo target between two samples.
+        Returns the phylo target between two examples.
         Currently only used for verification purposes.
         """
         i = self._cid_to_idx[cid_a]
@@ -153,7 +153,7 @@ class PhyloVCV:
         targs = self.targs[np.ix_(idxs, idxs)]  # pt[B, B]; advanced indexing returns a writeable copy
 
         # same-cid pairs are fully positive (1.0). targs' diagonal is 1.0 by construction;
-        # same-species samples are pinned to it explicitly rather than relying on that.
+        # same-species examples are pinned to it explicitly rather than relying on that.
         cids_arr = np.asarray(cids_b, dtype=object)
         targs[cids_arr[:, None] == cids_arr[None, :]] = 1.0
 

@@ -6,15 +6,15 @@ from utils.data import ChainShuffleDistributedSampler, EpochEncodingDistributedS
 @pytest.mark.integration
 def test_chain_shuffle_windows_tile_one_continuous_stream() -> None:
     n = 50
-    samps_per_pass = 140  # not a multiple of n: windows open and close mid-permutation
+    examps_per_pass = 140  # not a multiple of n: windows open and close mid-permutation
 
-    sampler = ChainShuffleDistributedSampler(list(range(n)), samps_per_pass=samps_per_pass, num_replicas=1, rank=0)
+    sampler = ChainShuffleDistributedSampler(list(range(n)), examps_per_pass=examps_per_pass, num_replicas=1, rank=0)
     epoch0 = list(iter(sampler))
     sampler.set_epoch(1)
     epoch1 = list(iter(sampler))
 
-    assert len(epoch0) == len(epoch1) == len(sampler) == samps_per_pass
-    # the 10 samples of perm 2 chopped off by epoch 0's window lead epoch 1 instead of being dropped
+    assert len(epoch0) == len(epoch1) == len(sampler) == examps_per_pass
+    # the 10 examples of perm 2 chopped off by epoch 0's window lead epoch 1 instead of being dropped
     assert [idx // n for idx in epoch0[-40:]] == [2] * 40
     assert [idx // n for idx in epoch1[:10]] == [2] * 10
     stream = epoch0 + epoch1  # consecutive epochs tile the stream with nothing dropped between
@@ -30,18 +30,18 @@ def test_chain_shuffle_windows_tile_one_continuous_stream() -> None:
 @pytest.mark.integration
 def test_chain_shuffle_ranks_partition_the_window() -> None:
     n = 10
-    samps_per_pass = 40
+    examps_per_pass = 40
 
-    r0 = list(iter(ChainShuffleDistributedSampler(list(range(n)), samps_per_pass=samps_per_pass, num_replicas=2, rank=0)))
-    r1 = list(iter(ChainShuffleDistributedSampler(list(range(n)), samps_per_pass=samps_per_pass, num_replicas=2, rank=1)))
+    r0 = list(iter(ChainShuffleDistributedSampler(list(range(n)), examps_per_pass=examps_per_pass, num_replicas=2, rank=0)))
+    r1 = list(iter(ChainShuffleDistributedSampler(list(range(n)), examps_per_pass=examps_per_pass, num_replicas=2, rank=1)))
 
-    assert len(r0) == len(r1) == samps_per_pass // 2
+    assert len(r0) == len(r1) == examps_per_pass // 2
     assert not set(r0) & set(r1)
     # together the ranks cover every (perm, item) pair of the window exactly once
-    assert sorted(r0 + r1) == list(range(samps_per_pass))
+    assert sorted(r0 + r1) == list(range(examps_per_pass))
     # ranks take strided (interleaved) halves of the stream window, so each global batch of
     # world_size sub-batches reassembles a contiguous window of the stream
-    full = list(iter(ChainShuffleDistributedSampler(list(range(n)), samps_per_pass=samps_per_pass, num_replicas=1, rank=0)))
+    full = list(iter(ChainShuffleDistributedSampler(list(range(n)), examps_per_pass=examps_per_pass, num_replicas=1, rank=0)))
     assert r0 == full[0::2]
     assert r1 == full[1::2]
 
@@ -49,11 +49,11 @@ def test_chain_shuffle_ranks_partition_the_window() -> None:
 @pytest.mark.integration
 def test_chain_shuffle_wraps_whole_permutations_when_batches_exceed_them() -> None:
     # batch_size > len(dataset): windows span several permutations, and an epoch boundary can wrap
-    # more than a permutation's worth of samples to the front of the next window
+    # more than a permutation's worth of examples to the front of the next window
     n = 10
-    samps_per_pass = 25
+    examps_per_pass = 25
 
-    sampler = ChainShuffleDistributedSampler(list(range(n)), samps_per_pass=samps_per_pass, num_replicas=1, rank=0)
+    sampler = ChainShuffleDistributedSampler(list(range(n)), examps_per_pass=examps_per_pass, num_replicas=1, rank=0)
     epoch0 = list(iter(sampler))
     sampler.set_epoch(1)
     epoch1 = list(iter(sampler))
@@ -65,9 +65,9 @@ def test_chain_shuffle_wraps_whole_permutations_when_batches_exceed_them() -> No
 @pytest.mark.integration
 def test_chain_shuffle_epochs_deterministic_and_disjoint() -> None:
     n = 50
-    samps_per_pass = 100
+    examps_per_pass = 100
 
-    sampler = ChainShuffleDistributedSampler(list(range(n)), samps_per_pass=samps_per_pass, num_replicas=1, rank=0)
+    sampler = ChainShuffleDistributedSampler(list(range(n)), examps_per_pass=examps_per_pass, num_replicas=1, rank=0)
     epoch0 = list(iter(sampler))
     epoch0_again = list(iter(sampler))
     sampler.set_epoch(1)
@@ -81,8 +81,8 @@ def test_chain_shuffle_epochs_deterministic_and_disjoint() -> None:
 
 def test_seed_decides_the_stream():
     # a trial's seed decides its train batch order: the same seed cuts the same stream, another seed another one
-    n, samps_per_pass = 10, 8
-    stream = lambda seed: list(iter(ChainShuffleDistributedSampler(list(range(n)), samps_per_pass=samps_per_pass, seed=seed,
+    n, examps_per_pass = 10, 8
+    stream = lambda seed: list(iter(ChainShuffleDistributedSampler(list(range(n)), examps_per_pass=examps_per_pass, seed=seed,
                                                                    num_replicas=1, rank=0)))
     assert stream(3) == stream(3)
     assert stream(3) != stream(4)

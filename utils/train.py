@@ -70,7 +70,7 @@ class TrialData:
         self.fpath_data = dpath_trial / "data_trial.pkl"
 
         self.data_epoch = {
-            "n_samps_seen": [],
+            "n_examps_seen": [],
             "lr": [],
             "loss_train": [],
             "loss_raw_train": [],
@@ -219,7 +219,7 @@ class TrialData:
             "block_bound": [],
         }
         self.data_eval = {
-            "n_samps_seen": [],
+            "n_examps_seen": [],
         }
         self.data = {
             "epoch": self.data_epoch,
@@ -234,11 +234,11 @@ class TrialData:
         self.timer_trial = Timer()
         self.timer_trial.start()
 
-    def update_train_batch(self, n_samps_seen, lr=None, loss_train=None, loss_raw_train=None, grad_norm_model=None,
+    def update_train_batch(self, n_examps_seen, lr=None, loss_train=None, loss_raw_train=None, grad_norm_model=None,
                            delta_norm_model=None, batch_stats=None,
                            grad_sum_sim=None, logit_scalars=None):
 
-        self.data_epoch["n_samps_seen"].append(n_samps_seen)
+        self.data_epoch["n_examps_seen"].append(n_examps_seen)
 
         if lr is not None:
             self.data_epoch["lr"].append(lr)
@@ -259,7 +259,7 @@ class TrialData:
             for key, value in logit_scalars.items():
                 self.data_epoch[key].append(value)
 
-    def update_eval(self, n_samps_seen):
+    def update_eval(self, n_examps_seen):
 
         def append_nested(dst, src):
             for score_name, score_value in src.items():
@@ -274,7 +274,7 @@ class TrialData:
 
         self.n_evals += 1
 
-        self.data_eval["n_samps_seen"].append(n_samps_seen)
+        self.data_eval["n_examps_seen"].append(n_examps_seen)
 
         for k, v in self.eval_metrics.items():
             if k not in self.data_eval:
@@ -397,10 +397,10 @@ class ArtifactManager:
         # unreadable, on storage that is misbehaving -- which is reported here, by name, on every rank.
         point = chkpt.resume_point(ArtifactManager.dpath_model_checkpoint)
         if point is None and ArtifactManager.fpath_metadata_trial.exists():
-            n_samps_seen = load_json(ArtifactManager.fpath_metadata_trial)["progress"]["n_samps_seen"]
-            if n_samps_seen > 0:
+            n_examps_seen = load_json(ArtifactManager.fpath_metadata_trial)["progress"]["n_examps_seen"]
+            if n_examps_seen > 0:
                 raise chkpt.ChkptError(
-                    f"{ArtifactManager.dpath_trial} records progress ({n_samps_seen:,} samples) but holds no checkpoint "
+                    f"{ArtifactManager.dpath_trial} records progress ({n_examps_seen:,} examples) but holds no checkpoint "
                     f"under {ArtifactManager.dpath_model_checkpoint} -- its state is uncertain, so it is left as it is "
                     f"and not restarted. If the checkpoint is really gone, delete the trial dir to rerun the trial."
                 )
@@ -633,16 +633,16 @@ class ArtifactManager:
             save_json(metadata, fpath_config)
 
         fpath_meta = ArtifactManager.dpath_coord / "coord_metadata.json"
-        # horizon: the trial duration in optimizer steps and the samples those steps actually consume, with
-        # the LR warmup's share OF each total (not additional to it). Sample volume is data-derived
+        # horizon: the trial duration in optimizer steps and the examples those steps actually consume, with
+        # the LR warmup's share OF each total (not additional to it). Example volume is data-derived
         # (train-set size); identical across trials of a coord/dataset, so overwriting is idempotent. Every
-        # batch is a full batch_size (drop_last) and training breaks the moment n_samps_seen >= sample_volume,
-        # hence ceil -- so n_samps overshoots the sample_volume / warmup targets to the batch that reaches them
+        # batch is a full batch_size (drop_last) and training breaks the moment n_examps_seen >= example_volume,
+        # hence ceil -- so n_examps overshoots the example_volume / warmup targets to the batch that reaches them
         # (the targets themselves need not be batch-aligned: chain-shuffle's nominal epochs, the warmup
-        # fraction). The warmup converts the way the trainer does (warmup fraction -> samples -> steps,
-        # train.py's scheduler warmup-step count). samps_per_epoch converts n_samps_seen to epochs.
-        n_steps = math.ceil(cfg_train.sample_volume / cfg_train.general["batch-size"])
-        n_steps_warmup = math.ceil(round(cfg_train.lr["warmup"] * cfg_train.sample_volume) / cfg_train.general["batch-size"])
+        # fraction). The warmup converts the way the trainer does (warmup fraction -> examples -> steps,
+        # train.py's scheduler warmup-step count). examps_per_epoch converts n_examps_seen to epochs.
+        n_steps = math.ceil(cfg_train.example_volume / cfg_train.general["batch-size"])
+        n_steps_warmup = math.ceil(round(cfg_train.lr["warmup"] * cfg_train.example_volume) / cfg_train.general["batch-size"])
         # created or updated as one section under the coord dir's lock: the file is shared with the runner's crash
         # counts and every trial's reselection (update_json), and two trials of the coord can start together
         with dir_lock(ArtifactManager.dpath_coord):
@@ -657,9 +657,9 @@ class ArtifactManager:
                     "sel_chkpt": {},
                 }
             metadata_coord["horizon"] = {
-                "n_samps": {"total": n_steps * cfg_train.general["batch-size"], "warmup": n_steps_warmup * cfg_train.general["batch-size"]},
+                "n_examps": {"total": n_steps * cfg_train.general["batch-size"], "warmup": n_steps_warmup * cfg_train.general["batch-size"]},
                 "n_steps": {"total": n_steps, "warmup": n_steps_warmup},
-                "samps_per_epoch": cfg_train.samps_per_epoch,
+                "examps_per_epoch": cfg_train.examps_per_epoch,
             }
             save_json(metadata_coord, fpath_meta)
 
@@ -696,11 +696,11 @@ class ArtifactManager:
 
     @staticmethod
     @rank0
-    def save_metadata_trial(data: TrialData, idx_epoch: int, time_tracker: TimeTracker, epoch: int, n_epochs, n_chkpts: int, n_samps_seen: int, mem, killed, init_flag=False, base_selected=False):
+    def save_metadata_trial(data: TrialData, idx_epoch: int, time_tracker: TimeTracker, epoch: int, n_epochs, n_chkpts: int, n_examps_seen: int, mem, killed, init_flag=False, base_selected=False):
         # killed: whether the trial was killed at its kill checkpoint (kill-thresh)
         runtime_data = ArtifactManager._get_trial_runtime_data(data, idx_epoch, time_tracker)
-        # epoch/n_epochs feed the manifest's progress display; n_samps_seen stays for crash-log keying
-        progress_data = {"epoch": epoch, "n_epochs": n_epochs, "n_samps_seen": n_samps_seen}
+        # epoch/n_epochs feed the manifest's progress display; n_examps_seen stays for crash-log keying
+        progress_data = {"epoch": epoch, "n_epochs": n_epochs, "n_examps_seen": n_examps_seen}
         now = central_now()
         if init_flag:
             metadata_trial = {
@@ -843,7 +843,7 @@ class ArtifactManager:
             "model": train_pipe.modelw._unwrapped_model.state_dict(),
             "optimizer": train_pipe.opt.state_dict(),
             "lr_sched": train_pipe.lr_sched.state_dict(),
-            "n_samps_seen": train_pipe.n_samps_seen,
+            "n_examps_seen": train_pipe.n_examps_seen,
             "n_batches_seen": train_pipe.n_batches_seen,
             "idx_epoch": train_pipe.idx_epoch,
             "idx_batch": idx_batch,
@@ -889,11 +889,11 @@ class ArtifactManager:
 
     @staticmethod
     @rank0
-    def commit_checkpoint(gen, world_size, n_samps_seen):
+    def commit_checkpoint(gen, world_size, n_examps_seen):
         """Publish generation `gen` as the trial's resume point in place of the last one (utils.chkpt.commit): rank
         0's train + trial state and every rank's RNG state, all of which must be on disk by now."""
         fnames = ["train_state.pt", "trial_state.pkl", *(f"rng_state_rank{rank}.pt" for rank in range(world_size))]
-        chkpt.commit(ArtifactManager.dpath_model_checkpoint, gen, fnames, n_samps_seen)
+        chkpt.commit(ArtifactManager.dpath_model_checkpoint, gen, fnames, n_examps_seen)
 
     @staticmethod
     def load_train_state():

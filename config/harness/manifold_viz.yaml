@@ -68,7 +68,7 @@ bg-color: "#F5F5DC"  # Panel background color in hex format; (null) White
 
 color:
   seed: 42  # Rotates the whole palette (phase offset); Changes the colors, keeps the count-ordering;
-  # Colors are assigned to classes in order of sample count (golden-ratio hue + low-discrepancy
+  # Colors are assigned to classes in order of example count (golden-ratio hue + low-discrepancy
   # vibrancy), so similar-count classes get maximally different colors and near-identical colors
   # only land on classes with very different counts; Each band fixes a "vibrancy" via saturation
   # (0-1, color intensity) and lightness (0-1, darkness->brightness); `weight` is each band's

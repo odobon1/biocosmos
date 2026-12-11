@@ -381,7 +381,7 @@ def _complete_on_disk(trial: Trial, launch: plan.Launch, render_owed: bool = Fal
     launch.dpath_trial.mkdir(parents=True, exist_ok=True)
     (launch.dpath_trial / "trial_metadata.json").write_text(json.dumps(
         {"dataset": trial.dataset, "complete": True, "render_owed": render_owed, "killed": False, "runtime": {"trial": "3661.0"},
-         "progress": {"epoch": 1, "n_epochs": 35, "n_samps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}))
+         "progress": {"epoch": 1, "n_epochs": 35, "n_examps_seen": 200_000}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}))
 
 def _run(pool: Pool, trial: Trial, job: str = "1") -> None:
     token, _ = queue.claim(pool, trial, ident(job))
@@ -442,7 +442,7 @@ def test_trial_configs_are_those_the_campaign_runner_builds(study, monkeypatch) 
         dpath.mkdir(parents=True)
         (dpath / "trial_metadata.json").write_text(json.dumps(
             {"dataset": "cub", "complete": False, "killed": False, "runtime": {"trial": "1.0"},
-             "progress": {"epoch": 1, "n_epochs": 1, "n_samps_seen": 1}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}))
+             "progress": {"epoch": 1, "n_epochs": 1, "n_examps_seen": 1}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}))
     monkeypatch.setattr(cr, "_run_trial_subprocess", fake_trial)
     assert cr.run_study(CAMP, "manual", None)[0]
 
@@ -597,7 +597,7 @@ def test_a_study_belongs_to_the_runner_that_started_it(study, monkeypatch) -> No
         dpath.mkdir(parents=True)
         (dpath / "trial_metadata.json").write_text(json.dumps(
             {"dataset": "cub", "complete": False, "killed": False, "runtime": {"trial": "1.0"},
-             "progress": {"epoch": 1, "n_epochs": 1, "n_samps_seen": 1}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}))
+             "progress": {"epoch": 1, "n_epochs": 1, "n_examps_seen": 1}, "n_crashes": {"ram": 0, "vram": 0, "other": 0}}))
     monkeypatch.setattr(cr, "_run_trial_subprocess", fake_trial)
 
     # a study a chain started is the chain's to finish: campaign_runner refuses it, and launches nothing of it
@@ -672,7 +672,7 @@ def test_a_trial_taken_up_where_an_earlier_chain_left_it_is_not_progress(study, 
     study("camp")
     dpath_gen = cr._dpath_trial(cr._dpath_phase(CAMP, "camp", "screen"), "cub", "sp", "base", 42) / "chkpts/in_progress/gen-000003"
     dpath_gen.mkdir(parents=True)
-    (dpath_gen / "manifest.json").write_text(json.dumps({"gen": 3, "n_samps_seen": 300, "files": {}}))
+    (dpath_gen / "manifest.json").write_text(json.dumps({"gen": 3, "n_examps_seen": 300, "files": {}}))
     pool = plan.prepare("p1", CAMP, "camp", budget=8, job="1")
     plan.advance(pool, queue.view(pool))
     sp, hp = (trial for trial, _ in queue.view(pool).trials)

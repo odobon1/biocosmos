@@ -58,94 +58,94 @@ def build_penult_2_cids(cids, cid_2_penult):
     return penult_2_cids
 
 def strat_sample_partition(
-    n_classes: int,
+    n_strata: int,
     n_draws: int,
-    n_insts_2_classes: Dict[int, List[str]],
-    class_2_insts: Dict[str, List[str | Tuple[str, int]]],
-    insts: Set[str | Tuple[str, int]],
+    n_units_2_strata: Dict[int, List[str]],
+    stratum_2_units: Dict[str, List[str | Tuple[str, int]]],
+    units: Set[str | Tuple[str, int]],
     seed: int = None,
 ) -> Tuple[
     Set[str | Tuple[str, int]],
     Set[str | Tuple[str, int]],
 ]:
 
-    def compute_class_hits(n_draws, n_classes):
-        class_hits = [n_draws // n_classes] * n_classes
-        plus_ones = n_draws % n_classes
+    def compute_stratum_hits(n_draws, n_strata):
+        stratum_hits = [n_draws // n_strata] * n_strata
+        plus_ones = n_draws % n_strata
         for i in range(plus_ones):
-            class_hits[i] += 1
-        return class_hits
+            stratum_hits[i] += 1
+        return stratum_hits
 
     rng = random.Random(seed)
 
-    insts_rem = copy.deepcopy(insts)
-    insts_eval = []
+    units_rem = copy.deepcopy(units)
+    units_eval = []
 
-    n_insts_rem = len(insts_rem)
-    n_classes_rem = n_classes
+    n_units_rem = len(units_rem)
+    n_strata_rem = n_strata
     n_draws_rem = n_draws
 
-    max_count_bucket = max(n_insts_2_classes.keys()) if len(n_insts_2_classes) > 0 else 0
+    max_count_bucket = max(n_units_2_strata.keys()) if len(n_units_2_strata) > 0 else 0
     i = 0
     while True:
         i += 1
-        classes_i = list(n_insts_2_classes[i])
-        if classes_i:
-            n_classes_i = len(classes_i)
-            n_instances_i = n_classes_i * i
-            n_draws_i = round(n_instances_i * n_draws_rem / n_insts_rem)
+        strata_i = list(n_units_2_strata[i])
+        if strata_i:
+            n_strata_i = len(strata_i)
+            n_units_i = n_strata_i * i
+            n_draws_i = round(n_units_i * n_draws_rem / n_units_rem)
 
-            rng.shuffle(classes_i)
-            class_hits = compute_class_hits(n_draws_i, n_classes_i)
+            rng.shuffle(strata_i)
+            stratum_hits = compute_stratum_hits(n_draws_i, n_strata_i)
 
-            for idx, k in enumerate(class_hits):
-                c = classes_i[idx]
-                inst_hits = rng.sample(class_2_insts[c], k)
-                insts_eval += inst_hits
+            for idx, k in enumerate(stratum_hits):
+                stratum = strata_i[idx]
+                unit_hits = rng.sample(stratum_2_units[stratum], k)
+                units_eval += unit_hits
 
-            n_insts_rem -= n_instances_i
-            n_classes_rem -= n_classes_i
+            n_units_rem -= n_units_i
+            n_strata_rem -= n_strata_i
             n_draws_rem -= n_draws_i
 
-        # bucket size at which proportional drawing yields exactly 1 instance per class
+        # bucket size at which proportional drawing yields exactly 1 unit per stratum
         # phase 1 exit threshold uses same live ratio as draw calculation
-        if i >= (n_insts_rem / n_draws_rem) - 1 and (n_draws_rem >= n_classes_rem or n_classes_rem == 0):
+        if i >= (n_units_rem / n_draws_rem) - 1 and (n_draws_rem >= n_strata_rem or n_strata_rem == 0):
             break
 
         if i >= max_count_bucket:
             break
 
-    if n_draws_rem > 0 and n_classes_rem > 0:
-        classes_rem = []
-        insts_counts_rem = []
+    if n_draws_rem > 0 and n_strata_rem > 0:
+        strata_rem = []
+        units_counts_rem = []
 
-        for count in sorted(list(n_insts_2_classes.keys())):
+        for count in sorted(list(n_units_2_strata.keys())):
             if count <= i:
                 continue
 
-            classes = n_insts_2_classes[count]
-            for c in classes:
-                classes_rem += [c] * count
-                insts_c = class_2_insts[c]
-                for inst in insts_c:
-                    insts_counts_rem += [(inst, count)]
+            strata = n_units_2_strata[count]
+            for stratum in strata:
+                strata_rem += [stratum] * count
+                units_stratum = stratum_2_units[stratum]
+                for unit in units_stratum:
+                    units_counts_rem += [(unit, count)]
 
-        _, insts_counts_strat2 = train_test_split(
-            insts_counts_rem,
-            stratify=classes_rem,
+        _, units_counts_strat2 = train_test_split(
+            units_counts_rem,
+            stratify=strata_rem,
             test_size=n_draws_rem,
             shuffle=True,
             random_state=seed,
         )
 
-        insts_counts_strat2.sort(key=lambda x: (x[1], x[0]))
-        insts_strat2, _ = zip(*insts_counts_strat2)
-        insts_eval += insts_strat2
+        units_counts_strat2.sort(key=lambda x: (x[1], x[0]))
+        units_strat2, _ = zip(*units_counts_strat2)
+        units_eval += units_strat2
 
-    insts_pt = set(insts_eval)
-    insts_rem -= insts_pt
+    units_pt = set(units_eval)
+    units_rem -= units_pt
 
-    return insts_pt, insts_rem
+    return units_pt, units_rem
 
 def strat_sample_partition_ood(
     skeys_pool: Set[Tuple[str, int]],
@@ -166,9 +166,9 @@ def strat_sample_partition_ood(
     for cid in sorted(cids_pool):
         penult_2_cids[cid_2_penult[cid]].append(cid)
 
-    n_insts_2_classes_penult_lvl = defaultdict(list)
+    n_units_2_strata_penult_lvl = defaultdict(list)
     for penult, cids in penult_2_cids.items():
-        n_insts_2_classes_penult_lvl[len(cids)].append(penult)
+        n_units_2_strata_penult_lvl[len(cids)].append(penult)
 
     sample_once_more = True
     i = 0
@@ -178,11 +178,11 @@ def strat_sample_partition_ood(
             print(f"Warning: {i / 1_000}k seeds searched and no OOD partition found satisfying pct-ood-tol={GenSplitDataManager.cfg.pct_ood_tol}")
         
         cids_pt, cids_rem = strat_sample_partition(
-            n_classes=len(penult_2_cids),
+            n_strata=len(penult_2_cids),
             n_draws=n_cids_pt,
-            n_insts_2_classes=n_insts_2_classes_penult_lvl,
-            class_2_insts=penult_2_cids,
-            insts=set(cids_pool),
+            n_units_2_strata=n_units_2_strata_penult_lvl,
+            stratum_2_units=penult_2_cids,
+            units=set(cids_pool),
             seed=GenSplitDataManager.cfg.seed + i,
         )
 
@@ -230,20 +230,20 @@ def strat_sample_partition_id(
 
     n_samps_pt = round(n_samps_all * GenSplitDataManager.cfg.pct_partition)
 
-    n_insts_2_classes_leaf_lvl = defaultdict(list)
+    n_units_2_strata_leaf_lvl = defaultdict(list)
     cid_2_skeys_pool_multis = defaultdict(list)
 
     for cid in sorted(cids_pool_multis):
         skeys_pool_multis_cid = [(cid, sidx) for sidx in sorted(cid2sidxs_pool[cid])]
         cid_2_skeys_pool_multis[cid] = skeys_pool_multis_cid
-        n_insts_2_classes_leaf_lvl[len(skeys_pool_multis_cid)].append(cid)
+        n_units_2_strata_leaf_lvl[len(skeys_pool_multis_cid)].append(cid)
 
     skeys_pt, skeys_pool_multis = strat_sample_partition(
-        n_classes=len(cids_pool_multis),
+        n_strata=len(cids_pool_multis),
         n_draws=n_samps_pt,
-        n_insts_2_classes=n_insts_2_classes_leaf_lvl,
-        class_2_insts=cid_2_skeys_pool_multis,
-        insts=skeys_pool_multis,
+        n_units_2_strata=n_units_2_strata_leaf_lvl,
+        stratum_2_units=cid_2_skeys_pool_multis,
+        units=skeys_pool_multis,
         seed=GenSplitDataManager.cfg.seed,
     )
 

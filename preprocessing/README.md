@@ -837,12 +837,12 @@ stratified samplers, `generate_splits`)
 **Config:** `config/preprocessing/split_gen.yaml`
 - `split` — label for the output directory (default `main7`)
 - `seed` — RNG seed
-- `pct_partition` — fraction of classes/samples drawn into each eval partition
-- `pct_ood_tol` — tolerance on OOD sample volume vs. target; the OOD draw is a
+- `pct-partition` — fraction of classes/samples drawn into each eval partition
+- `pct-ood-tol` — tolerance on OOD sample volume vs. target; the OOD draw is a
   random search over seeds until within tolerance (too small ⇒ never terminates)
-- `size_dev` — partition size of the `dev` split
-- `nst_names` / `nst_seps` — n-shot bucket names and separators
-- `dev.debug_mode` — when true, applies `dev.debug` overrides
+- `size-dev` — partition size of the `dev` split
+- `nst-names` / `nst-seps` — n-shot bucket names and separators
+- `dev.debug-mode` — when true, applies `dev.debug` overrides
 
 **Figure config:** `config/render/split_figs.yaml` — how the split's figures are
 drawn, per dataset; read at every render (split generation and
@@ -866,7 +866,7 @@ A `split.pkl` bundles the per-partition data indexes (`train`, `val.id`,
 `val.ood`, `trainval`, `test.id`, `test.ood`), the class-ID↔encoding map, n-shot
 tracking buckets, per-class counts (train and trainval), and image normalization
 stats (train, trainval and whole). The `dev` split mirrors the partition keys and
-takes the first `size_dev` samples of each; it carries the full split's
+takes the first `size-dev` samples of each; it carries the full split's
 normalization stats.
 
 ### Re-rendering the figures
@@ -902,16 +902,19 @@ generation).
 ### Stratified splitting
 
 For ID/OOD partitions that aren't predefined by the dataset, each partition is
-drawn with a two-stage stratified sampler:
+drawn with a two-stage stratified sampler. The sampler draws *units* out of
+*strata*: for an OOD partition the units are classes (species) and the strata
+their penultimate ranks (genera); for an ID partition the units are samples and
+the strata their classes.
 
-1. **Sparse stratified split** (custom). Classes are grouped by instance count.
+1. **Sparse stratified split** (custom). Strata are grouped by unit count.
    The sampler draws proportionally from the smallest groups first (e.g. 7 of
-   every hundred 1-instance classes at a 7% target), ensuring the long tail is
+   every hundred 1-unit strata at a 7% target), ensuring the long tail is
    represented. Without this, standard stratified splitters leave low-count
-   classes completely unsampled, biasing evaluation away from few-shot
+   strata completely unsampled, biasing evaluation away from few-shot
    performance.
 2. **Standard stratified split** (sklearn `train_test_split`) for the remaining
-   larger classes, where it behaves well.
+   larger strata, where it behaves well.
 
 Within a single partition draw, OOD is drawn first (classes held out as unseen,
 stratified by penultimate rank: each genus gives up its share of species, so only a

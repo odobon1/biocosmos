@@ -4,15 +4,16 @@ python -m tools.regen_split_figs DATASET
 
 Re-render the figures of a dataset's split -- metadata/DATASET/splits/<split>/figures/, <split> the split
 config/preprocessing/split_gen.yaml names -- from its split.pkl, with the CURRENT plotting code of
-preprocessing/common/split_gen.py and config/render/split_figs.yaml settings: no resampling, no image decoding, and
+preprocessing/common/split_gen.py and config/render/strat_dist.yaml settings: no resampling, no image decoding, and
 split.pkl is only read. So edits to the figures' styling/layout take effect for an already-generated split, and it
 runs wherever metadata/ is -- the raw dataset is not needed.
 
 DATASET     cub | leps -- that dataset's split alone; omitted, every dataset's
 
 The figures are drawn by the function split generation draws them with (split_gen.generate_figures), from the same
-inputs, read back off the split: how many examples of each class every partition holds, the n-shot buckets, and each
-class's penultimate rank (metadata/DATASET/class_data.pkl). The figures directory is deleted and redrawn whole.
+inputs, read back off the split: how many examples of each class every partition holds, the n-shot buckets, the
+allocation records of its eval partitions, and each class's penultimate rank (metadata/DATASET/class_data.pkl). The
+figures directory is deleted and redrawn whole.
 """
 
 from collections import defaultdict
@@ -53,7 +54,7 @@ def regen_split_figs(dataset):
     # announces a generation and seeds one)
     GenSplitDataManager.dataset = dataset
     GenSplitDataManager.dpath_figs = paths["metadata"][dataset] / f"splits/{split_name}/figures"
-    generate_figures(cids, ekeys_pts, penult_2_cids, cid_2_n_examps, split.nshot)
+    generate_figures(cids, ekeys_pts, penult_2_cids, cid_2_n_examps, split.nshot, split.allocs)
 
 def main():
     args = sys.argv[1:]

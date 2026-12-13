@@ -53,6 +53,22 @@ def test_norm_stats_cover_the_train_partitions(dataset, split_name):
         assert all(0.0 < x <= 0.5 for x in stats["std"])
 
 
+# ─── allocation records ──────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("dataset", DATASETS)
+@pytest.mark.parametrize("split_name", ["main7", "dev"])
+def test_allocs_cover_the_eval_partitions(dataset, split_name):
+    allocs = load_pickle(paths["metadata"][dataset] / f"splits/{split_name}/split.pkl").allocs
+    assert set(allocs) == {"val_id", "test_id", "val_ood", "test_ood"}
+    for alloc in allocs.values():
+        assert set(alloc) == {"n_draws", "n_units", "n_singles", "alloc_frac", "sparse_cutoff"}
+        assert 0 < alloc["n_draws"] <= alloc["n_units"]
+        assert alloc["n_singles"] >= 0
+        assert 0 < alloc["alloc_frac"] < 1
+        # a sampled partition's is a stratum size; a partition that was not sampled has None
+        assert alloc["sparse_cutoff"] is None or alloc["sparse_cutoff"] >= 1
+
+
 # ─── rfpath coverage ─────────────────────────────────────────────────────────
 
 @pytest.mark.integration

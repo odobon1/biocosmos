@@ -236,12 +236,19 @@ class Split:
         nshot: Dict[str, Any],
         class_counts: Dict[str, np.ndarray],
         norm_stats: Dict[str, Dict[str, Tuple[float, ...]]],
+        allocs: Dict[str, Dict[str, Any]],
     ) -> None:
         self._data_indexes = data_indexes
         self.enc2cid = enc2cid
         self.nshot = nshot
         self.class_counts = class_counts
         self.norm_stats = norm_stats  # {train, trainval, whole: {mean, std: (R, G, B)}}, [0, 1] pixel scale
+        # {val_id, test_id, val_ood, test_ood: the partition's allocation record -- {n_draws: the units (OOD: classes,
+        # ID: examples) its draw was to take, n_units: the units of the pool the draw started from, n_singles: the
+        # units set aside before the draw (ID: the examples of single-example classes), alloc_frac: the fraction of
+        # the dataset it was to hold, sparse_cutoff: the strata of up to that many units were the stratified
+        # sampler's sparse stage's, the larger ones sklearn's; None for a partition that was not sampled}}
+        self.allocs = allocs
 
     def get_data(self, partition: str) -> List[Dict[str, Any]]:
         return assemble_data_index(self._data_indexes, partition)

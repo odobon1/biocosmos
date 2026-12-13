@@ -48,6 +48,10 @@ When your changes affect anything documented in a README (config paths, CLI comm
 - Don't leave documentation describing behavior that no longer applies — stale docs are another kind of orphan.
 - This applies even when the task description doesn't mention docs. If your change made a doc stale, fix it in the same change.
 
+`docs/SPLIT_GEN.md` is the exception:
+- Don't edit it without asking for approval first, even when a change makes it stale.
+- Recommending updates is welcome when sensible: say what is stale or missing and propose the wording, then wait for a go-ahead.
+
 The test: Every changed line should trace directly to the user's request.
 
 ## 4. No Legacy Support

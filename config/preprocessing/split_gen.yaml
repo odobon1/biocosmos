@@ -4,8 +4,12 @@
 seed: 42
 split: main7
 
-pct-partition: 0.07
-pct-ood-tol: 0.0001  # tolerance for how close OOD example volume must be to target percentage; careful, this parameter dictates required accuracy as the stopping criterion for a random search, too low and setup will run till the end of time (0.0001 is good)
+cub:
+  alloc-frac: 0.07
+  ood-tol-frac: 1.0  # tolerance-check DISABLED
+leps:
+  alloc-frac: 0.07
+  ood-tol-frac: 0.0001  # tolerance for how close OOD example volume must be to target fraction; careful, this parameter dictates required accuracy as the stopping criterion for a random search, too low and setup will run till the end of time (0.0001 is good)
 
 size-dev: 4096  # partition size of dev split
 
@@ -15,8 +19,3 @@ size-dev: 4096  # partition size of dev split
 # nst-seps: [1, 2, 3, 4, 5, 10, 20, 50, 100]
 nst-names: ["few-shot", "med-shot", "many-shot"]
 nst-seps: [20, 100]
-
-dev:
-  debug-mode: false  # {true, false}
-  debug:  # parameters set/overridden with `debug-mode: true`
-    pct-ood-tol: 0.01

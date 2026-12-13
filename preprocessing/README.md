@@ -837,18 +837,32 @@ stratified samplers, `generate_splits`)
 **Config:** `config/preprocessing/split_gen.yaml`
 - `split` — label for the output directory (default `main7`)
 - `seed` — RNG seed
-- `pct-partition` — fraction of units drawn into each eval partition
-- `pct-ood-tol` — tolerance on OOD example volume vs. target; the OOD draw is a
-  random search over seeds until within tolerance (too small ⇒ never terminates)
+- `DATASET.alloc-frac` — fraction of units drawn into each eval partition, per
+  dataset (`cub`, `leps`)
+- `DATASET.ood-tol-frac` — tolerance on OOD example volume vs. target, per
+  dataset; the OOD draw is a random search over seeds until within tolerance
+  (too small ⇒ never terminates). `1.0` switches the search off: no draw is
+  further than that from the target, so the first one is taken
 - `size-dev` — partition size of the `dev` split
 - `nst-names` / `nst-seps` — n-shot bucket names and separators
-- `dev.debug-mode` — when true, applies `dev.debug` overrides
 
-**Figure config:** `config/render/split_figs.yaml` — how the split's figures are
+**Figure config:** `config/render/strat_dist.yaml` — how the split's figures are
 drawn, per dataset; read at every render (split generation and
 [re-rendering](#re-rendering-the-figures))
-- `DATASET.log.{id,ood}.marker-width` — width of the tick markers of the
-  dataset's log-scale plot, `{id,ood}_strat_sampling_dist_log.png`
+- `DATASET.plot-width` — width of the dataset's `strat_dist_{id,ood}.png`
+  plots, in inches (the legends sit outside it)
+- `DATASET.dpi` — raster resolution of the dataset's
+  `strat_dist_{id,ood}.png` plots, in dots per inch
+- `DATASET.marker-heights.{source,allocated,remaining}` — heights of the tick
+  markers of the dataset's `strat_dist_{id,ood}.png` plots, in points, by the
+  role of the set in its subplot: the set the subplot splits (`source` — Full
+  above, TrainVal below), the set split off it (`allocated` — ID / OOD Test
+  above, ID / OOD Val below) and the set left of it (`remaining` — TrainVal
+  above, Train below)
+- `DATASET.{id,ood}.marker-width` — width of the tick markers of the
+  dataset's `strat_dist_{id,ood}.png` plot
+- `DATASET.{id,ood}.legend-marker-width` — width of the markers in that
+  plot's legends
 
 Each dataset is invoked the same way and produces the same outputs:
 ```
@@ -864,10 +878,12 @@ python -m preprocessing.DATASET.split_gen
 
 A `split.pkl` bundles the per-partition data indexes (`train`, `val.id`,
 `val.ood`, `trainval`, `test.id`, `test.ood`), the class-ID↔encoding map, n-shot
-tracking buckets, per-class counts (train and trainval), and image normalization
-stats (train, trainval and whole). The `dev` split mirrors the partition keys and
-takes the first `size-dev` examples of each; it carries the full split's
-normalization stats.
+tracking buckets, per-class counts (train and trainval), image normalization
+stats (train, trainval and whole), and the allocation records of the eval
+partitions (`allocs`, by `val_id`, `test_id`, `val_ood`, `test_ood` — see
+[Stratified splitting](#stratified-splitting)). The `dev` split mirrors the
+partition keys and takes the first `size-dev` examples of each; it carries the
+full split's normalization stats and allocation records.
 
 ### Re-rendering the figures
 
@@ -880,7 +896,7 @@ saved `split.pkl` and `class_data.pkl`, without regenerating the split: nothing
 is resampled, no image is decoded, the raw dataset is not needed and `split.pkl`
 is only read. Split generation and this tool draw the figures through the same
 function (`generate_figures` in `preprocessing/common/split_gen.py`), so an edit
-to the plotting code or to `config/render/split_figs.yaml` takes effect for an
+to the plotting code or to `config/render/strat_dist.yaml` takes effect for an
 already-generated split.
 
 ### Normalization stats
@@ -903,9 +919,9 @@ generation).
 
 For ID/OOD partitions that aren't predefined by the dataset, each partition is
 drawn with a two-stage stratified sampler. The sampler draws *units* out of
-*strata*: for an OOD partition the units are classes (species) and the strata
-their penultimate ranks (genera); for an ID partition the units are examples and
-the strata their classes.
+*strata*: for an OOD partition the units are classes and the strata their
+superclasses (a class's penultimate rank); for an ID partition the units are
+examples and the strata their classes.
 
 1. **Sparse stratified split** (custom). Strata are grouped by unit count.
    The sampler draws proportionally from the smallest groups first (e.g. 7 of
@@ -916,10 +932,39 @@ the strata their classes.
 2. **Standard stratified split** (sklearn `train_test_split`) for the remaining
    larger strata, where it behaves well.
 
+The `strat_dist_{id,ood}.png` plots rule a dashed vertical line down each subplot
+where its draw passed from the first stage to the second: a subplot sorts its
+strata by size (descending), so the strata right of the line were the sparse
+stage's and those left of it sklearn's. The line sits past the last stratum when
+none was small enough for the sparse stage, and a subplot of a set that was not
+sampled (CUB's predefined test sets) has none. The line runs beneath the data
+markers. Under each subplot's legend is a note on the draw it shows: `D` over `|U_r|`, the
+units the draw was to take over the units of the pool it started from (classes
+out of the pool's classes for OOD; examples out of those of the pool's
+multi-example classes for ID); `+N singletons`, the examples of the single-example
+classes an ID draw set aside rather than put in its pool, when there were any; and
+`f`, the fraction of the whole dataset the set was to hold.
+
+Split generation records all of this as it draws, one *allocation record* per eval
+partition, in `split.pkl` (`allocs`) — which is where the plots, re-rendered ones
+included, take the line and the note from:
+
+- `n_draws` — the units the draw was to take (`D`)
+- `n_units` — the units of the pool the draw started from (`|U_r|`)
+- `n_singles` — the units set aside before the draw: the examples of
+  single-example classes, for ID; none for OOD
+- `alloc_frac` — `alloc-frac` as the split was generated with it (`f`)
+- `sparse_cutoff` — the stratum size up to which the sparse stage drew
+
+A partition that was predefined rather than drawn (CUB's test sets) has the record
+its draw would have had: its own size over the pool it would have been drawn from,
+`alloc_frac` the share of the dataset's classes (OOD) / examples (ID) it holds, and
+no sparse cutoff (`None`). Its note carries a padlock after `f`.
+
 Within a single partition draw, OOD is drawn first (classes held out as unseen,
-stratified by penultimate rank: each genus gives up its share of species, so only a
-genus whose single species is drawn is held out whole, and most OOD classes have
-congeners in train), then ID (examples held out from seen classes;
+stratified by superclass: each superclass gives up its share of classes, so only a
+superclass whose single class is drawn is held out whole, and most OOD classes share
+their superclass with classes in train), then ID (examples held out from seen classes;
 singletons are excluded from the ID draw so they don't leak into eval, which would
 effectively render them OOD examples, then rejoined into train). For datasets that
 draw their own test partition, this whole procedure runs twice — once for test,
@@ -957,4 +1002,7 @@ partition with the ID eval partition it scores:
   sampled.
 - **CUB** — penultimate rank is `genus`. The ID/OOD **test** partitions are taken
   from CUB's predefined `att_splits.mat` (`test_seen` / `test_unseen`), so only
-  the validation partition is sampled (with `ood_tol_flag=False`).
+  the validation partition is sampled. Its OOD draw is the first one
+  (`cub.ood-tol-frac: 1.0`): the pool's classes are near-equal in size and have
+  already given their test examples up, so no draw of them comes within a useful
+  tolerance of `alloc-frac` of all examples.

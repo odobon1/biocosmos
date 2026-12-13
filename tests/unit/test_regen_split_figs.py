@@ -56,7 +56,11 @@ def generated(tmp_path, monkeypatch: pytest.MonkeyPatch):
     cid2enc = build_global_cid2enc(ekeys_pts)
     ekey2meta = {ekey: None for pt in PARTITIONS for ekey in ekeys_pts[pt]}
     data_indexes = build_data_indexes(ekeys_pts, img_ptrs, cid2enc, ekey2meta)
-    save_split(data_indexes, {enc: cid for cid, enc in cid2enc.items()}, nshot, {}, {}, dpath_split)
+    allocs = {  # one allocation record per eval partition, each its own
+        pt: {"n_draws": n_draws, "n_units": 10 * n_draws, "n_singles": n_draws, "alloc_frac": 0.1, "sparse_cutoff": sparse_cutoff}
+        for n_draws, (pt, sparse_cutoff) in enumerate((("val_id", 3), ("test_id", 5), ("val_ood", 2), ("test_ood", None)), start=1)
+    }
+    save_split(data_indexes, {enc: cid for cid, enc in cid2enc.items()}, nshot, {}, {}, allocs, dpath_split)
     save_pickle({cid: {"genus": penult} for cid, penult in cid_2_penult.items()}, dpath_metadata / "class_data.pkl")
 
     monkeypatch.setitem(regen_split_figs.paths, "metadata", {"cub": dpath_metadata})
@@ -72,6 +76,7 @@ def generated(tmp_path, monkeypatch: pytest.MonkeyPatch):
         penult_2_cids=build_penult_2_cids(cids, cid_2_penult),
         cid_2_n_examps={cid: len(img_ptrs[cid]) for cid in cids},
         nshot=nshot,
+        allocs=allocs,
     )
 
 
@@ -91,13 +96,14 @@ def test_regen_draws_from_the_inputs_generation_drew_the_figures_from(generated,
 
     regen_split_figs.main()
 
-    [(cids, ekeys_pts, penult_2_cids, cid_2_n_examps, nshot)] = calls
+    [(cids, ekeys_pts, penult_2_cids, cid_2_n_examps, nshot, allocs)] = calls
     assert cids == generated.cids
     assert _class_counts(ekeys_pts) == _class_counts(generated.ekeys_pts)
     # in generation's order too: the OOD plots break their ties by it
     assert list(penult_2_cids.items()) == list(generated.penult_2_cids.items())
     assert cid_2_n_examps == generated.cid_2_n_examps
     assert nshot == generated.nshot
+    assert allocs == generated.allocs
     # drawn as the dataset's, beside the split.pkl they were read from
     assert GenSplitDataManager.dataset == "cub"
     assert GenSplitDataManager.dpath_figs == generated.dpath_split / "figures"

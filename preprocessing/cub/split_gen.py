@@ -10,6 +10,8 @@ from preprocessing.common.split_gen import (
     build_dev_ekeys_partitions,
     build_penult_2_cids,
     add_trainval,
+    predefined_alloc_id,
+    predefined_alloc_ood,
     strat_sample_ood_id,
     generate_splits,
 )
@@ -58,12 +60,11 @@ def build_splits() -> None:
     # VALIDATION PARTITIONS
 
     print("Constructing OOD + ID validation partitions...")
-    ekeys_val_ood, ekeys_val_id, ekeys_train = strat_sample_ood_id(
+    ekeys_val_ood, ekeys_val_id, ekeys_train, alloc_val_ood, alloc_val_id = strat_sample_ood_id(
         ekeys_pool,
         n_cids_all,
         n_examps_all,
         cid_2_penult,
-        ood_tol_flag=False,
     )
     print("OOD + ID validation partitions complete!")
 
@@ -81,6 +82,13 @@ def build_splits() -> None:
     add_trainval(ekeys_pts)
     ekeys_pts_dev = build_dev_ekeys_partitions(ekeys_pts)
 
+    allocs = {  # the test partitions are CUB's own: not sampled
+        "val_id": alloc_val_id,
+        "test_id": predefined_alloc_id(ekeys_test_id, ekeys_pool | ekeys_test_id, n_examps_all),
+        "val_ood": alloc_val_ood,
+        "test_ood": predefined_alloc_ood(ekeys_test_ood, ekeys_pool | ekeys_test_id | ekeys_test_ood, n_cids_all),
+    }
+
     generate_splits(
         cids,
         ekeys_pts,
@@ -88,6 +96,7 @@ def build_splits() -> None:
         img_ptrs,
         penult_2_cids,
         cid_2_n_examps,
+        allocs,
     )
 
 def main():

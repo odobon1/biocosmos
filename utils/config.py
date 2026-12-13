@@ -1133,11 +1133,11 @@ def load_learning_curves_config_dict() -> dict:
         return yaml.safe_load(f)
 
 
-def load_split_figs_config_dict() -> dict:
-    """split_figs.yaml contents -- the split figures' render settings, per dataset
+def load_strat_dist_config_dict() -> dict:
+    """strat_dist.yaml contents -- the split figures' render settings, per dataset
     (preprocessing.common.split_gen.generate_figures). Read live at each render: split generation and
     tools.regen_split_figs."""
-    with open(paths["config"] / "render" / "split_figs.yaml") as f:
+    with open(paths["config"] / "render" / "strat_dist.yaml") as f:
         return yaml.safe_load(f)
 
 
@@ -1269,14 +1269,13 @@ class GenSplitConfig:
     seed: int
     split: str
 
-    pct_partition: float
-    pct_ood_tol: float
+    cub: dict
+    leps: dict
+
     size_dev: int
 
     nst_names: list
     nst_seps: list
-
-    dev: dict
 
     def __post_init__(self):
 
@@ -1290,16 +1289,8 @@ class GenSplitConfig:
             )
 
 
-def apply_splits_debug_overrides(cfg_dict: dict) -> dict:
-    cfg_dict = dict(cfg_dict)
-    dev_cfg = cfg_dict.get("dev", {}) or {}
-    if dev_cfg.get("debug-mode", False):
-        cfg_dict["pct-ood-tol"] = dev_cfg["debug"]["pct-ood-tol"]
-    return cfg_dict
-
 def get_config_splits():
     with open(paths["config"] / "preprocessing" / "split_gen.yaml") as f:
         cfg_dict = yaml.safe_load(f)
-    cfg_dict = apply_splits_debug_overrides(cfg_dict)
     cfg = GenSplitConfig(**field_kwargs(cfg_dict))
     return cfg

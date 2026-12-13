@@ -1,0 +1,29 @@
+# READ LIVE at every render of the split figures (metadata/DATASET/splits/<split>/figures/) -- split generation
+# (preprocessing/DATASET/split_gen.py) and the tools/regen_split_figs.py re-render. Never part of a campaign snapshot.
+
+cub:
+  plot-width: 19  # [float]; width of the dataset's strat_dist_{id,ood}.png plots, in inches (the legends sit outside it)
+  dpi: 300  # [int]; raster resolution of the dataset's strat_dist_{id,ood}.png plots, in dots per inch
+  marker-heights:  # heights of the tick markers of the dataset's strat_dist_{id,ood}.png plots, in points, by the role of the set in its subplot
+    source: 10  # [float]; the set the subplot splits -- Full above, TrainVal below
+    remaining: 8  # [float]; the set left of it -- TrainVal above, Train below
+    allocated: 6  # [float]; the set split off it -- ID / OOD Test above, ID / OOD Val below
+  id:
+    marker-width: 3  # [float]; width of the tick markers of strat_dist_id.png, in points
+    legend-marker-width: 3  # [float]; width of the markers in strat_dist_id.png's legends, in points
+  ood:
+    marker-width: 3  # [float]; width of the tick markers of strat_dist_ood.png, in points
+    legend-marker-width: 3  # [float]; width of the markers in strat_dist_ood.png's legends, in points
+leps:
+  plot-width: 19
+  dpi: 1100
+  marker-heights:
+    source: 7
+    remaining: 5.5
+    allocated: 4
+  id:
+    marker-width: 0.13
+    legend-marker-width: 2
+  ood:
+    marker-width: 0.7
+    legend-marker-width: 2

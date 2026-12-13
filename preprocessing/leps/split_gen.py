@@ -32,7 +32,7 @@ def build_splits():
     # TEST PARTITIONS
 
     print("Constructing OOD + ID test partitions...")
-    ekeys_test_ood, ekeys_test_id, ekeys_pool = strat_sample_ood_id(
+    ekeys_test_ood, ekeys_test_id, ekeys_pool, alloc_test_ood, alloc_test_id = strat_sample_ood_id(
         ekeys_pool,
         n_cids_all,
         n_examps_all,
@@ -43,7 +43,7 @@ def build_splits():
     # VALIDATION PARTITIONS
 
     print("Constructing OOD + ID validation partitions...")
-    ekeys_val_ood, ekeys_val_id, ekeys_train = strat_sample_ood_id(
+    ekeys_val_ood, ekeys_val_id, ekeys_train, alloc_val_ood, alloc_val_id = strat_sample_ood_id(
         ekeys_pool,
         n_cids_all,
         n_examps_all,
@@ -65,6 +65,13 @@ def build_splits():
     add_trainval(ekeys_pts)
     ekeys_pts_dev = build_dev_ekeys_partitions(ekeys_pts)
 
+    allocs = {
+        "val_id": alloc_val_id,
+        "test_id": alloc_test_id,
+        "val_ood": alloc_val_ood,
+        "test_ood": alloc_test_ood,
+    }
+
     generate_splits(
         cids,
         ekeys_pts,
@@ -72,6 +79,7 @@ def build_splits():
         img_ptrs,
         penult_2_cids,
         cid_2_n_examps,
+        allocs,
     )
 
 def main():

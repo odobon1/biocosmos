@@ -62,7 +62,8 @@ with open(os.path.join(DPATH, "lock"), "w") as lockf:
             state["next"] += 1
             after = opts["dependency"].split(":")[1] if "dependency" in opts else None
             state["jobs"][job] = {"name": opts["job-name"], "comment": opts["comment"], "state": "PENDING", "restart": 0,
-                                  "gres": "gres/" + opts["gres"], "after": after, "history": [], "argv": argv}
+                                  "gres": "gres/" + opts["gres"], "after": after, "end": "2026-11-13T00:00:00", "history": [],
+                                  "argv": argv}
             if script != "lost":  # 'lost': accepted, but the reply never arrives
                 out = job + "\n"
     elif client == "squeue":
@@ -71,8 +72,10 @@ with open(os.path.join(DPATH, "lock"), "w") as lockf:
         else:
             for job, rec in state["jobs"].items():
                 if rec["state"] in LIVE:
-                    out += "%%-20s|%%-20s|%%-6d|%%-80s|%%-40s|%%-120s\n" %% (job, rec["state"], rec["restart"], rec["name"], rec["gres"],
-                                                                         rec["comment"] or "(null)")
+                    held = state["jobs"].get(rec["after"], {}).get("state") in LIVE  # what it waits on is still there
+                    out += "%%-20s|%%-20s|%%-6d|%%-80s|%%-40s|%%-120s|%%-40s|%%-20s\n" %% (
+                        job, rec["state"], rec["restart"], rec["name"], rec["gres"], rec["comment"] or "(null)",
+                        "afterany:%%s(unfulfilled)" %% rec["after"] if held else "(null)", "N/A" if rec["state"] == "PENDING" else rec["end"])
     elif client == "sacct":
         if script == "fail":
             rc, err = 1, CONN %% "sacct"
@@ -143,16 +146,18 @@ class FakeSlurm:
             fn(state)
             self._write(state)
 
-    def add(self, name: str = "other", status: str = "RUNNING", comment: str = "", restart: int = 0, gres: str = "N/A") -> str:
+    def add(self, name: str = "other", status: str = "RUNNING", comment: str = "", restart: int = 0, gres: str = "N/A",
+            end: str = "2026-11-13T00:00:00") -> str:
         """Put a job into the queue without a submission (an unrelated job of the user's, or a worker's own
         allocation). `gres`: what it asks for per node, as squeue prints it (gres/gpu:<type>:<count>; N/A: nothing).
-        Returns its id."""
+        `end`: when its allocation ends, as squeue prints it for a job that has started (default: the one time
+        every job of the fake's ends at, unless a test says otherwise). Returns its id."""
         ids = []
         def fn(state):
             ids.append(str(state["next"]))
             state["next"] += 1
             state["jobs"][ids[0]] = {"name": name, "comment": comment, "state": status, "restart": restart, "gres": gres,
-                                     "after": None, "history": [], "argv": []}
+                                     "after": None, "end": end, "history": [], "argv": []}
         self.update(fn)
         return ids[0]
 

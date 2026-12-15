@@ -67,6 +67,10 @@ def _session(pool: Pool, slurm: FakeSlurm, gpu: str, status: str = "PENDING") ->
     """Another job of the pool's that asks for GPU type `gpu`: queued, unless `status` says otherwise. Returns its id."""
     return slurm.add(pool.job_name, status, gres=f"gres/gpu:{gpu}:1")
 
+def _ending(pool: Pool, slurm: FakeSlurm, hour: int) -> Spawner:
+    """The Spawner of a worker running as a new session of the pool whose allocation ends at `hour` o'clock."""
+    return _spawner(pool, slurm, slurm.add(pool.job_name, end=f"2026-11-13T{hour:02d}:00:00"))
+
 def _asked(slurm: FakeSlurm) -> list[str]:
     """The GPU type each submission so far asked for, in order."""
     return [arg.split(":")[1] for call in slurm.ledger("sbatch") for arg in call["argv"] if arg.startswith("--gres=")]
@@ -179,7 +183,7 @@ def test_a_chain_with_one_gpu_type_asks_for_it_whatever_is_queued(pool, slurm) -
     spawner.handoff_tick(cfg, needed=True)
 
     assert spawner.successor == "accepted" and _asked(slurm) == ["gx", "gx", "gx"]
-    assert len(slurm.ledger("squeue")) == n_looks  # nothing to count for the successor: no look at the queue
+    assert len(slurm.ledger("squeue")) == n_looks  # no new look at the queue for the successor: the snapshot the pool has gives its sessions
 
 def test_the_job_a_chain_was_started_in_is_one_of_its_sessions(tmp_path, slurm) -> None:
     first = slurm.add("camp-h200")  # the user's own job: the pool neither submitted nor named it
@@ -392,13 +396,14 @@ def test_a_pool_that_must_not_reproduce_submits_nothing(pool, slurm, state) -> N
         pool.fpath_budget.write_text('{"budget": 0}')
 
     assert spawner.replenish(cfg) == 0  # ordinary replenishment
+    assert slurm.ledger() == []  # ...without so much as a query
     spawner.leaving = True
     spawner.handoff_tick(cfg, needed=True)  # the successor
     assert spawner.successor == "denied"
     spawner.successor = "cap"  # ...and even where a refusal had pointed at the requeue fallback
     spawner.depart(cfg, needed=True, deadline=None)
 
-    assert slurm.ledger() == []  # not a submission, not a requeue -- not even a query
+    assert slurm.ledger("sbatch") == [] and slurm.ledger("scontrol") == []  # not a submission, not a requeue
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -431,6 +436,42 @@ def test_a_departing_worker_gets_its_successor_even_at_the_session_target(pool, 
     spawner.handoff_tick(cfg, needed=True)
 
     assert spawner.successor == "accepted" and len(slurm.jobs(pool.job_name)) == 4  # it replaces a session; it adds none
+
+def test_a_session_over_the_target_is_not_replaced_when_its_allocation_ends(pool, slurm, magic) -> None:
+    # max-jobs lowered under a running pool: 3 sessions against a target of 2 now. The first whose allocation ends
+    # leaves without a successor, which brings the pool down to its target; the next, at the target, is replaced
+    magic(REPLENISH_INTERVAL_S=0.0)  # every look at the queue is a new snapshot
+    cfg = make_cfg(max_jobs=2)
+    first, second, _ = (_ending(pool, slurm, hour) for hour in (1, 2, 3))
+
+    first.leaving = True
+    first.handoff_tick(cfg, needed=True)
+    first.depart(cfg, needed=True, deadline=None)
+
+    assert first.successor == "over-target" and slurm.ledger("sbatch") == [] and slurm.ledger("scontrol") == []
+    assert [rec["outcome"] for rec in events(pool, first.ident["job"], "continuation")] == ["over-target"]
+
+    slurm.set(first.ident["job"], "COMPLETED")
+    second.leaving = True
+    second.handoff_tick(cfg, needed=True)
+
+    assert second.successor == "accepted" and len(slurm.jobs(pool.job_name)) == 3  # the two left, and the one queued behind `second`
+
+def test_sessions_that_leave_together_shed_only_the_surplus_between_them(pool, slurm, magic) -> None:
+    # 5 sessions against a target of 3, all in their last minutes at once: none has ended when the others decide, so
+    # each of them counts five. Only the two soonest-ending go unreplaced, whatever order they decide in (here: the
+    # last to end first) -- and a successor queued behind a session still there is not counted as one more
+    magic(REPLENISH_INTERVAL_S=0.0)  # every look at the queue is a new snapshot
+    cfg = make_cfg(max_jobs=3)
+    spawners = [_ending(pool, slurm, hour) for hour in (1, 2, 3, 4, 5)]
+
+    for spawner in reversed(spawners):
+        spawner.leaving = True
+        spawner.handoff_tick(cfg, needed=True)
+
+    assert [spawner.successor for spawner in spawners] == ["over-target"] * 2 + ["accepted"] * 3
+    waits_on = sorted(arg.split(":")[1] for call in slurm.ledger("sbatch") for arg in call["argv"] if arg.startswith("--dependency"))
+    assert waits_on == sorted(spawner.ident["job"] for spawner in spawners[2:])  # three successors: the pool's target
 
 def test_a_successor_asks_for_the_gpu_type_the_chain_has_fewest_queued_of(pool, slurm) -> None:
     # sessions whose allocations end one after the other: each one's successor is queued behind it, and counts when

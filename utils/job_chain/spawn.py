@@ -17,16 +17,22 @@ GPU TYPE. Each job asks for one of slurm.gpu's types, picked as it is submitted:
 QUEUED jobs ask for -- its pending ones, as the snapshot shows them, plus those the same check has just submitted;
 a job that runs is in no queue, whatever it runs on -- and among types with equally many, the one listed first.
 So a pool's queue holds its types evenly, the earlier listed first, and whichever type the cluster frees next has
-a job waiting for it. A successor is picked for the same way, which takes a snapshot: its submission waits for
-one (a list of one type is that type, with no look at the queue).
+a job waiting for it. A successor is picked for the same way, off a snapshot newer than the pool's last
+submission: its submission waits for one (a list of one type is that type, whatever is queued).
 
 TIMEOUT CONTINUATION (handoff_tick, depart): a worker leaving because its allocation is ending gets at most ONE
 accepted successor (held by the scheduler until this job has ended: --dependency=afterany), if it leaves work
-behind -- whatever the session count, since it replaces a session rather than adding one. Ordinary replenishment
-stops for good the moment the worker starts leaving. Only after a CONFIRMED job-cap refusal, and only once the
-worker's trial has stopped and its claims are released, may it requeue its own job instead (same job id, no new
-submission slot); never both. The session the chain was started in by hand never requeues itself: restarted, that
-job would run the command it was started with again -- and start a second pool.
+behind and its session is not one the pool has OVER max_jobs. At the target or under it the successor is submitted
+whatever the session count: it replaces a session rather than adding one. Over it -- max_jobs was lowered under a
+running pool, or concurrent decisions overshot it -- the surplus sessions go unreplaced as their allocations end
+('over-target'), which is how a pool comes down to a lowered target. The surplus sessions are the soonest-ending of
+the pool's started sessions, as many as it has over the target (_surplus): a rule every worker reads the same off a
+snapshot, so sessions that leave together shed the surplus between them, and not each its own session. A successor
+still queued behind its session is that session, not one more. Ordinary replenishment stops for good the moment the
+worker starts leaving. Only after a CONFIRMED job-cap refusal, and only once the worker's trial has stopped and its
+claims are released, may it requeue its own job instead (same job id, no new submission slot); never both. The
+session the chain was started in by hand never requeues itself: restarted, that job would run the command it was
+started with again -- and start a second pool.
 
 Every submission and every requeue first takes a unit of the pool's continuation budget, durably (store.Pool.
 reserve; handed back if the submission then isn't attempted at all: refund), which is also where a pool whose
@@ -52,7 +58,7 @@ class Spawner:
         self.journal = journal
         self.blocked = False  # the worker's own storage latch: nothing is submitted or requeued once it is set
         self.leaving = False  # the worker has started leaving: ordinary replenishment is over
-        self.successor = None  # the continuation's outcome, None while open: 'accepted' | 'not-needed' | 'denied' | 'cap' | 'gave-up'
+        self.successor = None  # the continuation's outcome, None while open: 'accepted' | 'not-needed' | 'over-target' | 'denied' | 'cap' | 'gave-up'
         self._skip = 0  # replenishment checks still to sit out (backoff)
         self._refusals = 0  # refused batches in a row: the rung of the backoff ladder
         self._ambiguous = None  # (token, when): a submission of unknown outcome, to reconcile before any other
@@ -157,12 +163,13 @@ class Spawner:
 
     def handoff_tick(self, cfg, needed: bool) -> None:
         """One step toward this departing worker's successor; a no-op once the continuation is settled
-        (self.successor). `needed`: whether the worker leaves work behind. Attempts are spaced out and capped
+        (self.successor). `needed`: whether the worker leaves work behind. A worker whose session is one the pool
+        has over its job target gets none ('over-target': _surplus). Attempts are spaced out and capped
         (SUCCESSOR_ATTEMPTS); a confirmed refusal does not use up the one acceptance, an unknown outcome is
-        reconciled before another attempt, an attempt whose GPU type can't be picked yet (no snapshot to count the
-        queue by) is left to a later tick, and a confirmed job-cap refusal settles on 'cap' -- the requeue
-        fallback, taken at departure (depart) -- unless this worker's job is not one to requeue (the session the
-        chain was started in, or one whose requeue was denied)."""
+        reconciled before another attempt, an attempt with no snapshot to go by (the pool's sessions to count, its
+        queue to pick the GPU type by) is left to a later tick, and a confirmed job-cap refusal settles on 'cap'
+        -- the requeue fallback, taken at departure (depart) -- unless this worker's job is not one to requeue
+        (the session the chain was started in, or one whose requeue was denied)."""
         if self.successor is not None:
             return
         if not needed:
@@ -174,10 +181,18 @@ class Spawner:
         elif self._attempts >= config.SUCCESSOR_ATTEMPTS:
             self.successor = "gave-up"
         else:
-            jobs = self.scheduler.snapshot() if len(cfg.slurm["gpu"]) > 1 else []  # one type: nothing to count
+            # more than one type: the queue is counted by type, off a snapshot newer than the pool's last submission.
+            # One type: only the sessions are counted, which any snapshot the pool has will do for (a successor
+            # queued since is no session more)
+            jobs = self.scheduler.snapshot() if len(cfg.slurm["gpu"]) > 1 else self.scheduler.snapshot(newer_than=0.0)
             if jobs is None:
-                return  # unknown is not "nothing queued"
-            queued = self._queued(cfg, self.scheduler.sessions(jobs))
+                return  # unknown is not "nothing queued", nor "at the target"
+            sessions = self.scheduler.sessions(jobs)
+            if self._surplus(cfg, sessions):
+                self.successor = "over-target"
+                self.journal.write("continuation", outcome=self.successor)
+                return
+            queued = self._queued(cfg, sessions)
             outcome = self._submit(cfg, "successor", min(queued, key=queued.get), after=self.ident["job"])
             if outcome is None:
                 self.successor = "denied"
@@ -191,6 +206,16 @@ class Spawner:
                 self.successor = "cap"
             return
         self.journal.write("continuation", outcome=self.successor)
+
+    def _surplus(self, cfg, sessions: list[dict]) -> bool:
+        """Whether this departing worker's session is one the pool has over its job target (module docstring):
+        among the soonest-ending of its started sessions, as many as it has over max_jobs. `sessions`: the pool's
+        jobs in a snapshot. One that is not there as started (it always is: it runs) is not surplus."""
+        live = {job["job"] for job in sessions}
+        standing = [job for job in sessions if job["after"] not in live]  # a successor queued behind a session is that session
+        started = sorted((job for job in standing if job["state"] != "PENDING"), key=lambda job: (job["end"], job["job"]))
+        over = max(len(standing) - cfg.max_jobs, 0)
+        return any(job["job"] == self.ident["job"] for job in started[:over])
 
     def depart(self, cfg, needed: bool, deadline: float | None) -> None:
         """The worker's last act, once its trial has stopped and its claims are released: settle the continuation

@@ -10,8 +10,11 @@ lookups, and each trial launch (whose own startup makes one scontrol call: charg
 lock, so the pool makes one at a time.
 
     sched.json    taken_at / jobs    the last good snapshot: when, and the user's live jobs then
-                                     [{job, state, restart, name, gres, comment}] (gres: what the job asks
-                                     for per node, gres/gpu:<type>:<count> for a job the chain submitted);
+                                     [{job, state, restart, name, gres, comment, after, end}] (gres: what the
+                                     job asks for per node, gres/gpu:<type>:<count> for a job the chain
+                                     submitted; after: the job it still waits on the end of -- a successor's
+                                     departing session -- or None; end: when its allocation ends, as squeue
+                                     prints it, N/A for a job that has not started);
                                      jobs None before the first
                   tried_at           the last refresh attempt, failed ones included
                   last_submit_at     the last submission ATTEMPT by any worker of the pool
@@ -42,7 +45,9 @@ from utils.utils import load_json, save_json
 
 
 # squeue's fields are fixed-width (a longer value is cut), each followed by the '|' the parser splits on
-_SQUEUE_FORMAT = "JobID:20|,State:20|,RestartCnt:6|,Name:80|,tres-per-node:40|,Comment:120"
+_SQUEUE_FORMAT = "JobID:20|,State:20|,RestartCnt:6|,Name:80|,tres-per-node:40|,Comment:120|,Dependency:40|,EndTime:20"
+# squeue's Dependency: what a job still waits on -- afterany:<job>, with whatever squeue appends -- (null) once it has ended
+_AFTER = re.compile(r"afterany:(\d+)")
 
 # sbatch's refusal for the per-user submit limit (QoS MaxSubmitJobsPerUser: pending + running jobs, every job of
 # the user's on the QoS included). Only these texts are a CONFIRMED cap refusal; anything unrecognized is not.
@@ -159,8 +164,10 @@ class Scheduler:
                     return None
                 jobs = []
                 for line in out.splitlines():
-                    job, status, restart, name, gres, comment = (field.strip() for field in line.split("|")[:6])
-                    jobs.append({"job": job, "state": status, "restart": int(restart), "name": name, "gres": gres, "comment": comment})
+                    job, status, restart, name, gres, comment, dependency, end = (field.strip() for field in line.split("|")[:8])
+                    after = _AFTER.search(dependency)
+                    jobs.append({"job": job, "state": status, "restart": int(restart), "name": name, "gres": gres, "comment": comment,
+                                 "after": after.group(1) if after is not None else None, "end": end})
                 state["taken_at"], state["jobs"] = now, jobs
                 save_json(state, self.pool.fpath_sched)
                 return jobs

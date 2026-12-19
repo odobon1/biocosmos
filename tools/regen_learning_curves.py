@@ -1,7 +1,7 @@
 """
 python -m tools.regen_learning_curves CAMP
 
-For every launched study of a campaign (artifacts/CAMP/_study/STUDY/, in name order), re-render every trial's learning-curve plots (learning_curves/scores.png for the native eval group + learning_curves/secondary/scores_GROUP.png, one per other eval group the study has in play + learning_curves/{optim,sim_targ_train,sim_targ_val_{id,ood,comb},scale,logscale,KL,bias,unitless_loss_blend}.png, each where the trial records its series; the trainval phase has no scores.png / secondary/), in
+For every launched study of a campaign (artifacts/CAMP/_study/STUDY/, in name order), re-render every trial's learning-curve plots (learning_curves/scores.png for the native eval regime + learning_curves/secondary/scores_REGIME.png, one per other eval regime the study has in play + learning_curves/{optim,sim_targ_train,sim_targ_val_{id,ood,comb},scale,logscale,KL,bias,unitless_loss_blend}.png, each where the trial records its series; the trainval phase has no scores.png / secondary/), in
 every phase of the study (screen/, and refine/ + trainval/ when they exist), from its persisted data_trial.pkl using the
 CURRENT utils/report.py plotting code and config/render/learning_curves.yaml settings (dpi) -- no train/eval rerun -- so
 styling/layout edits take effect for an
@@ -21,7 +21,7 @@ from types import SimpleNamespace
 from tqdm import tqdm
 
 import utils.hardware
-from utils.config import eval_groups, get_config_train, inject_snapshots, load_learning_curves_config_dict, load_snapshot
+from utils.config import eval_regimes, get_config_train, inject_snapshots, load_learning_curves_config_dict, load_snapshot
 from utils.report import plot_metrics, update_best_coord
 from utils.train import ArtifactManager
 from utils.utils import load_json, load_split
@@ -83,7 +83,7 @@ def regen_learning_curves(camp_name, study_name):
                 else []
             )
             plot_metrics(data_tracker, dpath_trial, nshot_bucket_names, cfg.examps_per_epoch,
-                         cfg.reporting["learning-curves"]["hpsm"], eval_groups(cfg.reporting), dpi)
+                         cfg.reporting["learning-curves"]["hpsm"], eval_regimes(cfg.reporting), dpi)
         # each arm's arm_summary/best_coord/ mirror is a copy of curves just re-rendered: re-copy it rather than leave
         # it on the old renders
         for dataset, arms in metadata["matrix"].items():

@@ -57,7 +57,7 @@ import yaml
 
 import campaign_runner as cr
 from utils import chkpt
-from utils.config import StudyConfig, eval_groups, field_kwargs
+from utils.config import StudyConfig, eval_regimes, field_kwargs
 from utils.log import PrintLog
 from utils.job_chain import queue
 from utils.job_chain.queue import Trial
@@ -349,7 +349,7 @@ def _finalize(pool: Pool, entry: dict, phase: str, view: queue.View) -> str:
     cfg_snapshot = _defn(entry["text"], camp_name, study_name)[3]
     dpath_phase = cr._dpath_phase(camp_name, study_name, phase)
     with report_lock(dpath_phase):
-        cr._render_phase_tables(camp_name, study_name, phase, eval_groups(cfg_snapshot["reporting"]))
+        cr._render_phase_tables(camp_name, study_name, phase, eval_regimes(cfg_snapshot["reporting"]))
     write_manifest(pool, camp_name, study_name, phase, published)
     states = [state for trial, state in view.trials if trial[:3] == (camp_name, study_name, phase)]
     return "complete" if all(state["status"] == "complete" for state in states) else "incomplete"

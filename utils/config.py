@@ -44,23 +44,23 @@ CFG_UNIVERSAL_VALUE_ALIASES = _CFG_ALIASES["universal-value"]
 # config file stem -> the cfg key its contents live under (config/harness/aliases.yaml's config.file), the
 # prefix every dot-path reaches them through; an unlisted file's key is its stem (cfg_key)
 CFG_FILE_ALIASES = _CFG_ALIASES["file"]
-# eval group key -> the name it is reported under (config/harness/aliases.yaml's eval-groups); a group
+# eval regime key -> the name it is reported under (config/harness/aliases.yaml's eval-regimes); a regime
 # without an alias passes through verbatim. Read live like CFG_FILE_ALIASES rather than from a campaign's
 # frozen copy: these are display labels only, so relabelling one re-renders an existing campaign under it.
-CFG_EVAL_GROUP_ALIASES = load_aliases_config_dict()["eval-groups"]
+CFG_EVAL_REGIME_ALIASES = load_aliases_config_dict()["eval-regimes"]
 
-# Every eval group a trial can score, in reporting order (utils.eval maps each to the gallery its scores
+# Every eval regime a trial can score, in reporting order (utils.eval maps each to the gallery its scores
 # are computed against x the rollup over that gallery's classes). `native` is always scored;
 # config/harness/reporting.yaml's `eval` block toggles the rest.
-EVAL_GROUPS = ("native", "native-macro", "joint", "joint-macro")
+EVAL_REGIMES = ("native", "native-macro", "joint", "joint-macro")
 
-def eval_groups(cfg_reporting: dict) -> dict:
-    """The eval groups in play, {group key: reported name}, in EVAL_GROUPS order: `native`, always in,
-    plus every group reporting.yaml's `eval` switches on. The KEY names the group's scores subtree and
-    every per-group artifact file/dir; the name is CFG_EVAL_GROUP_ALIASES' display label."""
+def eval_regimes(cfg_reporting: dict) -> dict:
+    """The eval regimes in play, {regime key: reported name}, in EVAL_REGIMES order: `native`, always in,
+    plus every regime reporting.yaml's `eval` switches on. The KEY names the regime's scores subtree and
+    every per-regime artifact file/dir; the name is CFG_EVAL_REGIME_ALIASES' display label."""
     return {
-        key: CFG_EVAL_GROUP_ALIASES.get(key, key)
-        for key in EVAL_GROUPS
+        key: CFG_EVAL_REGIME_ALIASES.get(key, key)
+        for key in EVAL_REGIMES
         if key == "native" or cfg_reporting["eval"][key]
     }
 
@@ -117,13 +117,13 @@ def name_value(k: str, v, param_value: dict = CFG_PARAM_VALUE_ALIASES, universal
         v = universal[v]
     return fmt_name_value(v)
 
-def group_path(dpath, group_key: str, stem: str, suffix: str):
-    """Where eval group `group_key`'s artifact file `stem` + `suffix` lives under `dpath`: native, the
-    primary group, at dpath/<stem><suffix>; every secondary group under
-    dpath/secondary/<stem>_GROUP<suffix>, GROUP the key (scores_joint-macro.json)."""
-    if group_key == "native":
+def regime_path(dpath, regime_key: str, stem: str, suffix: str):
+    """Where eval regime `regime_key`'s artifact file `stem` + `suffix` lives under `dpath`: native, the
+    primary regime, at dpath/<stem><suffix>; every secondary regime under
+    dpath/secondary/<stem>_REGIME<suffix>, REGIME the key (scores_joint-macro.json)."""
+    if regime_key == "native":
         return dpath / f"{stem}{suffix}"
-    return dpath / "secondary" / f"{stem}_{group_key}{suffix}"
+    return dpath / "secondary" / f"{stem}_{regime_key}{suffix}"
 
 def field_kwargs(cfg_dict: dict) -> dict:
     """A config dict's top-level keys as dataclass field names. A config dict -- a yaml's contents, a trial's
@@ -388,10 +388,10 @@ class TrainConfig:
             raise ValueError(f"reporting.plot-every must be 'trial' or 'chkpt', got {self.reporting['plot-every']!r}")
 
         # native is always in play, so it carries no toggle; a typo here would otherwise drop a whole
-        # eval group from the study's artifacts without a word
-        if set(self.reporting["eval"]) != set(EVAL_GROUPS) - {"native"}:
+        # eval regime from the study's artifacts without a word
+        if set(self.reporting["eval"]) != set(EVAL_REGIMES) - {"native"}:
             raise ValueError(
-                f"reporting.eval must toggle exactly {sorted(set(EVAL_GROUPS) - {'native'})} "
+                f"reporting.eval must toggle exactly {sorted(set(EVAL_REGIMES) - {'native'})} "
                 f"(native is always in play), got {sorted(self.reporting['eval'])}"
             )
 

@@ -57,11 +57,11 @@ def test_printlog_eval_handles_missing_loss_key() -> None:
         "scores": {
             "native": {
                 "id": {"map": {"i2t": 0.1, "i2i": 0.2, "t2i": 0.3}, "acc": {"i2t": 0.4}},
-                "comp": {"map": {"all": 0.2, "i2i": 0.2, "id": 0.2}},
+                "comp": {"map": {"global": 0.2, "i2i": 0.2, "id": 0.2}},
             },
             "joint-macro": {
                 "id": {"map": {"i2t": 0.13, "i2i": 0.23, "t2i": 0.33}, "acc": {"i2t": 0.43}},
-                "comp": {"map": {"all": 0.23, "i2i": 0.23, "id": 0.23}},
+                "comp": {"map": {"global": 0.23, "i2i": 0.23, "id": 0.23}},
             },
         },
         "loss_raw": {"id": None},
@@ -79,7 +79,7 @@ def test_printlog_eval_prints_the_combined_sim_targ_point_stats(capsys) -> None:
     comb = {f"{prefix}_{stat}": val for prefix in ("sim", "targ")
             for stat, val in (("min", -0.5), ("max", 0.9), ("median", 0.1), ("mean", 0.12))}
     eval_metrics = {
-        "scores": {"native": {"comp": {"map": {"all": 0.2, "i2i": 0.2, "id": 0.2}}}},
+        "scores": {"native": {"comp": {"map": {"global": 0.2, "i2i": 0.2, "id": 0.2}}}},
         "loss_raw": {"id": 0.7},
         "sim_targ": {"id": comb, "comb": comb},
     }
@@ -89,16 +89,16 @@ def test_printlog_eval_prints_the_combined_sim_targ_point_stats(capsys) -> None:
     assert "min=-0.5000 max= 0.9000 med= 0.1000 mean= 0.1200" in capsys.readouterr().out
 
 
-def test_printlog_eval_blocks_follow_the_eval_groups_in_play(capsys) -> None:
-    # one composite block per group in play, under its reported name; a group switched off has no
+def test_printlog_eval_blocks_follow_the_eval_regimes_in_play(capsys) -> None:
+    # one composite block per regime in play, under its reported name; a regime switched off has no
     # scores subtree at all, so a stale block would KeyError rather than print blank
     class _EvalPipe:
         partitions = ["id"]
 
     eval_metrics = {
         "scores": {
-            "native": {"comp": {"map": {"all": 0.2, "i2i": 0.2, "id": 0.2}}},
-            "joint-macro": {"comp": {"map": {"all": 0.23, "i2i": 0.23, "id": 0.23}}},
+            "native": {"comp": {"map": {"global": 0.2, "i2i": 0.2, "id": 0.2}}},
+            "joint-macro": {"comp": {"map": {"global": 0.23, "i2i": 0.23, "id": 0.23}}},
         },
         "loss_raw": {"id": None},
         "sim_targ": {"id": None, "comb": None},

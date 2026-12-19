@@ -41,11 +41,11 @@ $\lfloor\cdot\rceil$ denotes rounding to the nearest integer.
 
 # Algorithm 1: Dataset split construction
 
-The split-generation procedure partitions the source example pool $\mathcal{E}$ into 5 disjoint subsets: the training set $X$ and the $\lbrace\mathrm{Test},\mathrm{Val}\rbrace\times\lbrace\mathrm{OOD},\mathrm{ID}\rbrace$ sets $T^{\mathrm{(OOD)}},T^{\mathrm{(ID)}},V^{\mathrm{(OOD)}},V^{\mathrm{(ID)}}$.
+The split-generation procedure partitions the source example pool $\mathcal{E}$ into 5 disjoint subsets: the training set $\mathcal{D}^{\text{(train)}}$ and the $\lbrace\mathrm{test}, \mathrm{val}\rbrace\times\lbrace\mathrm{OOD}, \mathrm{ID}\rbrace$ sets $\mathcal{D}^{\text{(test, OOD)}}, \mathcal{D}^{\text{(test, ID)}}, \mathcal{D}^{\text{(val, OOD)}}, \mathcal{D}^{\text{(val, ID)}}$.
 
-Eval set allocations are performed in the order: OOD test → ID test → OOD val → ID val. Each of the four stages targets fraction $f$ of the full dataset. At each stage, the source pool is partitioned into a retained pool and an allocated set. The retained pool from one stage becomes the source pool for the next. The final retained pool forms the training set. Note: ID/OOD status for test is defined relative to the trainval set $X\cup V^{\mathrm{(ID)}}\cup V^{\mathrm{(OOD)}}$ and ID/OOD status for validation is defined relative to the training set $X$.
+Eval set allocations are performed in the order: OOD test → ID test → OOD val → ID val. Each of the four stages targets fraction $f$ of the full dataset. At each stage, the source pool is partitioned into a retained pool and an allocated set. The retained pool from one stage becomes the source pool for the next. The final retained pool forms the training set. Note: ID/OOD status for test is defined relative to the trainval set $\mathcal{D}^{\text{(train)}} \cup \mathcal{D}^{\text{(val, ID)}}\cup \mathcal{D}^{\text{(val, OOD)}}$ and ID/OOD status for validation is defined relative to the training set $\mathcal{D}^{\text{(train)}}$.
 
-For CUB, we use the predefined test sets and initialize $R_2\leftarrow\mathcal E\setminus(T^{\mathrm{(OOD)}}\cup T^{\mathrm{(ID)}})$, then execute only the two validation allocations.
+For CUB, we use the predefined test sets and initialize $R_2\leftarrow\mathcal E\setminus(\mathcal{D}^{\text{(test, OOD)}}\cup \mathcal{D}^{\text{(test, ID)}})$, then execute only the two validation allocations.
 
 **Input:**\
 1\. Initial source pool $\mathcal{E}$
@@ -53,12 +53,12 @@ For CUB, we use the predefined test sets and initialize $R_2\leftarrow\mathcal E
 **Notation:**\
 • $R_i$: set of examples carried forward after stage $i$
 
-$T^{\mathrm{(OOD)}}, R_1 \leftarrow \text{split\textunderscore ood}(\mathcal{E})$\
-$T^{\mathrm{(ID)}}, R_2 \leftarrow \text{split\textunderscore id}(R_1)$\
-$V^{\mathrm{(OOD)}}, R_3 \leftarrow \text{split\textunderscore ood}(R_2)$\
-$V^{\mathrm{(ID)}}, X \leftarrow \text{split\textunderscore id}(R_3)$
+$\mathcal{D}^{\text{(test, OOD)}}, R_1 \leftarrow \text{split\textunderscore ood}(\mathcal{E})$\
+$\mathcal{D}^{\text{(test, ID)}}, R_2 \leftarrow \text{split\textunderscore id}(R_1)$\
+$\mathcal{D}^{\text{(val, OOD)}}, R_3 \leftarrow \text{split\textunderscore ood}(R_2)$\
+$\mathcal{D}^{\text{(val, ID)}}, \mathcal{D}^{\text{(train)}} \leftarrow \text{split\textunderscore id}(R_3)$
 
-**return** $X,T^{\mathrm{(OOD)}},T^{\mathrm{(ID)}},V^{\mathrm{(OOD)}},V^{\mathrm{(ID)}}$
+**return** $\mathcal{D}^{\text{(train)}}, \mathcal{D}^{\text{(test, OOD)}}, \mathcal{D}^{\text{(test, ID)}}, \mathcal{D}^{\text{(val, OOD)}}, \mathcal{D}^{\text{(val, ID)}}$
 
 # Algorithm 2: OOD set allocation (`split_ood`)
 

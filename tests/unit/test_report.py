@@ -10,16 +10,16 @@ import pytest
 from openpyxl import load_workbook
 
 from utils import report
-from utils.config import StatsConfig, freeze_aliases, group_path
+from utils.config import StatsConfig, freeze_aliases, regime_path
 from utils.train import ArtifactManager
 from utils.utils import load_pickle, save_pickle
 from utils.paths import paths
 
 
-# {group key: reported name} for the groups in play, the shape utils.config.eval_groups hands the
-# renderers; the fixtures below write every group's files, so all four are exercised
-_EVAL_GROUPS = {"native": "Native", "native-macro": "Native-Macro", "joint": "Joint", "joint-macro": "Joint-Macro"}
-_GROUP_KEYS = tuple(_EVAL_GROUPS)
+# {regime key: reported name} for the regimes in play, the shape utils.config.eval_regimes hands the
+# renderers; the fixtures below write every regime's files, so all four are exercised
+_EVAL_REGIMES = {"native": "Native", "native-macro": "Native-Macro", "joint": "Joint", "joint-macro": "Joint-Macro"}
+_REGIME_KEYS = tuple(_EVAL_REGIMES)
 _SUPP_OFF = {"primitive": False, "n-shot": False}
 _SUPP_PRIM = {"primitive": True, "n-shot": False}
 
@@ -28,13 +28,13 @@ def _stats(**overrides):
     """A StatsConfig as the tests style their renders -- every switch off, the std spread, 150 dpi -- unless overridden."""
     return StatsConfig(**{"spread_type": "std", "bold_high": False, "ordered": False, "heatmap": False,
                           "supp_scores": _SUPP_OFF, "overrides": False, "dpi": 150, **overrides})
-_MAP_LABELS = ["All", "ID", "OOD", "I2T", "I2I", "T2I"]
+_MAP_LABELS = ["Global", "ID", "OOD", "I2T", "I2I", "T2I"]
 _PRIM_MAP_LABELS = _MAP_LABELS + ["ID I2T", "ID I2I", "ID T2I", "OOD I2T", "OOD I2I", "OOD T2I"]
 
 
-def _scores_file(dpath, group_key):
-    """Group `group_key`'s score file under `dpath` (utils.config.group_path), its dir made."""
-    fpath = group_path(dpath, group_key, "scores", ".json")
+def _scores_file(dpath, regime_key):
+    """Regime `regime_key`'s score file under `dpath` (utils.config.regime_path), its dir made."""
+    fpath = regime_path(dpath, regime_key, "scores", ".json")
     fpath.parent.mkdir(parents=True, exist_ok=True)
     return fpath
 
@@ -62,28 +62,28 @@ def _write_meta(dpath_phase, arms, coords, datasets, matrix=None, seeds=(42,)) -
 
 
 def _captured(grids, *tail):
-    """The captured table grid whose scores.png sits under the dir sequence `tail` (e.g. 'dataset_summary', 'performance': native's; a secondary group's sits one secondary/ deeper)."""
+    """The captured table grid whose scores.png sits under the dir sequence `tail` (e.g. 'dataset_summary', 'performance': native's; a secondary regime's sits one secondary/ deeper)."""
     return next(grid for fpath, grid in grids if fpath.parent.parts[-len(tail):] == tail)
 
 
 def test_aggregate_metric_stats_ste_spread() -> None:
     # ste = std / sqrt(n): 7.07 / sqrt(2) = 5.00
     trials = [
-        {"scores": {"comp": {"map": {"all": "0.50"}}}},
-        {"scores": {"comp": {"map": {"all": "0.60"}}}},
+        {"scores": {"comp": {"map": {"global": "0.50"}}}},
+        {"scores": {"comp": {"map": {"global": "0.60"}}}},
     ]
 
     out = report._aggregate_metric_stats(trials, "ste")
 
-    assert out["scores"]["comp"]["map"]["all"] == "55.00 ± 5.00"
+    assert out["scores"]["comp"]["map"]["global"] == "55.00 ± 5.00"
 
 
 def test_aggregate_metric_stats_single_trial_returns_leaves_verbatim() -> None:
-    trials = [{"scores": {"comp": {"map": {"all": "0.5029"}}}}]
+    trials = [{"scores": {"comp": {"map": {"global": "0.5029"}}}}]
 
     out = report._aggregate_metric_stats(trials, "std")
 
-    assert out == {"scores": {"comp": {"map": {"all": "0.5029"}}}}
+    assert out == {"scores": {"comp": {"map": {"global": "0.5029"}}}}
 
 
 def test_update_metric_stats_counts_trials_lacking_complete_flag(tmp_path, monkeypatch) -> None:
@@ -92,43 +92,43 @@ def test_update_metric_stats_counts_trials_lacking_complete_flag(tmp_path, monke
     # isn't set yet
     dataset = "cub"
     dpath_coord = tmp_path
-    for trial, all_v in (("1", "0.50"), ("2", "0.60")):
+    for trial, global_v in (("1", "0.50"), ("2", "0.60")):
         dpath_selected = dpath_coord / "_trial" / trial / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        for group_key in _GROUP_KEYS:
-            _scores_file(dpath_selected, group_key).write_text(json.dumps({"comp": {"map": {"all": all_v}}}))
+        for regime_key in _REGIME_KEYS:
+            _scores_file(dpath_selected, regime_key).write_text(json.dumps({"comp": {"map": {"global": global_v}}}))
 
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
     monkeypatch.setattr(ArtifactManager, "dataset", dataset)
 
-    report.update_metric_stats(_EVAL_GROUPS, _stats())
+    report.update_metric_stats(_EVAL_REGIMES, _stats())
 
     stats = json.loads((dpath_coord / "coord_summary" / "scores_agg.json").read_text())
     assert stats["n_trials"] == 2
-    assert stats["comp"]["map"]["all"] == "55.00 ± 7.07"
+    assert stats["comp"]["map"]["global"] == "55.00 ± 7.07"
     assert set(stats) == {"n_trials", "comp"}
 
     listview_text = (dpath_coord / "coord_summary" / "scores_trials.json").read_text()
     listview = json.loads(listview_text)
     assert listview["n_trials"] == 2
     assert set(listview) == {"n_trials", "comp"}
-    assert listview["comp"]["map"]["all"] == ["50.00", "60.00"]
+    assert listview["comp"]["map"]["global"] == ["50.00", "60.00"]
     # each leaf list stays on a single line
-    assert '"all": ["50.00", "60.00"]' in listview_text
-    # one aggregate + one listview file per eval group
-    for group_key in _GROUP_KEYS:
-        assert group_path(dpath_coord / "coord_summary", group_key, "scores_agg", ".json").exists()
-        assert group_path(dpath_coord / "coord_summary", group_key, "scores_trials", ".json").exists()
+    assert '"global": ["50.00", "60.00"]' in listview_text
+    # one aggregate + one listview file per eval regime
+    for regime_key in _REGIME_KEYS:
+        assert regime_path(dpath_coord / "coord_summary", regime_key, "scores_agg", ".json").exists()
+        assert regime_path(dpath_coord / "coord_summary", regime_key, "scores_trials", ".json").exists()
 
 
-def test_stats_are_rendered_only_for_the_eval_groups_in_play(tmp_path, monkeypatch) -> None:
-    # every renderer keys off the eval_groups map it is handed (reporting.yaml's `eval`), not the set of
-    # metrics files on disk: a group left out gets no coord_summary files even when its metrics are there
+def test_stats_are_rendered_only_for_the_eval_regimes_in_play(tmp_path, monkeypatch) -> None:
+    # every renderer keys off the eval_regimes map it is handed (reporting.yaml's `eval`), not the set of
+    # metrics files on disk: a regime left out gets no coord_summary files even when its metrics are there
     for trial in ("1", "2"):
         dpath_selected = tmp_path / "_trial" / trial / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        for group_key in _GROUP_KEYS:
-            _scores_file(dpath_selected, group_key).write_text(json.dumps({"comp": {"map": {"all": "0.50"}}}))
+        for regime_key in _REGIME_KEYS:
+            _scores_file(dpath_selected, regime_key).write_text(json.dumps({"comp": {"map": {"global": "0.50"}}}))
 
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
     monkeypatch.setattr(ArtifactManager, "dataset", "cub")
@@ -147,7 +147,7 @@ def test_stats_are_rendered_only_for_the_eval_groups_in_play(tmp_path, monkeypat
 
 
 def _write_trial_evals(dpath_trial, chkpt_scores, n_chkpts=None, killed=False, selected=True):
-    """A trial's per-checkpoint eval files: chkpt_scores[i] = (comp.map.all, comp.acc.i2t) at
+    """A trial's per-checkpoint eval files: chkpt_scores[i] = (comp.map.global, comp.acc.i2t) at
     checkpoint i, index 0 being the base eval; plus its trial_metadata.json (n_chkpts, killed, chkpt).
     n_chkpts defaults to the last written index, i.e. a completed trial; pass a larger one to
     leave the trial short of its final eval -- or, with killed=True, a trial killed at that last eval.
@@ -158,9 +158,9 @@ def _write_trial_evals(dpath_trial, chkpt_scores, n_chkpts=None, killed=False, s
     for idx_eval, (map_v, acc_v) in enumerate(chkpt_scores):
         dpath_chkpt = dpath_trial / "eval" / "all" / str(idx_eval)
         dpath_chkpt.mkdir(parents=True)
-        for group_key in _GROUP_KEYS:
-            _scores_file(dpath_chkpt, group_key).write_text(json.dumps(
-                {"comp": {"map": {"all": map_v}, "acc": {"i2t": acc_v}}}))
+        for regime_key in _REGIME_KEYS:
+            _scores_file(dpath_chkpt, regime_key).write_text(json.dumps(
+                {"comp": {"map": {"global": map_v}, "acc": {"i2t": acc_v}}}))
     (dpath_trial / "trial_metadata.json").write_text(json.dumps(  # one epoch per checkpoint: the mean curves' epoch axis
         {"n_chkpts": n_chkpts, "killed": killed, "chkpt": {"sel": 0, "best": 0} if selected else {"sel": None, "best": None},
          "progress": {"epoch": n_chkpts, "n_epochs": n_chkpts, "n_examps_seen": 100 * n_chkpts}}))
@@ -172,7 +172,7 @@ def _trial_chkpt(dpath_trial):
 
 
 def test_update_chkpt_selection_picks_argmax_of_the_mean_curve(tmp_path, monkeypatch) -> None:
-    # the coord picks ONE checkpoint index per group -- argmax over the across-trial
+    # the coord picks ONE checkpoint index per regime -- argmax over the across-trial
     # MEAN curve, not each trial's own argmax -- and every trial is scored there. Trial 1 peaks at
     # chkpt 1 and trial 2 at chkpt 3, but the mean peaks at 2, so BOTH are scored at chkpt 2.
     dataset = "cub"
@@ -184,7 +184,7 @@ def test_update_chkpt_selection_picks_argmax_of_the_mean_curve(tmp_path, monkeyp
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
     monkeypatch.setattr(ArtifactManager, "dataset", dataset)
 
-    report.update_chkpt_selection(_EVAL_GROUPS, _stats())
+    report.update_chkpt_selection(_EVAL_REGIMES, _stats())
 
     chkpt_means = load_pickle(dpath_coord / "coord_summary" / "chkpt_means.pkl")
     assert chkpt_means["n_trials"] == 2
@@ -196,19 +196,19 @@ def test_update_chkpt_selection_picks_argmax_of_the_mean_curve(tmp_path, monkeyp
     # sel: both trials scored at the SAME checkpoint -- neither trial's own argmax
     for trial, score in (("1", "0.50"), ("2", "0.70")):
         sel = json.loads((dpath_coord / "_trial" / trial / "eval" / "sel" / "scores.json").read_text())
-        assert sel["comp"]["map"]["all"] == score  # trial 1's own best was 0.90, trial 2's 0.80
+        assert sel["comp"]["map"]["global"] == score  # trial 1's own best was 0.90, trial 2's 0.80
 
     # best: each trial at its OWN argmax (trial 1 peaked at chkpt 1, trial 2 at chkpt 3); trial_metadata records both indices
     for trial, idx, score in (("1", 1, "0.90"), ("2", 3, "0.80")):
         own = json.loads((dpath_coord / "_trial" / trial / "eval" / "best" / "scores.json").read_text())
-        assert own["comp"]["map"]["all"] == score
+        assert own["comp"]["map"]["global"] == score
         assert _trial_chkpt(dpath_coord / "_trial" / trial) == {"sel": 2, "best": idx}
 
     metadata = json.loads((tmp_path / "coord_metadata.json").read_text())
     assert metadata["sel_chkpt"] == {"idx": 2, "n_trials": 2, "mean_score": "0.6000"}
-    for group_key in _GROUP_KEYS:
-        assert group_path(dpath_coord / "coord_summary", group_key, "chkpt_means", ".pkl").exists()
-        assert group_path(dpath_coord / "coord_summary", group_key, "chkpt_means", ".png").exists()
+    for regime_key in _REGIME_KEYS:
+        assert regime_path(dpath_coord / "coord_summary", regime_key, "chkpt_means", ".pkl").exists()
+        assert regime_path(dpath_coord / "coord_summary", regime_key, "chkpt_means", ".png").exists()
 
 
 def test_update_chkpt_selection_is_rank_0s_alone(tmp_path, monkeypatch) -> None:
@@ -223,22 +223,22 @@ def test_update_chkpt_selection_is_rank_0s_alone(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr("torch.distributed.is_initialized", lambda: True)
     monkeypatch.setattr("torch.distributed.get_rank", lambda: 1)
 
-    report.update_chkpt_selection(_EVAL_GROUPS, _stats())
+    report.update_chkpt_selection(_EVAL_REGIMES, _stats())
 
     assert not (tmp_path / "_trial" / "1" / "eval" / "sel").exists() and not (tmp_path / "coord_summary").exists()
     assert _trial_chkpt(tmp_path / "_trial" / "1") == {"sel": None, "best": None}
 
 
-def test_update_chkpt_selection_scores_every_group_at_natives_pick(tmp_path, monkeypatch) -> None:
-    # native alone selects: joint's own curve peaks at chkpt 1, but every group's sel/ and best/ file
-    # is the eval native picked (chkpt 2) -- one eval per trial across groups. joint's chkpt_means keep
+def test_update_chkpt_selection_scores_every_regime_at_natives_pick(tmp_path, monkeypatch) -> None:
+    # native alone selects: joint's own curve peaks at chkpt 1, but every regime's sel/ and best/ file
+    # is the eval native picked (chkpt 2) -- one eval per trial across regimes. joint's chkpt_means keep
     # joint's own curve, with joint's own pick (chkpt 1) marked
     dpath_trial = tmp_path / "_trial" / "1"
     for idx_eval, (native_v, joint_v) in enumerate((("0.10", "0.10"), ("0.30", "0.90"), ("0.60", "0.20"))):
         dpath_chkpt = dpath_trial / "eval" / "all" / str(idx_eval)
-        for group_key in _GROUP_KEYS:
-            _scores_file(dpath_chkpt, group_key).write_text(json.dumps(
-                {"comp": {"map": {"all": joint_v if group_key.startswith("joint") else native_v}}}))
+        for regime_key in _REGIME_KEYS:
+            _scores_file(dpath_chkpt, regime_key).write_text(json.dumps(
+                {"comp": {"map": {"global": joint_v if regime_key.startswith("joint") else native_v}}}))
     (dpath_trial / "trial_metadata.json").write_text(json.dumps({"n_chkpts": 2, "killed": False, "chkpt": {"sel": None, "best": None},
                                                                   "progress": {"epoch": 2, "n_epochs": 2, "n_examps_seen": 200}}))
     (tmp_path / "coord_metadata.json").write_text(json.dumps({"n_crashes": {}, "sel_chkpt": {}}))
@@ -247,16 +247,16 @@ def test_update_chkpt_selection_scores_every_group_at_natives_pick(tmp_path, mon
     monkeypatch.setattr(ArtifactManager, "dpath_trial", dpath_trial)  # the trial that has just finished: this process's own
     monkeypatch.setattr(ArtifactManager, "dataset", "cub")
 
-    report.update_chkpt_selection(_EVAL_GROUPS, _stats())
+    report.update_chkpt_selection(_EVAL_REGIMES, _stats())
 
     assert _trial_chkpt(dpath_trial) == {"sel": 2, "best": 2}
     for name in ("sel", "best"):
-        for group_key in _GROUP_KEYS:  # each group's file is a verbatim copy of its eval-2 file
-            data = json.loads(group_path(dpath_trial / "eval" / name, group_key, "scores", ".json").read_text())
-            assert data == json.loads(group_path(dpath_trial / "eval" / "all" / "2", group_key, "scores", ".json").read_text())
-    joint = json.loads(group_path(dpath_trial / "eval" / "sel", "joint", "scores", ".json").read_text())
-    assert joint["comp"]["map"]["all"] == "0.20"  # joint at native's pick, not its own 0.90
-    chkpt_means = load_pickle(group_path(tmp_path / "coord_summary", "joint", "chkpt_means", ".pkl"))
+        for regime_key in _REGIME_KEYS:  # each regime's file is a verbatim copy of its eval-2 file
+            data = json.loads(regime_path(dpath_trial / "eval" / name, regime_key, "scores", ".json").read_text())
+            assert data == json.loads(regime_path(dpath_trial / "eval" / "all" / "2", regime_key, "scores", ".json").read_text())
+    joint = json.loads(regime_path(dpath_trial / "eval" / "sel", "joint", "scores", ".json").read_text())
+    assert joint["comp"]["map"]["global"] == "0.20"  # joint at native's pick, not its own 0.90
+    chkpt_means = load_pickle(regime_path(tmp_path / "coord_summary", "joint", "chkpt_means", ".pkl"))
     assert chkpt_means["means"] == pytest.approx([0.10, 0.90, 0.20]) and chkpt_means["idx_best"] == 1
     assert json.loads((tmp_path / "coord_metadata.json").read_text())["sel_chkpt"] == {"idx": 2, "n_trials": 1, "mean_score": "0.6000"}
 
@@ -281,7 +281,7 @@ def test_update_chkpt_selection_copies_viz(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
     monkeypatch.setattr(ArtifactManager, "dataset", "cub")
 
-    report.update_chkpt_selection(_EVAL_GROUPS, _stats())
+    report.update_chkpt_selection(_EVAL_REGIMES, _stats())
 
     dpath_evals = tmp_path / "_trial" / "1" / "eval"
     for name, idx in (("sel", "2"), ("best", "1")):
@@ -304,7 +304,7 @@ def test_update_chkpt_selection_excludes_unfinished_trials(tmp_path, monkeypatch
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
     monkeypatch.setattr(ArtifactManager, "dataset", dataset)
 
-    report.update_chkpt_selection(_EVAL_GROUPS, _stats())
+    report.update_chkpt_selection(_EVAL_REGIMES, _stats())
 
     chkpt_means = load_pickle(dpath_coord / "coord_summary" / "chkpt_means.pkl")
     assert chkpt_means["n_trials"] == 1  # only trial 1 counted
@@ -330,17 +330,17 @@ def test_update_chkpt_selection_base_eval_competes_like_any_checkpoint(tmp_path,
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
     monkeypatch.setattr(ArtifactManager, "dataset", dataset)
 
-    report.update_chkpt_selection(_EVAL_GROUPS, _stats())
+    report.update_chkpt_selection(_EVAL_REGIMES, _stats())
 
     chkpt_means = load_pickle(dpath_coord / "coord_summary" / "chkpt_means.pkl")
     assert chkpt_means["means"] == pytest.approx([0.70, 0.15, 0.45])
     assert chkpt_means["idx_best"] == 0
     for trial, score in (("1", "0.90"), ("2", "0.50")):
         sel = json.loads((dpath_coord / "_trial" / trial / "eval" / "sel" / "scores.json").read_text())
-        assert sel["comp"]["map"]["all"] == score
+        assert sel["comp"]["map"]["global"] == score
     for trial, idx, score in (("1", 0, "0.90"), ("2", 2, "0.60")):
         own = json.loads((dpath_coord / "_trial" / trial / "eval" / "best" / "scores.json").read_text())
-        assert own["comp"]["map"]["all"] == score
+        assert own["comp"]["map"]["global"] == score
         assert _trial_chkpt(dpath_coord / "_trial" / trial) == {"sel": 0, "best": idx}
     metadata = json.loads((tmp_path / "coord_metadata.json").read_text())
     assert metadata["sel_chkpt"] == {"idx": 0, "n_trials": 2, "mean_score": "0.7000"}
@@ -371,7 +371,7 @@ def test_chkpt_dpaths_counts_another_trial_only_once_it_has_been_selected(tmp_pa
     assert [d.name for d in report._chkpt_dpaths(dpath_mine)] == ["0", "1"]
     assert report._chkpt_dpaths(dpath_other) is None
 
-    report.update_chkpt_selection(_EVAL_GROUPS, _stats())  # this trial's own aggregation: over itself alone
+    report.update_chkpt_selection(_EVAL_REGIMES, _stats())  # this trial's own aggregation: over itself alone
 
     assert load_pickle(tmp_path / "coord_summary" / "chkpt_means.pkl")["n_trials"] == 1
     assert _trial_chkpt(dpath_mine) == {"sel": 1, "best": 1}
@@ -380,7 +380,7 @@ def test_chkpt_dpaths_counts_another_trial_only_once_it_has_been_selected(tmp_pa
     # ...and the other trial's turn, in its own process: the first is selected by now, so both are in
     monkeypatch.setattr(ArtifactManager, "dpath_trial", dpath_other)
     assert [d.name for d in report._chkpt_dpaths(dpath_mine)] == ["0", "1"]
-    report.update_chkpt_selection(_EVAL_GROUPS, _stats())
+    report.update_chkpt_selection(_EVAL_REGIMES, _stats())
     assert load_pickle(tmp_path / "coord_summary" / "chkpt_means.pkl")["n_trials"] == 2
     assert _trial_chkpt(dpath_mine) == _trial_chkpt(dpath_other) == {"sel": 1, "best": 1}
 
@@ -398,16 +398,16 @@ def test_update_chkpt_selection_scores_killed_trials_at_their_own_best(tmp_path,
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
     monkeypatch.setattr(ArtifactManager, "dataset", dataset)
 
-    report.update_chkpt_selection(_EVAL_GROUPS, _stats())
+    report.update_chkpt_selection(_EVAL_REGIMES, _stats())
 
     chkpt_means = load_pickle(dpath_coord / "coord_summary" / "chkpt_means.pkl")
     assert chkpt_means["n_trials"] == 1
     assert chkpt_means["means"] == pytest.approx([0.10, 0.30, 0.60, 0.50])
     assert chkpt_means["idx_best"] == 2
     sel = json.loads((dpath_coord / "_trial" / "1" / "eval" / "sel" / "scores.json").read_text())
-    assert sel["comp"]["map"]["all"] == "0.60" and _trial_chkpt(dpath_coord / "_trial" / "1") == {"sel": 2, "best": 2}
+    assert sel["comp"]["map"]["global"] == "0.60" and _trial_chkpt(dpath_coord / "_trial" / "1") == {"sel": 2, "best": 2}
     sel = json.loads((dpath_coord / "_trial" / "2" / "eval" / "sel" / "scores.json").read_text())
-    assert sel["comp"]["map"]["all"] == "0.40" and _trial_chkpt(dpath_coord / "_trial" / "2") == {"sel": 0, "best": 0}
+    assert sel["comp"]["map"]["global"] == "0.40" and _trial_chkpt(dpath_coord / "_trial" / "2") == {"sel": 0, "best": 0}
     own = json.loads((dpath_coord / "_trial" / "2" / "eval" / "best" / "scores.json").read_text())
     assert own == sel
     metadata = json.loads((tmp_path / "coord_metadata.json").read_text())
@@ -427,7 +427,7 @@ def test_update_chkpt_selection_selects_over_killed_trials_when_all_were_killed(
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
     monkeypatch.setattr(ArtifactManager, "dataset", dataset)
 
-    report.update_chkpt_selection(_EVAL_GROUPS, _stats())
+    report.update_chkpt_selection(_EVAL_REGIMES, _stats())
 
     chkpt_means = load_pickle(dpath_coord / "coord_summary" / "chkpt_means.pkl")
     assert chkpt_means["n_trials"] == 2
@@ -436,7 +436,7 @@ def test_update_chkpt_selection_selects_over_killed_trials_when_all_were_killed(
     assert chkpt_means["idx_best"] == 0
     for trial, score in (("1", "0.50"), ("2", "0.40")):
         sel = json.loads((dpath_coord / "_trial" / trial / "eval" / "sel" / "scores.json").read_text())
-        assert sel["comp"]["map"]["all"] == score and _trial_chkpt(dpath_coord / "_trial" / trial) == {"sel": 0, "best": 0}
+        assert sel["comp"]["map"]["global"] == score and _trial_chkpt(dpath_coord / "_trial" / trial) == {"sel": 0, "best": 0}
 
 
 def test_seed_sweep_complete(tmp_path, monkeypatch) -> None:
@@ -458,9 +458,9 @@ def test_seed_sweep_complete(tmp_path, monkeypatch) -> None:
 
     dpath_eval = _dpath_coord(tmp_path, "leps", "mp", "c1") / "_trial" / "2" / "eval" / "all" / "2"
     dpath_eval.mkdir()
-    for group_key in _GROUP_KEYS:  # its final eval lands -> the sweep closes
-        _scores_file(dpath_eval, group_key).write_text(json.dumps(
-            {"comp": {"map": {"all": "0.30"}, "acc": {"i2t": "0.30"}}}))
+    for regime_key in _REGIME_KEYS:  # its final eval lands -> the sweep closes
+        _scores_file(dpath_eval, regime_key).write_text(json.dumps(
+            {"comp": {"map": {"global": "0.30"}, "acc": {"i2t": "0.30"}}}))
 
     assert report.seed_sweep_complete(2)
 
@@ -469,7 +469,7 @@ def _comp(base: float) -> dict:
     return {
         "acc": {"i2t": f"{base + 0.06:.4f}"},
         "map": {
-            "all": f"{base:.4f}",
+            "global": f"{base:.4f}",
             "ood": f"{base + 0.01:.4f}",
             "id": f"{base + 0.02:.4f}",
             "i2t": f"{base + 0.03:.4f}",
@@ -479,33 +479,33 @@ def _comp(base: float) -> dict:
     }
 
 
-def _scores_grp(comp: dict) -> dict:
-    # full per-grp scores subtree as written to a per-group metrics file: comp + per-partition primitive scores
+def _scores_regime(comp: dict) -> dict:
+    # full per-regime scores subtree as written to a per-regime metrics file: comp + per-partition primitive scores
     prim = {"map": {"i2t": "0.10", "i2i": "0.10", "t2i": "0.10"}, "acc": {"i2t": "0.10"}}
     return {"comp": comp, "id": prim, "ood": prim}
 
 
-def _write_group_metrics(dpath_selected, scores_grp: dict, macro: dict | None = None, killed: bool = False) -> None:
+def _write_regime_metrics(dpath_selected, scores_regime: dict, macro: dict | None = None, killed: bool = False) -> None:
     # trial-end materialization (report.update_chkpt_selection) writes one metrics file per eval
-    # group; fixtures reuse one subtree per averaging axis. A completed trial also always has its trial_metadata.json (hardware
+    # regime; fixtures reuse one subtree per averaging axis. A completed trial also always has its trial_metadata.json (hardware
     # readings) and its coord's coord_metadata.json (crash counters), which the always-on
     # 'HW' sheet reads, and its coord's chkpt_means.pkl (the across-trial mean
     # curve the convergence plots read): placeholders are written here (the coord's only if
     # absent -- a curve whose selected point is the coord's first trial's score), for tests to
     # overwrite when they assert on them.
-    macro = scores_grp if macro is None else macro
+    macro = scores_regime if macro is None else macro
     dpath_trial = dpath_selected.parent.parent  # COORD/_trial/TRIAL_IDX/eval/sel
     dpath_coord = dpath_trial.parents[1]
-    for group_key, grp in (("native", scores_grp), ("native-macro", macro), ("joint", scores_grp), ("joint-macro", macro)):
-        _scores_file(dpath_selected, group_key).write_text(json.dumps(grp))
-        fpath_means = group_path(dpath_coord / "coord_summary", group_key, "chkpt_means", ".pkl")
+    for regime_key, scores_regime in (("native", scores_regime), ("native-macro", macro), ("joint", scores_regime), ("joint-macro", macro)):
+        _scores_file(dpath_selected, regime_key).write_text(json.dumps(scores_regime))
+        fpath_means = regime_path(dpath_coord / "coord_summary", regime_key, "chkpt_means", ".pkl")
         if not fpath_means.exists():
             fpath_means.parent.mkdir(parents=True, exist_ok=True)
             save_pickle({
                 "n_trials": 1,
                 "chkpts": np.arange(2),
                 "epochs": np.array([0.0, 2.0]),
-                "means": np.array([0.0, float(grp["comp"]["map"]["all"])]),
+                "means": np.array([0.0, float(scores_regime["comp"]["map"]["global"])]),
                 "spreads": np.zeros(2),
                 "idx_best": 1,
             }, fpath_means)
@@ -548,7 +548,7 @@ def test_stats_table_grid_formats_by_trial_count() -> None:
     # row keys are tuples of key cells (one per header); the trial count goes on the last key cell
     grid, killed_rows = report._stats_table_grid(
         ("Arm", "Coord"),
-        ("All", "ID", "OOD", "I2T", "I2I", "T2I"),
+        ("Global", "ID", "OOD", "I2T", "I2I", "T2I"),
         [
             (("hp", "c0"), [_entry(0.50), _entry(0.60)]),
             (("mp", "c0"), [_entry(0.50)]),
@@ -559,7 +559,7 @@ def test_stats_table_grid_formats_by_trial_count() -> None:
     )
     assert killed_rows == set()
 
-    assert grid[0] == ["Arm", "Coord", "All", "ID", "OOD", "I2T", "I2I", "T2I"]
+    assert grid[0] == ["Arm", "Coord", "Global", "ID", "OOD", "I2T", "I2I", "T2I"]
     assert [row[:2] for row in grid[1:]] == [["hp", "c0 (2)"], ["mp", "c0 (1)"], ["sp", "c0 (0)"]]
     assert grid[1][2] == "55.00 ± 7.07"  # 2 trials: mean ± std
     assert grid[2][2] == "50.00"  # 1 trial: mean only
@@ -570,7 +570,7 @@ def test_stats_table_grid_formats_by_trial_count() -> None:
 def test_stats_table_grid_ste_spread() -> None:
     grid, _ = report._stats_table_grid(
         ("Arm",),
-        ("All",),
+        ("Global",),
         [(("hp",), [_entry(0.50), _entry(0.60)])],
         "map",
         "ste",
@@ -596,21 +596,21 @@ def test_stats_table_grid_marks_killed_rows() -> None:
     # reported for the renderers' yellow shading; its scores aggregate like any other
     grid, killed_rows = report._stats_table_grid(
         ("Coord",),
-        ("All",),
+        ("Global",),
         [(("c0",), [_entry(0.50), _entry(0.60, killed=True)]), (("c1",), [_entry(0.40)])],
         "map",
         "std",
     )
 
-    assert grid == [["Coord", "All"], ["c0 (2, 1 killed)", "55.00 ± 7.07"], ["c1 (1)", "40.00"]]
+    assert grid == [["Coord", "Global"], ["c0 (2, 1 killed)", "55.00 ± 7.07"], ["c1 (1)", "40.00"]]
     assert killed_rows == {1}
 
 
 def test_agg_label_names_the_spread_only_where_a_cell_shows_one() -> None:
     # a table's title names what its cells carry: the mean ± the spread type, spelled as stats.yaml spells it, where
     # some cell aggregates several trials -- plain 'mean' where every cell is a single trial's (or empty)
-    single = [["Coord", "All"], ["c0 (1)", "40.00"], ["c1 (0)", "-"]]
-    several = [["Coord", "All"], ["c0 (2)", "55.00 ± 7.07"], ["c1 (1)", "40.00"]]
+    single = [["Coord", "Global"], ["c0 (1)", "40.00"], ["c1 (0)", "-"]]
+    several = [["Coord", "Global"], ["c0 (2)", "55.00 ± 7.07"], ["c1 (1)", "40.00"]]
 
     assert report._agg_label("std", [single]) == "mean"
     assert report._agg_label("std", [several]) == "mean ± std"
@@ -625,17 +625,17 @@ def test_update_arm_metrics_writes_pngs(tmp_path, monkeypatch) -> None:
     # (winner bold + heatmap shading) end-to-end.
     dpath_selected = _dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / "1" / "eval" / "sel"
     dpath_selected.mkdir(parents=True)
-    _write_group_metrics(dpath_selected, _scores_grp(_comp(0.50)))
+    _write_regime_metrics(dpath_selected, _scores_regime(_comp(0.50)))
     _write_meta(tmp_path, ["hp", "mp"], ["c0", "c1"], ["cub"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_arm_metrics("cub", "hp", _EVAL_GROUPS, _stats(bold_high=True, heatmap=True))
-    report.update_arm_metrics("cub", "mp", _EVAL_GROUPS, _stats(bold_high=True, heatmap=True))
+    report.update_arm_metrics("cub", "hp", _EVAL_REGIMES, _stats(bold_high=True, heatmap=True))
+    report.update_arm_metrics("cub", "mp", _EVAL_REGIMES, _stats(bold_high=True, heatmap=True))
     dpath_stats = tmp_path / "_dataset" / "cub" / "_arm" / "hp" / "arm_summary" / "performance"
-    for group_key in _GROUP_KEYS:
-        assert (group_path(dpath_stats, group_key, "scores", ".png")).exists()
-        assert (group_path(dpath_stats, group_key, "convergence", ".png")).exists()
+    for regime_key in _REGIME_KEYS:
+        assert (regime_path(dpath_stats, regime_key, "scores", ".png")).exists()
+        assert (regime_path(dpath_stats, regime_key, "convergence", ".png")).exists()
     assert not (tmp_path / "_dataset" / "cub" / "_arm" / "mp").exists()
 
 
@@ -646,7 +646,7 @@ def test_update_arm_metrics_rows_and_curves(tmp_path, monkeypatch) -> None:
     for coord, base in (("a", 0.40), ("b", 0.60)):
         dpath_selected = _dpath_coord(tmp_path, "cub", "hp", coord) / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _scores_grp(_comp(base)))
+        _write_regime_metrics(dpath_selected, _scores_regime(_comp(base)))
     _write_chkpt_means(tmp_path, "cub", "hp", "a", [0.10, 0.40, 0.30], 1)
     _write_chkpt_means(tmp_path, "cub", "hp", "b", [0.10, 0.20, 0.60], 2)
     _write_meta(tmp_path, ["hp"], ["a", "b", "c"], ["cub"])
@@ -656,9 +656,9 @@ def test_update_arm_metrics_rows_and_curves(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(report, "_render_stats_table", lambda grid, n_keys, title, fpath, bold_high, heatmap, killed_rows, dpi: grids.append((fpath, grid)))
     monkeypatch.setattr(report, "_plot_convergence", lambda curves, idx_win, score_name, title, fpath, dpi: plotted.append((fpath, curves, idx_win)))
 
-    report.update_arm_metrics("cub", "hp", _EVAL_GROUPS, _stats())
+    report.update_arm_metrics("cub", "hp", _EVAL_REGIMES, _stats())
     grids = [(fpath, grid) for fpath, grid in grids if fpath.name.startswith("scores")]  # the scale tables aside
-    assert len(grids) == 4 and len(plotted) == 4  # one per eval group
+    assert len(grids) == 4 and len(plotted) == 4  # one per eval regime
     assert _captured(grids, "arm_summary", "performance") == [
         ["Coord", *_MAP_LABELS],
         ["a (1)", "40.00", "42.00", "41.00", "43.00", "44.00", "45.00"],
@@ -696,10 +696,10 @@ def _campaign_phase(tmp_path, phase="screen", aliases=_ALIASES) -> Path:
 
 
 def _complete_trial(dpath_phase, coord, score, trial="1", killed=False) -> None:
-    """One completed trial of (cub, hp, coord), scoring `score` in every eval group."""
+    """One completed trial of (cub, hp, coord), scoring `score` in every eval regime."""
     dpath_selected = _dpath_coord(dpath_phase, "cub", "hp", coord) / "_trial" / trial / "eval" / "sel"
     dpath_selected.mkdir(parents=True)
-    _write_group_metrics(dpath_selected, _scores_grp(_comp(score)), killed=killed)
+    _write_regime_metrics(dpath_selected, _scores_regime(_comp(score)), killed=killed)
 
 
 def _draw_hpo2d(monkeypatch, dpath_phase) -> dict:
@@ -709,13 +709,13 @@ def _draw_hpo2d(monkeypatch, dpath_phase) -> dict:
     monkeypatch.setattr(ArtifactManager, "dpath_phase", dpath_phase)
     monkeypatch.setattr(report, "_draw_table", lambda grid, n_keys, title, fpath, means, winners, killed, heatmap, dpi: drawn.append((fpath, title, grid, winners, killed)))
     monkeypatch.setattr(report, "_plot_convergence", lambda *a: None)
-    report.update_arm_metrics("cub", "hp", _EVAL_GROUPS, _stats(bold_high=True, heatmap=True))
+    report.update_arm_metrics("cub", "hp", _EVAL_REGIMES, _stats(bold_high=True, heatmap=True))
     return {d[0].name: d for d in drawn if d[0].name.startswith("scores-hpo2d")}
 
 
 def test_update_arm_metrics_hpo2d_table(tmp_path, monkeypatch) -> None:
-    # the screening arm's arm_summary/performance/scores-hpo2d_VAR1_VAR2.png (+ secondary/..._GROUP.png): the coords'
-    # composite mAP All gridded over two hpo-coords variables, named in the file by their aliases -- the
+    # the screening arm's arm_summary/performance/scores-hpo2d_VAR1_VAR2.png (+ secondary/..._REGIME.png): the coords'
+    # Global mAP gridded over two hpo-coords variables, named in the file by their aliases -- the
     # earlier-listed down the rows, the later across the columns, each axis's values in the plan's order (the yaml's)
     # and spelled as the coord names spell them, by the campaign's aliases, value aliases included (2e-5, not
     # 2.0e-5). The variables and values
@@ -733,11 +733,11 @@ def test_update_arm_metrics_hpo2d_table(tmp_path, monkeypatch) -> None:
     drawn = _draw_hpo2d(monkeypatch, dpath_phase)
 
     assert sorted(drawn) == ["scores-hpo2d_LR_Scale0.png", "scores-hpo2d_LR_Scale0_joint-macro.png", "scores-hpo2d_LR_Scale0_joint.png",
-                             "scores-hpo2d_LR_Scale0_native-macro.png"]  # one per eval group
+                             "scores-hpo2d_LR_Scale0_native-macro.png"]  # one per eval regime
     fpath, title, grid, winners, killed = drawn["scores-hpo2d_LR_Scale0.png"]
     assert fpath.parent.parts[-2:] == ("arm_summary", "performance")
     assert drawn["scores-hpo2d_LR_Scale0_joint-macro.png"][0].parent.parts[-2:] == ("performance", "secondary")
-    assert title == "Composite mAP (Native; mean)\nhp\nCUB"  # one trial a cell: no spread to name; two swept variables: nothing to take a maximum over
+    assert title == "Global mAP (Native; mean)\nhp\nCUB"  # one trial a cell: no spread to name; two swept variables: nothing to take a maximum over
     assert grid == [
         ["LR \\ Scale0", "1", "4", "16"],  # the corner cell names the variables by their aliases
         ["2e-5", "40.00", "60.00", "50.00"],
@@ -771,7 +771,7 @@ def test_update_arm_metrics_hpo2d_tables_take_every_pair_at_the_best_of_the_rest
     stems = ["scores-hpo2d_LR_Scale0", f"scores-hpo2d_LR_{slf}", f"scores-hpo2d_Scale0_{slf}"]
     assert sorted(drawn) == sorted(f"{stem}{suffix}.png" for stem in stems for suffix in ("", "_joint", "_joint-macro", "_native-macro"))
     _, title, grid, winners, killed = drawn["scores-hpo2d_LR_Scale0.png"]
-    assert title == f"Composite mAP (Native; mean ± std; max over {slf})\nhp\nCUB"
+    assert title == f"Global mAP (Native; mean ± std; max over {slf})\nhp\nCUB"
     assert grid == [
         ["LR \\ Scale0", "1", "4"],
         ["2e-5", "20.00", "30.00"],          # c1 over c0, c2 over c3
@@ -779,7 +779,7 @@ def test_update_arm_metrics_hpo2d_tables_take_every_pair_at_the_best_of_the_rest
     ]
     assert winners == {(2, 2)} and killed == {(2, 1)}
     _, title, grid, winners, killed = drawn[f"scores-hpo2d_LR_{slf}.png"]
-    assert title == "Composite mAP (Native; mean ± std; max over Scale0)\nhp\nCUB"
+    assert title == "Global mAP (Native; mean ± std; max over Scale0)\nhp\nCUB"
     assert grid == [
         [f"LR \\ {slf}", "100", "1000"],
         ["2e-5", "30.00", "25.00"],          # c2 over c0, c3 over c1
@@ -787,7 +787,7 @@ def test_update_arm_metrics_hpo2d_tables_take_every_pair_at_the_best_of_the_rest
     ]
     assert winners == {(2, 1)} and killed == set()
     _, title, grid, _, killed = drawn[f"scores-hpo2d_Scale0_{slf}.png"]
-    assert title == "Composite mAP (Native; mean ± std; max over LR)\nhp\nCUB"
+    assert title == "Global mAP (Native; mean ± std; max over LR)\nhp\nCUB"
     assert grid == [
         [f"Scale0 \\ {slf}", "100", "1000"],
         ["1", "50.00", "45.00"],             # c4 over c0, c5 over c1
@@ -815,19 +815,19 @@ def test_update_arm_metrics_hpo2d_tables_spell_by_the_campaigns_frozen_aliases(t
     assert {name for name in drawn if "_joint" not in name and "_native" not in name} == {
         "scores-hpo2d_Rate_loss.logits.scalars.scale.init.png", f"scores-hpo2d_Rate_{slf}.png", f"scores-hpo2d_loss.logits.scalars.scale.init_{slf}.png"}
     _, title, grid, _, _ = drawn["scores-hpo2d_Rate_loss.logits.scalars.scale.init.png"]
-    assert title == f"Composite mAP (Native; mean; max over {slf})\nhp\nCUB"
+    assert title == f"Global mAP (Native; mean; max over {slf})\nhp\nCUB"
     assert grid == [
         ["Rate \\ loss.logits.scalars.scale.init", "1", "4"],
         ["slow", "40.00", "-"],
         ["2.0e-4", "-", "-"],  # no alias frozen for it: formatted like any unaliased value
     ]
-    assert drawn[f"scores-hpo2d_loss.logits.scalars.scale.init_{slf}.png"][1] == "Composite mAP (Native; mean; max over Rate)\nhp\nCUB"
+    assert drawn[f"scores-hpo2d_loss.logits.scalars.scale.init_{slf}.png"][1] == "Global mAP (Native; mean; max over Rate)\nhp\nCUB"
 
 
 def test_update_arm_metrics_hpo2d_tables_follow_the_plan(tmp_path, monkeypatch) -> None:
     # the grids are the PLAN's (phase_metadata.json's coords, rewritten whenever the runner applies an edit of the
     # study yaml), through the real renderer: none for fewer than two swept variables -- a one-variable sweep is
-    # scores.png's All column already, a pinned variable beside it changes nothing -- and none outside the screening
+    # scores.png's Global column already, a pinned variable beside it changes nothing -- and none outside the screening
     # phase (the refine phase has one coord per arm). A variable given a second value mid-run gets its grids at the
     # next render, before any of its new coords has launched, and loses them again when the value is taken back out
     monkeypatch.setattr(report, "_plot_convergence", lambda *a: None)
@@ -841,14 +841,14 @@ def test_update_arm_metrics_hpo2d_tables_follow_the_plan(tmp_path, monkeypatch) 
         dpath_phase = _campaign_phase(tmp_path, phase)
         _write_meta(dpath_phase, ["hp"], coords, ["cub"])
         monkeypatch.setattr(ArtifactManager, "dpath_phase", dpath_phase)
-        report.update_arm_metrics("cub", "hp", _EVAL_GROUPS, _stats(bold_high=True, heatmap=True))
+        report.update_arm_metrics("cub", "hp", _EVAL_REGIMES, _stats(bold_high=True, heatmap=True))
         dpath_stats = dpath_phase / "_dataset" / "cub" / "_arm" / "hp" / "arm_summary" / "performance"
         assert (dpath_stats / "scores.png").exists()
         return sorted(fpath.relative_to(dpath_stats).as_posix() for fpath in dpath_stats.rglob("scores-hpo2d*.png"))
 
     def pngs(*pairs):
         return sorted(name for a, b in pairs
-                      for name in (f"scores-hpo2d_{a}_{b}.png", *(f"secondary/scores-hpo2d_{a}_{b}_{group}.png" for group in ("joint", "joint-macro", "native-macro"))))
+                      for name in (f"scores-hpo2d_{a}_{b}.png", *(f"secondary/scores-hpo2d_{a}_{b}_{regime}.png" for regime in ("joint", "joint-macro", "native-macro"))))
 
     coords = plan((1.0e-6, 1.0e-5), (1, 3), (1000,))
     for phase in ("screen", "refine"):
@@ -863,7 +863,7 @@ def test_update_arm_metrics_hpo2d_tables_follow_the_plan(tmp_path, monkeypatch) 
 
 
 def _write_scale_series(dpath_trial, scale, scale2=()) -> None:
-    """Overwrite a completed trial's (_write_group_metrics) data_trial.pkl with a two-batch `scale` series, its
+    """Overwrite a completed trial's (_write_regime_metrics) data_trial.pkl with a two-batch `scale` series, its
     log-scale counterpart the same values negated so the two tables are told apart; the fixture's evals (base at
     0, final at the last batch) and chkpt (sel = best = 1) then read init off scale[0] and the rest off scale[1].
     `scale2` is loss2's term's own scale under separate logit scalars, empty (unrecorded) otherwise."""
@@ -900,7 +900,7 @@ def test_scale_tables_split_the_rows_by_the_scales_they_record(tmp_path, monkeyp
     for coord, scale, scale2 in (("a", [10.0, 12.0], ()), ("b", [10.0, 20.0], [30.0, 40.0])):
         dpath_selected = _dpath_coord(tmp_path, "cub", "hp", coord) / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _scores_grp(_comp(0.50)))
+        _write_regime_metrics(dpath_selected, _scores_regime(_comp(0.50)))
         _write_scale_series(dpath_selected.parent.parent, scale, scale2)
     _write_meta(tmp_path, ["hp"], ["a", "b"], ["cub"])
 
@@ -909,7 +909,7 @@ def test_scale_tables_split_the_rows_by_the_scales_they_record(tmp_path, monkeyp
     monkeypatch.setattr(report, "_render_stats_table", lambda grid, n_keys, title, fpath, bold_high, heatmap, killed_rows, dpi: tables.append((fpath, title, grid)))
     monkeypatch.setattr(report, "_plot_convergence", lambda *a: None)
 
-    report.update_arm_metrics("cub", "hp", _EVAL_GROUPS, _stats())
+    report.update_arm_metrics("cub", "hp", _EVAL_REGIMES, _stats())
     scale_tables = [(fpath.parent.name, title, grid) for fpath, title, grid in tables if fpath.name == "table.png"]
     assert [name for name, _, _ in scale_tables] == ["scale", "logscale", "scale1", "scale2", "logscale1", "logscale2"]
     assert [title for _, title, _ in scale_tables] == [f"{heading} (mean)\nhp\nCUB" for heading in (
@@ -919,7 +919,7 @@ def test_scale_tables_split_the_rows_by_the_scales_they_record(tmp_path, monkeyp
     assert scale_tables[3][2][1:] == [["b (1)", "30.00", "40.00", "40.00", "40.00"]]  # scale2
     assert scale_tables[5][2][1:] == [["b (1)", "-30.00", "-40.00", "-40.00", "-40.00"]]  # logscale2
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats())
+    report.update_phase_metrics(_EVAL_REGIMES, _stats())
     wb = load_workbook(_fpath_wb(tmp_path, "armcoords"))
     assert wb.sheetnames == ["mAP", "Acc", "scale", "logscale", "scale1", "scale2", "logscale1", "logscale2", "HW"]
     sgrid = [[c.value for c in row] for row in wb["scale"].iter_rows()]
@@ -934,7 +934,7 @@ def test_scale_tables_split_the_rows_by_the_scales_they_record(tmp_path, monkeyp
 
 
 def test_update_arm_metrics_writes_scale_tables(tmp_path, monkeypatch) -> None:
-    # arm_summary/{scale,logscale}/table.png: one figure apiece (not one per eval group), over the score tables' rows,
+    # arm_summary/{scale,logscale}/table.png: one figure apiece (not one per eval regime), over the score tables' rows,
     # each trial's scale / log-scale series read at its init / selected / best / final checkpoints (_trial_scales)
     # and aggregated across the coord's trials like the score cells -- a's trials at 12 and 14 -> 13.00 ± 1.41;
     # planned "b" has no trials, so no row -- with no winner bold and no heatmap whatever stats.yaml says, titled
@@ -942,7 +942,7 @@ def test_update_arm_metrics_writes_scale_tables(tmp_path, monkeypatch) -> None:
     for trial, scale in (("1", [10.0, 12.0]), ("2", [10.0, 14.0])):
         dpath_selected = _dpath_coord(tmp_path, "cub", "hp", "a") / "_trial" / trial / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _scores_grp(_comp(0.50)))
+        _write_regime_metrics(dpath_selected, _scores_regime(_comp(0.50)))
         _write_scale_series(dpath_selected.parent.parent, scale)
     _write_meta(tmp_path, ["hp"], ["a", "b"], ["cub"])
 
@@ -951,7 +951,7 @@ def test_update_arm_metrics_writes_scale_tables(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(report, "_render_stats_table", lambda grid, n_keys, title, fpath, bold_high, heatmap, killed_rows, dpi: tables.append((fpath, title, grid, bold_high, heatmap)))
     monkeypatch.setattr(report, "_plot_convergence", lambda *a: None)
 
-    report.update_arm_metrics("cub", "hp", _EVAL_GROUPS, _stats(bold_high=True, heatmap=True))
+    report.update_arm_metrics("cub", "hp", _EVAL_REGIMES, _stats(bold_high=True, heatmap=True))
     scale_tables = [t for t in tables if t[0].name == "table.png"]
     assert [fpath.parts[-3:] for fpath, *_ in scale_tables] == [("arm_summary", "scale", "table.png"), ("arm_summary", "logscale", "table.png")]
     fpath, title, grid, bold_high, heatmap = scale_tables[0]
@@ -969,7 +969,7 @@ def test_update_dataset_metrics_writes_scale_tables(tmp_path, monkeypatch) -> No
     for coord, base, scale in (("a", 0.40, [10.0, 12.0]), ("b", 0.60, [10.0, 20.0])):
         dpath_selected = _dpath_coord(tmp_path, "cub", "hp", coord) / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _scores_grp(_comp(base)))
+        _write_regime_metrics(dpath_selected, _scores_regime(_comp(base)))
         _write_scale_series(dpath_selected.parent.parent, scale)
     _write_meta(tmp_path, ["hp"], ["a", "b"], ["cub"])
 
@@ -978,7 +978,7 @@ def test_update_dataset_metrics_writes_scale_tables(tmp_path, monkeypatch) -> No
     monkeypatch.setattr(report, "_render_stats_table", lambda grid, n_keys, title, fpath, bold_high, heatmap, killed_rows, dpi: tables.append((fpath, title, grid)))
     monkeypatch.setattr(report, "_plot_convergence", lambda *a: None)
 
-    report.update_dataset_metrics("cub", _EVAL_GROUPS, _stats())
+    report.update_dataset_metrics("cub", _EVAL_REGIMES, _stats())
     scale_tables = [(fpath, title, grid) for fpath, title, grid in tables if fpath.parent.name == "scale"]
     assert [fpath for fpath, _, _ in scale_tables] == [tmp_path / "_dataset" / "cub" / "dataset_summary" / "scale" / "table.png"]
     assert scale_tables[0][1] == "Logit Scale α (mean)\nCUB"
@@ -994,8 +994,8 @@ def _write_complete_trial(dpath_phase, dataset, arm, coord, trial, base) -> None
     dpath_trial = _dpath_coord(dpath_phase, dataset, arm, coord) / "_trial" / str(trial)
     _write_coord_overrides(dpath_phase, dataset, arm, coord, {})
     _write_trial_evals(dpath_trial, (("0.10", "0.10"), (f"{base:.4f}", f"{base:.4f}")))
-    _write_group_metrics(dpath_trial / "eval" / "sel", _scores_grp(_comp(base)))
-    _write_group_metrics(dpath_trial / "eval" / "best", _scores_grp(_comp(base)))
+    _write_regime_metrics(dpath_trial / "eval" / "sel", _scores_regime(_comp(base)))
+    _write_regime_metrics(dpath_trial / "eval" / "best", _scores_regime(_comp(base)))
     dpath_curves = dpath_trial / "learning_curves"
     dpath_curves.mkdir(parents=True)
     (dpath_curves / "optim.png").write_text(f"{arm}/{coord}/{trial} optim")
@@ -1004,7 +1004,7 @@ def _write_complete_trial(dpath_phase, dataset, arm, coord, trial, base) -> None
 
 def test_update_arm_metrics_mirrors_the_best_coords_learning_curves(tmp_path, monkeypatch) -> None:
     # a complete arm gets arm_summary/best_coord/TRIAL_IDX/{learning_curves,eval/{best,sel}}/, a copy of its BEST coord's per-trial
-    # learning curves and selected evals -- highest across-trial mean Native mAP comp All, b's 0.60/0.70 over a's 0.40/0.50 --
+    # learning curves and selected evals -- highest across-trial mean Native Global mAP, b's 0.60/0.70 over a's 0.40/0.50 --
     # one dir per trial, whole (scores.png, viz/ stills included), with the losing coord's curves nowhere in it; built beside the mirror and renamed in, so a stray tmp dir (a rebuild killed mid-copy) is cleared
     dpath_phase = tmp_path / "screen"
     for coord, bases in (("a", (0.40, 0.50)), ("b", (0.60, 0.70))):
@@ -1020,7 +1020,7 @@ def test_update_arm_metrics_mirrors_the_best_coords_learning_curves(tmp_path, mo
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", dpath_phase)
 
-    report.update_arm_metrics("cub", "hp", _EVAL_GROUPS, _stats())
+    report.update_arm_metrics("cub", "hp", _EVAL_REGIMES, _stats())
 
     dpath_best = dpath_phase / "_dataset" / "cub" / "_arm" / "hp" / "arm_summary" / "best_coord"
     assert sorted(p.name for p in dpath_best.iterdir()) == ["1", "2"]
@@ -1110,7 +1110,7 @@ def test_best_coord_curves_skip_trainval(tmp_path, monkeypatch) -> None:
 def _write_strip_trial(dpath_phase, dataset, arm, coord, trial, scale, n_epochs=2, examps_per_epoch=100,
                        reqs=True, entropy=None, score="0.50") -> None:
     """A completed trial carrying what the strip figures read: its evals (so it reads as complete) and its
-    selected-checkpoint native score file with `score` as its mAP composite All (the captions' score, the best
+    selected-checkpoint native score file with `score` as its Global mAP (the captions' score, the best
     coord's pick), the
     examps_per_epoch the epoch axis is rebuilt from (coord_metadata.json's horizon), and a data_trial.pkl whose `scale` series is given, its logscale counterpart the same
     values negated so the two figures are told apart. reqs=False leaves the target-implied bound trio
@@ -1119,7 +1119,7 @@ def _write_strip_trial(dpath_phase, dataset, arm, coord, trial, scale, n_epochs=
     dpath_coord = _dpath_coord(dpath_phase, dataset, arm, coord)
     dpath_trial = dpath_coord / "_trial" / str(trial)
     _write_trial_evals(dpath_trial, (("0.10", "0.10"), ("0.20", "0.20")))
-    _scores_file(dpath_trial / "eval" / "sel", "native").write_text(json.dumps(_scores_grp(_comp(float(score)))))
+    _scores_file(dpath_trial / "eval" / "sel", "native").write_text(json.dumps(_scores_regime(_comp(float(score)))))
     fpath_meta = dpath_trial / "trial_metadata.json"  # n_chkpts/killed/chkpt as _write_trial_evals recorded them
     fpath_meta.write_text(json.dumps({**json.loads(fpath_meta.read_text()),
                                       "progress": {"epoch": n_epochs, "n_epochs": n_epochs, "n_examps_seen": n_epochs * examps_per_epoch}}))
@@ -1292,7 +1292,7 @@ def test_update_coord_strips_rows_and_aggregation(tmp_path, monkeypatch) -> None
     # from the recorded example volume / n_epochs; the agg one draws the mean over the coord's trials with a
     # spread band on the scale line and no bound trio at all. A coord with no completed trial at a trial
     # number is left out of that trial's figure; the strips keep study coord order. Each strip's caption
-    # score is its Native mAP composite All as the scores table prints it: the trial's own on a trial's
+    # score is its Native Global mAP as the scores table prints it: the trial's own on a trial's
     # figure, the mean ± spread over the coord's trials on the agg one. The bold coord is the agg figure's
     # best by that mean and a trial figure's best in that trial -- not necessarily the same coord
     dpath_phase = tmp_path / "screen"
@@ -1569,9 +1569,9 @@ def test_epoch_ticks_whole_epoch_checkpoints_thinned() -> None:
 
 def _write_chkpt_means(dpath_phase, dataset, arm, coord, means, idx_best) -> None:
     """The coord's across-trial mean curve on `dataset`, the same artifact update_chkpt_selection
-    writes, for every group."""
-    for group_key in _GROUP_KEYS:
-        fpath_means = group_path(_dpath_coord(dpath_phase, dataset, arm, coord) / "coord_summary", group_key, "chkpt_means", ".pkl")
+    writes, for every regime."""
+    for regime_key in _REGIME_KEYS:
+        fpath_means = regime_path(_dpath_coord(dpath_phase, dataset, arm, coord) / "coord_summary", regime_key, "chkpt_means", ".pkl")
         fpath_means.parent.mkdir(parents=True, exist_ok=True)
         save_pickle(
             {
@@ -1592,7 +1592,7 @@ def test_update_dataset_metrics_writes_pngs(tmp_path, monkeypatch) -> None:
     # launched) is skipped.
     dpath_selected = _dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / "1" / "eval" / "sel"
     dpath_selected.mkdir(parents=True)
-    _write_group_metrics(dpath_selected, _scores_grp(_comp(0.50)))
+    _write_regime_metrics(dpath_selected, _scores_regime(_comp(0.50)))
     _write_meta(tmp_path, ["hp", "mp"], ["c0"], ["cub", "leps"])
 
     grids = []
@@ -1605,12 +1605,12 @@ def test_update_dataset_metrics_writes_pngs(tmp_path, monkeypatch) -> None:
 
     monkeypatch.setattr(report, "_render_stats_table", _spy)
 
-    report.update_dataset_metrics("cub", _EVAL_GROUPS, _stats(bold_high=True, heatmap=True))
-    report.update_dataset_metrics("leps", _EVAL_GROUPS, _stats(bold_high=True, heatmap=True))
+    report.update_dataset_metrics("cub", _EVAL_REGIMES, _stats(bold_high=True, heatmap=True))
+    report.update_dataset_metrics("leps", _EVAL_REGIMES, _stats(bold_high=True, heatmap=True))
     dpath_perf = tmp_path / "_dataset" / "cub" / "dataset_summary" / "performance"
-    for group_key in _GROUP_KEYS:
-        assert (group_path(dpath_perf, group_key, "scores", ".png")).exists()
-        assert (group_path(dpath_perf, group_key, "convergence", ".png")).exists()
+    for regime_key in _REGIME_KEYS:
+        assert (regime_path(dpath_perf, regime_key, "scores", ".png")).exists()
+        assert (regime_path(dpath_perf, regime_key, "convergence", ".png")).exists()
     assert not (tmp_path / "_dataset" / "leps").exists()
     assert _captured(grids, "dataset_summary", "performance") == [
         ["Arm", "Coord", *_MAP_LABELS],
@@ -1619,18 +1619,18 @@ def test_update_dataset_metrics_writes_pngs(tmp_path, monkeypatch) -> None:
 
 
 def test_update_dataset_metrics_arms_use_best_coord_per_arm(tmp_path, monkeypatch) -> None:
-    # each arm at its best coord for THIS dataset, per group -- the coord with the highest mean
-    # comp.map.all (a: c0 60 > c1 40; b: c1 50 > c0 30), whatever its comp.acc.i2t (a's c1 and b's c0 lead
+    # each arm at its best coord for THIS dataset, per regime -- the coord with the highest mean
+    # comp.map.global (a: c0 60 > c1 40; b: c1 50 > c0 30), whatever its comp.acc.i2t (a's c1 and b's c0 lead
     # there) -- ties to the first coord in study order (c: both 0.50 -> c0). The convergence plot overlays those picks' curves.
     vals = {  # (arm, coord) -> (map all, acc i2t)
         ("a", "c0"): (0.60, "0.20"), ("a", "c1"): (0.40, "0.80"),
         ("b", "c0"): (0.30, "0.70"), ("b", "c1"): (0.50, "0.10"),
         ("c", "c0"): (0.50, "0.50"), ("c", "c1"): (0.50, "0.50"),
     }
-    for (arm, coord), (all_v, acc_v) in vals.items():
+    for (arm, coord), (global_v, acc_v) in vals.items():
         dpath_selected = _dpath_coord(tmp_path, "cub", arm, coord) / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _scores_grp(_full_comp(all_v, acc_v)))
+        _write_regime_metrics(dpath_selected, _scores_regime(_full_comp(global_v, acc_v)))
     _write_meta(tmp_path, ["a", "b", "c"], ["c0", "c1"], ["cub"])
 
     grids, plotted = [], []
@@ -1638,9 +1638,9 @@ def test_update_dataset_metrics_arms_use_best_coord_per_arm(tmp_path, monkeypatc
     monkeypatch.setattr(report, "_render_stats_table", lambda grid, n_keys, title, fpath, bold_high, heatmap, killed_rows, dpi: grids.append((fpath, grid)))
     monkeypatch.setattr(report, "_plot_convergence", lambda curves, idx_win, score_name, title, fpath, dpi: plotted.append((fpath, curves, idx_win)))
 
-    report.update_dataset_metrics("cub", _EVAL_GROUPS, _stats())
+    report.update_dataset_metrics("cub", _EVAL_REGIMES, _stats())
     assert [r[:3] for r in _captured(grids, "dataset_summary", "performance")] == [
-        ["Arm", "Coord", "All"], ["a", "c0 (1)", "60.00"], ["b", "c1 (1)", "50.00"], ["c", "c0 (1)", "50.00"]]
+        ["Arm", "Coord", "Global"], ["a", "c0 (1)", "60.00"], ["b", "c1 (1)", "50.00"], ["c", "c0 (1)", "50.00"]]
     # the convergence curves are the picked coords' (placeholder curves: [0, score], selected at 1)
     _, curves, idx_win = next(p for p in plotted if p[0].parent.parts[-2:] == ("dataset_summary", "performance"))
     assert [(row, float(means[idx_best])) for row, _, means, idx_best in curves] == [(("a", "c0"), 0.60), (("b", "c1"), 0.50), (("c", "c0"), 0.50)]
@@ -1649,8 +1649,8 @@ def test_update_dataset_metrics_arms_use_best_coord_per_arm(tmp_path, monkeypatc
 
 def test_pick_best_coords_by_native_map_all(tmp_path, monkeypatch) -> None:
     # the refine phase's selection: per (arm, dataset), the planned coord with the highest across-trial mean Native
-    # mAP composite All -- group native: a's c1 has the higher acc and the higher native-macro
-    # mAP, but c0 wins on native comp.map.all (60 > 40); ties go to the first coord in study order (b: 50 =
+    # Global mAP -- regime native: a's c1 has the higher acc and the higher native-macro
+    # mAP, but c0 wins on native comp.map.global (60 > 40); ties go to the first coord in study order (b: 50 =
     # 50 -> c0); a coord is a candidate only where it has completed trials (a on leps: c1 alone); an arm with
     # none there (b on leps) or anywhere (planned "c") gets no entry
     vals = {  # (arm, coord, dataset) -> (map all, acc i2t)
@@ -1658,10 +1658,10 @@ def test_pick_best_coords_by_native_map_all(tmp_path, monkeypatch) -> None:
         ("b", "c0", "cub"): (0.50, "0.10"), ("b", "c1", "cub"): (0.50, "0.90"),
         ("a", "c1", "leps"): (0.30, "0.10"),
     }
-    for (arm, coord, dataset), (all_v, acc_v) in vals.items():
+    for (arm, coord, dataset), (global_v, acc_v) in vals.items():
         dpath_selected = _dpath_coord(tmp_path, dataset, arm, coord) / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _scores_grp(_full_comp(all_v, acc_v)), macro=_scores_grp(_full_comp(0.99 if coord == "c1" else 0.01)))
+        _write_regime_metrics(dpath_selected, _scores_regime(_full_comp(global_v, acc_v)), macro=_scores_regime(_full_comp(0.99 if coord == "c1" else 0.01)))
     _write_meta(tmp_path, ["a", "b", "c"], ["c0", "c1"], ["cub", "leps"])
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
@@ -1672,10 +1672,10 @@ def test_pick_best_coords_sees_a_trial_this_node_last_saw_unfinished(tmp_path, m
     # for a path before it existed can go on answering "no such file" for it after another node has created it --
     # until it lists the directory above. Here that is the eval/sel/ of a's c1, a trial that finished elsewhere a
     # moment ago: left out, the arm's pick would silently go to c0. So a trial's eval/sel/ is found by a listing
-    for coord, all_v in (("c0", 0.40), ("c1", 0.60)):
+    for coord, global_v in (("c0", 0.40), ("c1", 0.60)):
         dpath_selected = _dpath_coord(tmp_path, "cub", "a", coord) / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _scores_grp(_full_comp(all_v)))
+        _write_regime_metrics(dpath_selected, _scores_regime(_full_comp(global_v)))
     _write_meta(tmp_path, ["a"], ["c0", "c1"], ["cub"])
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
     dpath_eval = _dpath_coord(tmp_path, "cub", "a", "c1") / "_trial" / "1" / "eval"
@@ -1704,16 +1704,16 @@ def test_phase_matrix_drives_sweeps_and_rows(tmp_path, monkeypatch) -> None:
     assert report.seed_sweep_complete(1)
 
     for arm, coord, base in (("sp", "c0", 0.50), ("mp", "c1", 0.40)):
-        _write_group_metrics(_dpath_coord(tmp_path, "cub", arm, coord) / "_trial" / "1" / "eval" / "sel", _scores_grp(_comp(base)))
-        _write_group_metrics(_dpath_coord(tmp_path, "cub", arm, coord) / "_trial" / "1" / "eval" / "best", _scores_grp(_comp(base)))
+        _write_regime_metrics(_dpath_coord(tmp_path, "cub", arm, coord) / "_trial" / "1" / "eval" / "sel", _scores_regime(_comp(base)))
+        _write_regime_metrics(_dpath_coord(tmp_path, "cub", arm, coord) / "_trial" / "1" / "eval" / "best", _scores_regime(_comp(base)))
         (_dpath_coord(tmp_path, "cub", arm, coord) / "_trial" / "1" / "learning_curves").mkdir()  # sp complete: best_coord/ mirrors it
     grids = []
     monkeypatch.setattr(report, "_render_stats_table", lambda grid, n_keys, title, fpath, bold_high, heatmap, killed_rows, dpi: grids.append((fpath, grid)))
     monkeypatch.setattr(report, "_plot_convergence", lambda *a: None)
 
-    report.update_arm_metrics("cub", "sp", _EVAL_GROUPS, _stats())
-    report.update_dataset_metrics("cub", _EVAL_GROUPS, _stats())
-    report.update_phase_metrics(_EVAL_GROUPS, _stats())
+    report.update_arm_metrics("cub", "sp", _EVAL_REGIMES, _stats())
+    report.update_dataset_metrics("cub", _EVAL_REGIMES, _stats())
+    report.update_phase_metrics(_EVAL_REGIMES, _stats())
 
     assert [r[0] for r in _captured(grids, "arm_summary", "performance")] == ["Coord", "c0 (1)"]
     assert [r[:2] for r in _captured(grids, "dataset_summary", "performance")] == [["Arm", "Coord"], ["sp", "c0 (1)"], ["mp", "c1 (1)"]]
@@ -1728,24 +1728,24 @@ def test_update_dataset_metrics_ordered_localized_per_metric(tmp_path, monkeypat
     # only. The leps data makes cub's local order the opposite of the cross-dataset one: cub-local
     # mAP gives a=60 > b=40 -> [a, b] (cross-dataset means 35 vs 40 would say [b, a]). "c" completed
     # only in leps -> no row in cub's pngs (blank rows are xlsx-only).
-    comp_vals = {  # (arm, dataset) -> (map "all", acc "i2t")
+    comp_vals = {  # (arm, dataset) -> (map "global", acc "i2t")
         ("a", "cub"): (0.60, "0.20"), ("a", "leps"): (0.10, "0.90"),
         ("b", "cub"): (0.40, "0.80"), ("b", "leps"): (0.40, "0.10"),
         ("c", "leps"): (0.90, "0.90"),
     }
-    for (arm, dataset), (all_v, acc_v) in comp_vals.items():
+    for (arm, dataset), (global_v, acc_v) in comp_vals.items():
         dpath_selected = _dpath_coord(tmp_path, dataset, arm, "c0") / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _scores_grp(_full_comp(all_v, acc_v)))
+        _write_regime_metrics(dpath_selected, _scores_regime(_full_comp(global_v, acc_v)))
     _write_meta(tmp_path, ["a", "b", "c"], ["c0"], ["cub", "leps"])
 
     grids = []
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
     monkeypatch.setattr(report, "_render_stats_table", lambda grid, n_keys, title, fpath, bold_high, heatmap, killed_rows, dpi: grids.append((fpath, grid)))
 
-    report.update_dataset_metrics("cub", _EVAL_GROUPS, _stats(ordered=True))
+    report.update_dataset_metrics("cub", _EVAL_REGIMES, _stats(ordered=True))
     grids = [(fpath, grid) for fpath, grid in grids if fpath.name.startswith("scores")]  # the scale tables aside
-    assert len(grids) == 4  # one per eval group
+    assert len(grids) == 4  # one per eval regime
     grid_map = _captured(grids, "dataset_summary", "performance")
     assert grid_map[0] == ["Arm", "Coord", *_MAP_LABELS]
     assert [r[:2] for r in grid_map[1:]] == [["a", "c0 (1)"], ["b", "c0 (1)"]]  # cub-local mAP order; no "c" row
@@ -1759,12 +1759,12 @@ def test_update_phase_metrics_refine_phase_arms_only(tmp_path, monkeypatch) -> N
     dpath_phase = tmp_path / "refine"
     dpath_selected = _dpath_coord(dpath_phase, "cub", "hp", "c1") / "_trial" / "1" / "eval" / "sel"
     dpath_selected.mkdir(parents=True)
-    _write_group_metrics(dpath_selected, _scores_grp(_comp(0.60)))
+    _write_regime_metrics(dpath_selected, _scores_regime(_comp(0.60)))
     _write_meta(dpath_phase, ["hp"], ["c1"], ["cub"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", dpath_phase)
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats())
+    report.update_phase_metrics(_EVAL_REGIMES, _stats())
 
     dpath_stats = dpath_phase / "phase_summary"
     assert not (dpath_stats / "armcoords").exists()
@@ -1782,12 +1782,12 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     for trial, base in (("1", 0.50), ("2", 0.60)):
         dpath_selected = _dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / trial / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _scores_grp(_comp(base)))
+        _write_regime_metrics(dpath_selected, _scores_regime(_comp(base)))
     _write_meta(tmp_path, ["hp", "mp"], ["c0"], ["cub", "leps"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats())
+    report.update_phase_metrics(_EVAL_REGIMES, _stats())
 
     fpath_xlsx = _fpath_wb(tmp_path, "arms")
     assert fpath_xlsx.exists()
@@ -1798,7 +1798,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
         return [[c.value for c in row] for row in ws.iter_rows()]
 
     grid = rows_as_lists()
-    # study banner ("<parent-dir> - CAMP/STUDY (<eval group name>)") + blank row, then the dataset tables, then the
+    # study banner ("<parent-dir> - CAMP/STUDY (<eval regime name>)") + blank row, then the dataset tables, then the
     # always-on cross-dataset mean table (one row per arm) at the bottom. "mp" (no completed
     # trials anywhere) gets no rows; "hp" completed only in cub, so the Lepidoptera table still gets its
     # blank "-" row. mean cells are point values (no spread), unlike the per-dataset "± spread".
@@ -1807,11 +1807,11 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; mean ± std)"
     assert grid[1][:8] == [None] * 8  # blank row below the study banner
     assert grid[2][0] == "CUB"
-    assert grid[3][:8] == ["Arm", "Coord", "All", "ID", "OOD", "I2T", "I2I", "T2I"]
+    assert grid[3][:8] == ["Arm", "Coord", "Global", "ID", "OOD", "I2T", "I2I", "T2I"]
     assert grid[4][:3] == ["hp", "c0 (2)", "55.00 ± 7.07"]  # hp: 2 trials, at its cub pick
     assert grid[5][:8] == [None] * 8  # spacer row -- no "mp" row
     assert grid[6][0] == "Lepidoptera"
-    assert grid[7][:8] == ["Arm", "Coord", "All", "ID", "OOD", "I2T", "I2I", "T2I"]
+    assert grid[7][:8] == ["Arm", "Coord", "Global", "ID", "OOD", "I2T", "I2I", "T2I"]
     assert grid[8][:3] == ["hp", "- (0)", "-"]  # hp's blank entries still added for the trial-less dataset: no pick there
     assert grid[10][0] == "Mean"  # cross-dataset mean table sits at the bottom
     assert grid[11][:2] == ["Arm", "Coord"]
@@ -1824,7 +1824,7 @@ def test_update_phase_metrics_writes_stacked_tables(tmp_path, monkeypatch) -> No
     assert grid[0][9] == "trial 1"
     assert grid[0][18] == "trial 2"
     assert grid[2][9] == "CUB"
-    assert grid[3][9:17] == ["Arm", "Coord", "All", "ID", "OOD", "I2T", "I2I", "T2I"]
+    assert grid[3][9:17] == ["Arm", "Coord", "Global", "ID", "OOD", "I2T", "I2I", "T2I"]
     assert grid[4][9:17] == ["hp", "c0", "50.00", "52.00", "51.00", "53.00", "54.00", "55.00"]   # trial 1 CUB, aligned with aggregate CUB
     assert grid[6][9] == "Lepidoptera"
     assert grid[8][9:17] == ["hp", "-", "-", "-", "-", "-", "-", "-"]                           # trial 1 Lepidoptera
@@ -1920,12 +1920,12 @@ def test_update_phase_metrics_arm_coords_layout(tmp_path, monkeypatch) -> None:
     for (arm, coord), base in ((("hp", "c0"), 0.50), (("hp", "c1"), 0.60), (("mp", "c1"), 0.40)):
         dpath_selected = _dpath_coord(tmp_path, "cub", arm, coord) / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _scores_grp(_comp(base)))
+        _write_regime_metrics(dpath_selected, _scores_regime(_comp(base)))
     _write_meta(tmp_path, ["hp", "mp"], ["c0", "c1"], ["cub", "leps"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats(supp_scores=_SUPP_PRIM))
+    report.update_phase_metrics(_EVAL_REGIMES, _stats(supp_scores=_SUPP_PRIM))
 
     wb = load_workbook(_fpath_wb(tmp_path, "armcoords"))
     ws = wb.active
@@ -1980,16 +1980,16 @@ def test_update_phase_metrics_bold_high(tmp_path, monkeypatch) -> None:
     for arm, dataset, base in (("hp", "cub", 0.60), ("mp", "cub", 0.50), ("sp", "leps", 0.10)):
         dpath_selected = _dpath_coord(tmp_path, dataset, arm, "c0") / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _scores_grp(_comp(base)))
+        _write_regime_metrics(dpath_selected, _scores_regime(_comp(base)))
     _write_meta(tmp_path, ["hp", "mp", "sp"], ["c0"], ["cub", "leps"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats(bold_high=True))
+    report.update_phase_metrics(_EVAL_REGIMES, _stats(bold_high=True))
 
     ws = load_workbook(_fpath_wb(tmp_path, "arms")).active
     # study banner + blank row, then the CUB table first: banner row 3, header row 4, arm rows
-    # 5/6/7 = hp/mp/sp; score cols C..H = All/ID/OOD/I2T/I2I/T2I (the Mean table sits at the bottom)
+    # 5/6/7 = hp/mp/sp; score cols C..H = Global/ID/OOD/I2T/I2I/T2I (the Mean table sits at the bottom)
     assert ws.cell(row=3, column=1).value == "CUB"
     assert ws.cell(row=4, column=1).value == "Arm"
     assert ws.cell(row=4, column=2).value == "Coord"
@@ -2006,24 +2006,24 @@ def test_update_phase_metrics_bold_high(tmp_path, monkeypatch) -> None:
         assert ws.cell(row=6, column=score_col).font.bold is not True
 
 
-def test_update_phase_metrics_per_group_files(tmp_path, monkeypatch) -> None:
-    # one workbook per eval group under phase_summary/{armcoords,arms}/, named by campaign, study, phase and kind
-    # (native's CAMP_STUDY_PHASE-<kind>.xlsx, the rest's secondary/CAMP_STUDY_PHASE-<kind>_GROUP.xlsx), each
+def test_update_phase_metrics_per_regime_files(tmp_path, monkeypatch) -> None:
+    # one workbook per eval regime under phase_summary/{armcoords,arms}/, named by campaign, study, phase and kind
+    # (native's CAMP_STUDY_PHASE-<kind>.xlsx, the rest's secondary/CAMP_STUDY_PHASE-<kind>_REGIME.xlsx), each
     # reading its own comp map: native-macro's <- the best-checkpoint secondary/scores_native-macro.json, not the
     # (different) standard values
     dpath_phase = tmp_path / "camp" / "_study" / "study" / "_phase" / "screen"
     dpath_selected = _dpath_coord(dpath_phase, "cub", "hp", "c0") / "_trial" / "1" / "eval" / "sel"
     dpath_selected.mkdir(parents=True)
-    _write_group_metrics(
+    _write_regime_metrics(
         dpath_selected,
-        _scores_grp(_comp(0.50)),        # standard All -> 50.00
-        macro=_scores_grp(_comp(0.30)),  # macro All -> 30.00
+        _scores_regime(_comp(0.50)),        # standard Global -> 50.00
+        macro=_scores_regime(_comp(0.30)),  # macro Global -> 30.00
     )
     _write_meta(dpath_phase, ["hp"], ["c0"], ["cub"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", dpath_phase)
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats())
+    report.update_phase_metrics(_EVAL_REGIMES, _stats())
 
     dpath_stats = dpath_phase / "phase_summary"
     for kind in ("armcoords", "arms"):
@@ -2034,7 +2034,7 @@ def test_update_phase_metrics_per_group_files(tmp_path, monkeypatch) -> None:
         ]
     ws = load_workbook(dpath_stats / "arms" / "camp_study_screen-arms.xlsx").active
     assert ws.cell(row=1, column=1).value == f"{paths['root'].parent.name} - camp/study (Native; mean)"
-    assert ws.cell(row=4, column=3).value == "All"
+    assert ws.cell(row=4, column=3).value == "Global"
     assert [ws.cell(row=5, column=c).value for c in (1, 2, 3)] == ["hp", "c0 (1)", "50.00"]
     ws_macro = load_workbook(dpath_stats / "arms" / "secondary" / "camp_study_screen-arms_native-macro.xlsx").active
     assert ws_macro.cell(row=5, column=3).value == "30.00"  # macro, not standard's 50.00
@@ -2044,15 +2044,15 @@ def test_update_phase_metrics_per_group_files(tmp_path, monkeypatch) -> None:
 
 def test_update_phase_metrics_accuracy_sheet_at_the_selected_checkpoint(tmp_path, monkeypatch) -> None:
     # BOTH sheets source the selected (best-mAP) checkpoint: the accuracy sheet holds the acc scores
-    # AT that checkpoint; the banner names the study and eval group
+    # AT that checkpoint; the banner names the study and eval regime
     dpath_selected = _dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / "1" / "eval" / "sel"
     dpath_selected.mkdir(parents=True)
-    _write_group_metrics(dpath_selected, _scores_grp(_comp(0.50)))  # selected checkpoint: mAP All 50.00, acc I2T 56.00
+    _write_regime_metrics(dpath_selected, _scores_regime(_comp(0.50)))  # selected checkpoint: Global mAP 50.00, acc I2T 56.00
     _write_meta(tmp_path, ["hp"], ["c0"], ["cub"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats())
+    report.update_phase_metrics(_EVAL_REGIMES, _stats())
 
     wb = load_workbook(_fpath_wb(tmp_path, "arms"))
     grid = [[c.value for c in r] for r in wb.active.iter_rows()]
@@ -2063,36 +2063,36 @@ def test_update_phase_metrics_accuracy_sheet_at_the_selected_checkpoint(tmp_path
     assert agrid[4][:3] == ["hp", "c0 (1)", "56.00"]  # acc at the selected checkpoint
 
 
-def _full_comp(all_v: float, acc_v: str = "0.10") -> dict:
-    # comp with controllable map "all" + acc "i2t"; other leaves fixed (irrelevant to ordering / heatmap rows)
+def _full_comp(global_v: float, acc_v: str = "0.10") -> dict:
+    # comp with controllable map "global" + acc "i2t"; other leaves fixed (irrelevant to ordering / heatmap rows)
     return {
         "acc": {"i2t": acc_v},
-        "map": {"all": f"{all_v:.4f}", "id": "0.10", "ood": "0.10", "i2t": "0.10", "i2i": "0.10", "t2i": "0.10"},
+        "map": {"global": f"{global_v:.4f}", "id": "0.10", "ood": "0.10", "i2t": "0.10", "i2i": "0.10", "t2i": "0.10"},
     }
 
 
 def test_update_phase_metrics_ordered_per_sheet_metric(tmp_path, monkeypatch) -> None:
     # ordered=True: each sheet orders its rows by its own metric's Mean-table first column, so the
-    # two sheets may disagree. Study order is [a, b]; mAP mean-All gives a=mean(20,40)=30.00 <
+    # two sheets may disagree. Study order is [a, b]; mAP mean-Global gives a=mean(20,40)=30.00 <
     # b=mean(40,40)=40.00 -> mAP sheet flips to [b, a], while acc mean-I2T gives a=80.00 > b=20.00
     # -> accuracy sheet keeps [a, b].
-    for arm, acc_v, cub_all, leps_all in (("a", "0.80", 0.20, 0.40), ("b", "0.20", 0.40, 0.40)):
-        for dataset, all_v in (("cub", cub_all), ("leps", leps_all)):
+    for arm, acc_v, cub_global, leps_global in (("a", "0.80", 0.20, 0.40), ("b", "0.20", 0.40, 0.40)):
+        for dataset, global_v in (("cub", cub_global), ("leps", leps_global)):
             dpath_selected = _dpath_coord(tmp_path, dataset, arm, "c0") / "_trial" / "1" / "eval" / "sel"
             dpath_selected.mkdir(parents=True)
-            _write_group_metrics(dpath_selected, _scores_grp(_full_comp(all_v, acc_v)))
+            _write_regime_metrics(dpath_selected, _scores_regime(_full_comp(global_v, acc_v)))
     _write_meta(tmp_path, ["a", "b"], ["c0"], ["cub", "leps"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats(ordered=True))
+    report.update_phase_metrics(_EVAL_REGIMES, _stats(ordered=True))
 
     wb = load_workbook(_fpath_wb(tmp_path, "arms"))
     grid = [[c.value for c in r] for r in wb.active.iter_rows()]
     # study banner + blank row, then the dataset tables (Mean at the bottom); rows ordered
-    # by the mean table's "All" column -> b before a
+    # by the mean table's "Global" column -> b before a
     assert grid[2][0] == "CUB"
-    assert grid[3][:8] == ["Arm", "Coord", "All", "ID", "OOD", "I2T", "I2I", "T2I"]
+    assert grid[3][:8] == ["Arm", "Coord", "Global", "ID", "OOD", "I2T", "I2I", "T2I"]
     assert grid[4][:3] == ["b", "c0 (1)", "40.00"]
     assert grid[5][:3] == ["a", "c0 (1)", "20.00"]
     assert grid[7][0] == "Lepidoptera"
@@ -2128,20 +2128,20 @@ def _fill_rgb(ws, row, col):
 
 def test_update_phase_metrics_heatmap(tmp_path, monkeypatch) -> None:
     # heatmap=True: value/100 maps to white->#ff5533 over a fixed range, regardless of the column's
-    # other cells; 20/50/80 -> #ffddd6 / #ffaa99 / #ff775c. One dataset, so the Mean "All" column
+    # other cells; 20/50/80 -> #ffddd6 / #ffaa99 / #ff775c. One dataset, so the Mean "Global" column
     # mirrors the values and is shaded too; "d" (no completed trials anywhere) gets no row at all.
-    for arm, all_v in (("a", 0.20), ("b", 0.50), ("c", 0.80)):
+    for arm, global_v in (("a", 0.20), ("b", 0.50), ("c", 0.80)):
         dpath_selected = _dpath_coord(tmp_path, "cub", arm, "c0") / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _scores_grp(_full_comp(all_v)))
+        _write_regime_metrics(dpath_selected, _scores_regime(_full_comp(global_v)))
     _write_meta(tmp_path, ["a", "b", "c", "d"], ["c0"], ["cub"])  # "d" has no trials
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats(heatmap=True))
+    report.update_phase_metrics(_EVAL_REGIMES, _stats(heatmap=True))
 
     ws = load_workbook(_fpath_wb(tmp_path, "arms")).active
-    # study banner + blank row; CUB table first: banner row 3, header row 4, "All" column is col C,
+    # study banner + blank row; CUB table first: banner row 3, header row 4, "Global" column is col C,
     # arm rows 5/6/7 = a/b/c
     assert ws.cell(row=8, column=1).value is None  # spacer right after c -> no "d" row
     assert _fill_rgb(ws, 5, 3) == "FFDDD6"  # 20 -> t=0.20
@@ -2164,15 +2164,15 @@ def test_update_phase_metrics_shades_killed_rows_yellow(tmp_path, monkeypatch) -
     for trial, killed in (("1", False), ("2", True)):
         dpath_selected = _dpath_coord(tmp_path, "cub", "a", "c0") / "_trial" / trial / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _scores_grp(_full_comp(0.20)), killed=killed)
+        _write_regime_metrics(dpath_selected, _scores_regime(_full_comp(0.20)), killed=killed)
     dpath_selected = _dpath_coord(tmp_path, "cub", "b", "c0") / "_trial" / "1" / "eval" / "sel"
     dpath_selected.mkdir(parents=True)
-    _write_group_metrics(dpath_selected, _scores_grp(_full_comp(0.80)))
+    _write_regime_metrics(dpath_selected, _scores_regime(_full_comp(0.80)))
     _write_meta(tmp_path, ["a", "b"], ["c0"], ["cub"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats(heatmap=True))
+    report.update_phase_metrics(_EVAL_REGIMES, _stats(heatmap=True))
 
     ws = load_workbook(_fpath_wb(tmp_path, "arms")).active
     grid = [[c.value for c in r] for r in ws.iter_rows()]
@@ -2197,16 +2197,16 @@ def test_update_phase_metrics_hw_sheet_x_marks_killed_rows(tmp_path, monkeypatch
     for trial, killed in (("1", False), ("2", True)):
         dpath_selected = _dpath_coord(tmp_path, "cub", "a", "c0") / "_trial" / trial / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _scores_grp(_full_comp(0.20)), killed=killed)
+        _write_regime_metrics(dpath_selected, _scores_regime(_full_comp(0.20)), killed=killed)
     dpath_selected = _dpath_coord(tmp_path, "cub", "b", "c0") / "_trial" / "1" / "eval" / "sel"
     dpath_selected.mkdir(parents=True)
-    _write_group_metrics(dpath_selected, _scores_grp(_full_comp(0.80)))
+    _write_regime_metrics(dpath_selected, _scores_regime(_full_comp(0.80)))
     (_dpath_coord(tmp_path, "cub", "a", "c0") / "coord_metadata.json").write_text(json.dumps({"n_crashes": {"ram": 2, "vram": 0, "other": 1}}))
     _write_meta(tmp_path, ["a", "b"], ["c0"], ["cub"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats(heatmap=True))
+    report.update_phase_metrics(_EVAL_REGIMES, _stats(heatmap=True))
 
     ws = load_workbook(_fpath_wb(tmp_path, "arms"))["HW"]
     grid = [[c.value for c in r] for r in ws.iter_rows()]
@@ -2224,7 +2224,7 @@ def test_update_phase_metrics_hw_sheet_x_marks_killed_rows(tmp_path, monkeypatch
 
 def test_render_stats_table_shades_killed_rows_yellow(tmp_path) -> None:
     # the png renderer's killed rows take the same yellow (a smoke render with the real styling path)
-    grid = [["Coord", "All"], ["c0 (2, 1 killed)", "55.00 ± 7.07"], ["c1 (1)", "40.00"]]
+    grid = [["Coord", "Global"], ["c0 (2, 1 killed)", "55.00 ± 7.07"], ["c1 (1)", "40.00"]]
     report._render_stats_table(grid, 1, "mAP", tmp_path / "metrics.png", True, True, {1}, 150)
     assert (tmp_path / "metrics.png").exists()
 
@@ -2240,12 +2240,12 @@ def test_draw_table_crops_the_png_to_the_table(tmp_path) -> None:
     assert max(top, left, bottom, right) - min(top, left, bottom, right) <= 3
 
 
-def _prim_scores_grp() -> dict:
-    # _scores_grp with distinct per-partition primitive values (comp base 0.50)
-    grp = _scores_grp(_comp(0.50))
-    grp["id"] = {"map": {"i2t": "0.61", "i2i": "0.62", "t2i": "0.63"}, "acc": {"i2t": "0.64"}}
-    grp["ood"] = {"map": {"i2t": "0.71", "i2i": "0.72", "t2i": "0.73"}, "acc": {"i2t": "0.74"}}
-    return grp
+def _prim_scores_regime() -> dict:
+    # _scores_regime with distinct per-partition primitive values (comp base 0.50)
+    scores_regime = _scores_regime(_comp(0.50))
+    scores_regime["id"] = {"map": {"i2t": "0.61", "i2i": "0.62", "t2i": "0.63"}, "acc": {"i2t": "0.64"}}
+    scores_regime["ood"] = {"map": {"i2t": "0.71", "i2i": "0.72", "t2i": "0.73"}, "acc": {"i2t": "0.74"}}
+    return scores_regime
 
 
 def test_update_phase_metrics_supp_primitive(tmp_path, monkeypatch) -> None:
@@ -2253,12 +2253,12 @@ def test_update_phase_metrics_supp_primitive(tmp_path, monkeypatch) -> None:
     # on the mAP sheet, ID I2T / OOD I2T on the accuracy sheet -- in every table, incl. the trial blocks
     dpath_selected = _dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / "1" / "eval" / "sel"
     dpath_selected.mkdir(parents=True)
-    _write_group_metrics(dpath_selected, _prim_scores_grp())
+    _write_regime_metrics(dpath_selected, _prim_scores_regime())
     _write_meta(tmp_path, ["hp"], ["c0"], ["cub"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats(supp_scores=_SUPP_PRIM))
+    report.update_phase_metrics(_EVAL_REGIMES, _stats(supp_scores=_SUPP_PRIM))
 
     wb = load_workbook(_fpath_wb(tmp_path, "arms"))
     ws = wb.active
@@ -2298,29 +2298,29 @@ def test_update_arm_metrics_supp_primitive(tmp_path, monkeypatch) -> None:
     # supp-scores.primitive appends the per-partition primitive score columns to the png grids too
     dpath_selected = _dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / "1" / "eval" / "sel"
     dpath_selected.mkdir(parents=True)
-    _write_group_metrics(dpath_selected, _prim_scores_grp())
+    _write_regime_metrics(dpath_selected, _prim_scores_regime())
     _write_meta(tmp_path, ["hp"], ["c0"], ["cub"])
 
     grids = []
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
     monkeypatch.setattr(report, "_render_stats_table", lambda grid, n_keys, title, fpath, bold_high, heatmap, killed_rows, dpi: grids.append((fpath, grid)))
 
-    report.update_arm_metrics("cub", "hp", _EVAL_GROUPS, _stats(supp_scores=_SUPP_PRIM))
+    report.update_arm_metrics("cub", "hp", _EVAL_REGIMES, _stats(supp_scores=_SUPP_PRIM))
     grids = [(fpath, grid) for fpath, grid in grids if fpath.name.startswith("scores")]  # the scale tables aside
-    assert len(grids) == 4  # one per eval group
+    assert len(grids) == 4  # one per eval regime
     grid_map = _captured(grids, "arm_summary", "performance")
     assert grid_map[0] == ["Coord", *_PRIM_MAP_LABELS]
     assert grid_map[1] == ["c0 (1)", "50.00", "52.00", "51.00", "53.00", "54.00", "55.00",
                            "61.00", "62.00", "63.00", "71.00", "72.00", "73.00"]
 
 
-def _nshot_scores_grp(nshot_map: dict, nshot_acc: dict) -> dict:
-    # _prim_scores_grp + the ID partition's n-shot bucket scores, as the eval writes them: only
+def _nshot_scores_regime(nshot_map: dict, nshot_acc: dict) -> dict:
+    # _prim_scores_regime + the ID partition's n-shot bucket scores, as the eval writes them: only
     # buckets with classes in the eval partition are present
-    grp = _prim_scores_grp()
-    grp["id"]["map"]["n-shot"] = nshot_map
-    grp["id"]["acc"]["n-shot"] = nshot_acc
-    return grp
+    scores_regime = _prim_scores_regime()
+    scores_regime["id"]["map"]["n-shot"] = nshot_map
+    scores_regime["id"]["acc"]["n-shot"] = nshot_acc
+    return scores_regime
 
 
 _NSHOT_FULL = ({"few-shot": "0.31", "med-shot": "0.32", "many-shot": "0.33"},
@@ -2338,12 +2338,12 @@ def test_update_phase_metrics_supp_n_shot(tmp_path, monkeypatch) -> None:
     for dataset, nshot in (("leps", _NSHOT_NO_FEW), ("cub", _NSHOT_FULL)):
         dpath_selected = _dpath_coord(tmp_path, dataset, "hp", "c0") / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _nshot_scores_grp(*nshot))
+        _write_regime_metrics(dpath_selected, _nshot_scores_regime(*nshot))
     _write_meta(tmp_path, ["hp"], ["c0"], ["leps", "cub"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats(supp_scores={"primitive": True, "n-shot": True}))
+    report.update_phase_metrics(_EVAL_REGIMES, _stats(supp_scores={"primitive": True, "n-shot": True}))
 
     wb = load_workbook(_fpath_wb(tmp_path, "arms"))
     ws = wb.active
@@ -2376,7 +2376,7 @@ def test_update_phase_metrics_supp_n_shot(tmp_path, monkeypatch) -> None:
     assert agrid[12][5:8] == ["41.00", "52.00", "53.00"]
 
     # n-shot alone: the bucket columns follow the composite ones directly, with just the two groups
-    report.update_phase_metrics(_EVAL_GROUPS, _stats(supp_scores={"primitive": False, "n-shot": True}))
+    report.update_phase_metrics(_EVAL_REGIMES, _stats(supp_scores={"primitive": False, "n-shot": True}))
 
     ws = load_workbook(_fpath_wb(tmp_path, "arms")).active
     grid = [[c.value for c in r] for r in ws.iter_rows()]
@@ -2391,14 +2391,14 @@ def test_update_arm_metrics_supp_n_shot(tmp_path, monkeypatch) -> None:
     # supp-scores.n-shot appends the bucket columns to the png grids too
     dpath_selected = _dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / "1" / "eval" / "sel"
     dpath_selected.mkdir(parents=True)
-    _write_group_metrics(dpath_selected, _nshot_scores_grp(*_NSHOT_FULL))
+    _write_regime_metrics(dpath_selected, _nshot_scores_regime(*_NSHOT_FULL))
     _write_meta(tmp_path, ["hp"], ["c0"], ["cub"])
 
     grids = []
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
     monkeypatch.setattr(report, "_render_stats_table", lambda grid, n_keys, title, fpath, bold_high, heatmap, killed_rows, dpi: grids.append((fpath, grid)))
 
-    report.update_arm_metrics("cub", "hp", _EVAL_GROUPS, _stats(supp_scores={"primitive": False, "n-shot": True}))
+    report.update_arm_metrics("cub", "hp", _EVAL_REGIMES, _stats(supp_scores={"primitive": False, "n-shot": True}))
     grid_map = _captured(grids, "arm_summary", "performance")
     assert grid_map[0] == ["Coord", *_MAP_LABELS, "few-shot", "med-shot", "many-shot"]
     assert grid_map[1][7:] == ["31.00", "32.00", "33.00"]
@@ -2426,14 +2426,14 @@ def test_update_phase_metrics_overrides_bands(tmp_path, monkeypatch) -> None:
             dpath_coord = _dpath_coord(tmp_path, "cub", arm, coord)
             dpath_selected = dpath_coord / "_trial" / "1" / "eval" / "sel"
             dpath_selected.mkdir(parents=True)
-            _write_group_metrics(dpath_selected, _scores_grp(_comp(bases[(arm, coord)])))
+            _write_regime_metrics(dpath_selected, _scores_regime(_comp(bases[(arm, coord)])))
             (dpath_coord / "overrides.json").write_text(json.dumps({"arm": arm_ov, "coord": {"lr.init": lr}}))
             (dpath_coord / "config.json").write_text(json.dumps({**meta, "lr": {"init": lr}}))
     _write_meta(tmp_path, ["hp", "mp"], ["lo", "hi"], ["cub"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats(bold_high=True, heatmap=True, overrides=True))
+    report.update_phase_metrics(_EVAL_REGIMES, _stats(bold_high=True, heatmap=True, overrides=True))
 
     wb = load_workbook(_fpath_wb(tmp_path, "armcoords"))
     ws = wb.active
@@ -2505,14 +2505,14 @@ def test_update_phase_metrics_arms_coord_band_dropped_when_picks_differ_per_data
                 dpath_coord = _dpath_coord(tmp_path, dataset, arm, coord)
                 dpath_selected = dpath_coord / "_trial" / "1" / "eval" / "sel"
                 dpath_selected.mkdir(parents=True)
-                _write_group_metrics(dpath_selected, _scores_grp(_comp(base)))
+                _write_regime_metrics(dpath_selected, _scores_regime(_comp(base)))
                 (dpath_coord / "overrides.json").write_text(json.dumps({"arm": {"loss.loss1.targ": arm}, "coord": {"lr.init": coords[coord]}}))
                 (dpath_coord / "config.json").write_text(json.dumps({"loss": {"loss1": {"targ": arm}}, "lr": {"init": coords[coord]}}))
     _write_meta(tmp_path, ["hp", "mp"], ["lo", "hi"], ["cub", "leps"])
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
     fpath_arms = _fpath_wb(tmp_path, "arms")
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats(overrides=True))
+    report.update_phase_metrics(_EVAL_REGIMES, _stats(overrides=True))
     grid = [[c.value for c in r] for r in load_workbook(fpath_arms).active.iter_rows()]
     i = next(r for r, row in enumerate(grid) if row[0] == "Arm Overrides")
     assert grid[i][2] == "Coord Overrides" and grid[i][4] == "Mean"
@@ -2520,8 +2520,8 @@ def test_update_phase_metrics_arms_coord_band_dropped_when_picks_differ_per_data
     assert grid[i + 2][:3] == ["hp", None, "1e-05"] and grid[i + 2][4:6] == ["hp", "-"]
     assert grid[i + 3][:3] == ["mp", None, "0.0001"] and grid[i + 3][4:6] == ["mp", "-"]
 
-    _write_group_metrics(_dpath_coord(tmp_path, "leps", "hp", "hi") / "_trial" / "1" / "eval" / "sel", _scores_grp(_comp(0.60)))
-    report.update_phase_metrics(_EVAL_GROUPS, _stats(overrides=True))
+    _write_regime_metrics(_dpath_coord(tmp_path, "leps", "hp", "hi") / "_trial" / "1" / "eval" / "sel", _scores_regime(_comp(0.60)))
+    report.update_phase_metrics(_EVAL_REGIMES, _stats(overrides=True))
     grid = [[c.value for c in r] for r in load_workbook(fpath_arms).active.iter_rows()]
     assert not any(v == "Coord Overrides" for r in grid for v in r)
     i = next(r for r, row in enumerate(grid) if row[0] == "Arm Overrides")
@@ -2540,14 +2540,14 @@ def test_update_phase_metrics_overrides_all_uniform_omits_bands(tmp_path, monkey
         dpath_coord = _dpath_coord(tmp_path, "cub", arm, "c0")
         dpath_selected = dpath_coord / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _scores_grp(_comp(base)))
+        _write_regime_metrics(dpath_selected, _scores_regime(_comp(base)))
         (dpath_coord / "overrides.json").write_text(json.dumps({"arm": {"loss.loss1.targ": "mp"}, "coord": {"lr.init": 1.0e-5}}))
         (dpath_coord / "config.json").write_text(json.dumps({"loss": {"loss1": {"targ": "mp"}}, "lr": {"init": 1.0e-5}}))
     _write_meta(tmp_path, ["hp", "mp"], ["c0"], ["cub"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats(overrides=True))
+    report.update_phase_metrics(_EVAL_REGIMES, _stats(overrides=True))
 
     for kind in ("armcoords", "arms"):
         wb = load_workbook(_fpath_wb(tmp_path, kind))
@@ -2557,8 +2557,8 @@ def test_update_phase_metrics_overrides_all_uniform_omits_bands(tmp_path, monkey
 
 
 def test_update_phase_metrics_arms_workbook_picks_best_coord_per_dataset(tmp_path, monkeypatch) -> None:
-    # the arms workbooks show each arm at its best coord PER DATASET (highest across-trial mean comp
-    # mAP All): on cub a's c0 (60 > 40), on leps a's c1 (30 > 20). The Mean
+    # the arms workbooks show each arm at its best coord PER DATASET (highest across-trial mean
+    # Global mAP): on cub a's c0 (60 > 40), on leps a's c1 (30 > 20). The Mean
     # table then averages those per-dataset bests (45.00), the trial blocks carry the best coord's
     # trial, the accuracy sheet shows the mAP-picked coord's acc (not the best acc), and the hardware
     # sheet reads the best coords' trials and sums their coord_metadata crash counts (cub c0: 1 ram,
@@ -2572,11 +2572,11 @@ def test_update_phase_metrics_arms_workbook_picks_best_coord_per_dataset(tmp_pat
         ("cub", "c0"): {"ram": 1, "vram": 0, "other": 0}, ("cub", "c1"): {"ram": 5, "vram": 5, "other": 5},
         ("leps", "c0"): {"ram": 7, "vram": 7, "other": 7}, ("leps", "c1"): {"ram": 0, "vram": 2, "other": 0},
     }
-    for (dataset, coord), (all_v, acc_v) in vals.items():
+    for (dataset, coord), (global_v, acc_v) in vals.items():
         dpath_coord = _dpath_coord(tmp_path, dataset, "a", coord)
         dpath_selected = dpath_coord / "_trial" / "1" / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _scores_grp(_full_comp(all_v, acc_v)))
+        _write_regime_metrics(dpath_selected, _scores_regime(_full_comp(global_v, acc_v)))
         (dpath_coord / "_trial" / "1" / "trial_metadata.json").write_text(json.dumps({
             "runtime": {"train": {"mean": "1.00"}, "eval": {"mean": "1.00"}, "trial": trial_t[(dataset, coord)]},
             "memory": {"ram": "1.0/128.0 GB", "vram": "1.0/178.4 GB"},
@@ -2588,12 +2588,12 @@ def test_update_phase_metrics_arms_workbook_picks_best_coord_per_dataset(tmp_pat
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats())
+    report.update_phase_metrics(_EVAL_REGIMES, _stats())
 
     # every table's 'Coord' key cell names the dataset's pick (the Mean table's shows '-': per dataset)
     wb = load_workbook(_fpath_wb(tmp_path, "arms"))
     grid = [[c.value for c in r] for r in wb.active.iter_rows()]
-    assert grid[3][:3] == ["Arm", "Coord", "All"]
+    assert grid[3][:3] == ["Arm", "Coord", "Global"]
     assert grid[4][:3] == ["a", "c0 (1)", "60.00"]   # CUB: c0
     assert grid[8][:3] == ["a", "c1 (1)", "30.00"]   # Lepidoptera: c1
     assert grid[12][:3] == ["a", "-", "45.00"]       # Mean of the per-dataset bests
@@ -2633,7 +2633,7 @@ def test_update_phase_metrics_hw_sheet(tmp_path, monkeypatch) -> None:
         dpath_trial = _dpath_coord(tmp_path, dataset, arm, "c0") / "_trial" / trial
         dpath_selected = dpath_trial / "eval" / "sel"
         dpath_selected.mkdir(parents=True)
-        _write_group_metrics(dpath_selected, _scores_grp(_comp(0.50)))
+        _write_regime_metrics(dpath_selected, _scores_regime(_comp(0.50)))
         (dpath_trial / "trial_metadata.json").write_text(json.dumps({
             "runtime": {"train": {"mean": train_t}, "eval": {"mean": eval_t}, "trial": trial_t},
             "memory": {"ram": ram, "vram": vram},
@@ -2655,7 +2655,7 @@ def test_update_phase_metrics_hw_sheet(tmp_path, monkeypatch) -> None:
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_phase_metrics(_EVAL_GROUPS, _stats(bold_high=True, heatmap=True, overrides=True))
+    report.update_phase_metrics(_EVAL_REGIMES, _stats(bold_high=True, heatmap=True, overrides=True))
 
     wb = load_workbook(_fpath_wb(tmp_path, "arms"))
     assert wb.sheetnames == ["mAP", "Acc", "scale", "logscale", "HW"]
@@ -2728,41 +2728,41 @@ def test_update_phase_metrics_hw_sheet(tmp_path, monkeypatch) -> None:
     assert hgrid[15][3:5] == ["mp", "c0"] and hgrid[15][10:13] == ["0", "0", "3"]
 
 
-def _write_test_scores(dpath_trial, scores_grp, chkpt, macro=None) -> None:
-    """A test-scored trial's per-group score files (_trial/TRIAL_IDX/eval/sel/ scores.json + secondary/scores_GROUP.json), the shape test.py
-    writes: the group's scores subtree, the same one standing in for both standard groups (and `macro` for the macro
+def _write_test_scores(dpath_trial, scores_regime, chkpt, macro=None) -> None:
+    """A test-scored trial's per-regime score files (_trial/TRIAL_IDX/eval/sel/ scores.json + secondary/scores_REGIME.json), the shape test.py
+    writes: the regime's scores subtree, the same one standing in for both standard regimes (and `macro` for the macro
     ones); plus the coord's config.json copy carrying `chkpt` as chkpt_stop (the saved checkpoint index the tables show)."""
-    macro = scores_grp if macro is None else macro
-    for group_key, grp in (("native", scores_grp), ("native-macro", macro), ("joint", scores_grp), ("joint-macro", macro)):
-        _scores_file(dpath_trial / "eval" / "sel", group_key).write_text(json.dumps(grp))
+    macro = scores_regime if macro is None else macro
+    for regime_key, scores_regime in (("native", scores_regime), ("native-macro", macro), ("joint", scores_regime), ("joint-macro", macro)):
+        _scores_file(dpath_trial / "eval" / "sel", regime_key).write_text(json.dumps(scores_regime))
     (dpath_trial.parents[1] / "config.json").write_text(json.dumps({"chkpt-stop": chkpt}))
 
 
 def test_update_test_stats_writes_stacked_tables_with_chkpt_column(tmp_path, monkeypatch) -> None:
-    # one workbook per eval group under <test dir>/phase_summary/arms/ (CAMP_STUDY_test-arms.xlsx,
-    # secondary/CAMP_STUDY_test-arms_GROUP.xlsx), laid out like the study
+    # one workbook per eval regime under <test dir>/phase_summary/arms/ (CAMP_STUDY_test-arms.xlsx,
+    # secondary/CAMP_STUDY_test-arms_REGIME.xlsx), laid out like the study
     # armcoords workbooks -- score sheets of stacked per-dataset tables + Mean table + per-trial
     # blocks -- but with a third 'Chkpt' key column (the combo's saved-checkpoint index) and no
     # 'HW' sheet. hp/c0 has 2 scored cub trials (chkpt 7) and none in leps (blank
     # row, '-' chkpt); mp has none anywhere -> no rows. The Mean table shows '-' for chkpt (a
     # per-dataset value).
     for trial, base in (("1", 0.50), ("2", 0.60)):
-        _write_test_scores(_dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / trial, _scores_grp(_comp(base)), 7)
+        _write_test_scores(_dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / trial, _scores_regime(_comp(base)), 7)
     _write_meta(tmp_path, ["hp", "mp"], ["c0"], ["cub", "leps"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_test_stats(_EVAL_GROUPS, _stats())
+    report.update_test_stats(_EVAL_REGIMES, _stats())
 
-    for group_key in _GROUP_KEYS:
-        assert report.fpath_workbook(tmp_path, "arms", group_key).exists()
+    for regime_key in _REGIME_KEYS:
+        assert report.fpath_workbook(tmp_path, "arms", regime_key).exists()
     wb = load_workbook(_fpath_wb(tmp_path, "arms"))
     assert wb.sheetnames == ["mAP", "Acc"]  # no hardware sheet: test runs no training
     ws = wb.active
     grid = [[c.value for c in row] for row in ws.iter_rows()]
     assert grid[0][0] == f"{paths['root'].parent.name} - {tmp_path.parents[3].name}/{tmp_path.parents[1].name} (Native; test; mean ± std)"
     assert grid[2][0] == "CUB"
-    assert grid[3][:9] == ["Arm", "Coord", "Chkpt", "All", "ID", "OOD", "I2T", "I2I", "T2I"]
+    assert grid[3][:9] == ["Arm", "Coord", "Chkpt", "Global", "ID", "OOD", "I2T", "I2I", "T2I"]
     assert grid[4][:4] == ["hp", "c0 (2)", "7", "55.00 ± 7.07"]
     assert grid[6][0] == "Lepidoptera"
     assert grid[8][:4] == ["hp", "c0 (0)", "-", "-"]  # no leps trials: blank row, no chkpt either
@@ -2796,8 +2796,8 @@ def test_update_test_stats_writes_dataset_pngs(tmp_path, monkeypatch) -> None:
     # ('Arm', 'Coord') row per arm with scored trials in the dataset, no convergence plot (test scores one
     # checkpoint); a dataset with no scored trials (leps) gets none
     for trial, base in (("1", 0.50), ("2", 0.60)):
-        _write_test_scores(_dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / trial, _scores_grp(_comp(base)), 7)
-    _write_test_scores(_dpath_coord(tmp_path, "cub", "mp", "c1") / "_trial" / "1", _scores_grp(_comp(0.40)), 4)
+        _write_test_scores(_dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / trial, _scores_regime(_comp(base)), 7)
+    _write_test_scores(_dpath_coord(tmp_path, "cub", "mp", "c1") / "_trial" / "1", _scores_regime(_comp(0.40)), 4)
     _write_meta(tmp_path, None, None, None, matrix={dataset: {"hp": ["c0"], "mp": ["c1"]} for dataset in ("cub", "leps")})
 
     grids = []
@@ -2805,11 +2805,11 @@ def test_update_test_stats_writes_dataset_pngs(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(report, "_render_stats_table", lambda grid, n_keys, title, fpath, bold_high, heatmap, killed_rows, dpi: grids.append((fpath, grid)))
     monkeypatch.setattr(report, "_plot_convergence", lambda *a: pytest.fail("test tables have no convergence plot"))
 
-    report.update_test_stats(_EVAL_GROUPS, _stats(ordered=True))
+    report.update_test_stats(_EVAL_REGIMES, _stats(ordered=True))
 
     dpath_perf = tmp_path / "_dataset" / "cub" / "dataset_summary" / "performance"
-    assert sorted(fpath for fpath, _ in grids) == sorted(group_path(dpath_perf, group_key, "scores", ".png")
-                                                          for group_key in _GROUP_KEYS)
+    assert sorted(fpath for fpath, _ in grids) == sorted(regime_path(dpath_perf, regime_key, "scores", ".png")
+                                                          for regime_key in _REGIME_KEYS)
     assert _captured(grids, "dataset_summary", "performance") == [
         ["Arm", "Coord", *_MAP_LABELS],
         ["hp", "c0 (2)", "55.00 ± 7.07", "57.00 ± 7.07", "56.00 ± 7.07", "58.00 ± 7.07", "59.00 ± 7.07", "60.00 ± 7.07"],
@@ -2821,13 +2821,13 @@ def test_update_test_stats_writes_dataset_pngs(tmp_path, monkeypatch) -> None:
 def test_update_test_stats_chkpt_per_dataset(tmp_path, monkeypatch) -> None:
     # a coord's refine-selected checkpoint differs per dataset, so each dataset table (aggregate and
     # trial blocks alike) carries its own value; the cross-dataset Mean table has no single one -> '-'
-    _write_test_scores(_dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / "1", _scores_grp(_comp(0.50)), 3)
-    _write_test_scores(_dpath_coord(tmp_path, "leps", "hp", "c0") / "_trial" / "1", _scores_grp(_comp(0.60)), 9)
+    _write_test_scores(_dpath_coord(tmp_path, "cub", "hp", "c0") / "_trial" / "1", _scores_regime(_comp(0.50)), 3)
+    _write_test_scores(_dpath_coord(tmp_path, "leps", "hp", "c0") / "_trial" / "1", _scores_regime(_comp(0.60)), 9)
     _write_meta(tmp_path, ["hp"], ["c0"], ["cub", "leps"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_test_stats(_EVAL_GROUPS, _stats())
+    report.update_test_stats(_EVAL_REGIMES, _stats())
 
     grid = [[c.value for c in row] for row in load_workbook(_fpath_wb(tmp_path, "arms")).active.iter_rows()]
     assert grid[2][0] == "CUB"
@@ -2845,20 +2845,20 @@ def test_update_test_stats_overrides_bands(tmp_path, monkeypatch) -> None:
     # param, aligned with the aggregate Mean table's rows, score blocks shifted right past them
     for arm, targ, base in (("hp", "phylo", 0.50), ("mp", "mp", 0.40)):
         dpath_coord = _dpath_coord(tmp_path, "cub", arm, "c0")
-        _write_test_scores(dpath_coord / "_trial" / "1", _scores_grp(_comp(base)), 5)
+        _write_test_scores(dpath_coord / "_trial" / "1", _scores_regime(_comp(base)), 5)
         (dpath_coord / "overrides.json").write_text(json.dumps({"arm": {"loss.loss1.targ": targ}, "coord": {"lr.init": 1.0e-5}}))
         (dpath_coord / "config.json").write_text(json.dumps({"loss": {"loss1": {"targ": targ}}, "lr": {"init": 1.0e-5}, "chkpt-stop": 5}))
     _write_meta(tmp_path, ["hp", "mp"], ["c0"], ["cub"])
 
     monkeypatch.setattr(ArtifactManager, "dpath_phase", tmp_path)
 
-    report.update_test_stats(_EVAL_GROUPS, _stats(overrides=True))
+    report.update_test_stats(_EVAL_REGIMES, _stats(overrides=True))
 
     grid = [[c.value for c in row] for row in load_workbook(_fpath_wb(tmp_path, "arms")).active.iter_rows()]
     # the arm band's one differing param at col A + separator B; lr.init is uniform -> the coord
     # band is omitted; score blocks start at C, band rows aligned with the Mean banner (row 8)
     assert grid[2][2] == "CUB"
-    assert grid[3][2:6] == ["Arm", "Coord", "Chkpt", "All"]
+    assert grid[3][2:6] == ["Arm", "Coord", "Chkpt", "Global"]
     assert grid[4][2:6] == ["hp", "c0 (1)", "5", "50.00"]
     assert grid[5][2:6] == ["mp", "c0 (1)", "5", "40.00"]
     assert grid[7][0] == "Arm Overrides" and grid[7][2] == "Mean"

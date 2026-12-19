@@ -27,10 +27,10 @@ learning-curves:
 logging: true  # {true, false}; (false) No logs/ dir files are written (console output unaffected)
 plot-every: trial  # {chkpt, trial}; (chkpt) Render learning-curve plots at every checkpoint (incl. base);
 # (trial) Only at the final checkpoint
-eval:  # Eval groups in play, toggled per group; native is always in and so is not listed. (false)
-# The group is never scored -- no eval/all/<chkpt>/secondary/scores_GROUP.json, no checkpoint selection, no
-# coord/arm/dataset/phase/test stats, no learning-curve figure, no eval-printout block. Each group is
-# labelled by its aliases.yaml `eval-groups` alias in all of them
+eval:  # Eval regimes in play, toggled per regime; native is always in and so is not listed. (false)
+# The regime is never scored -- no eval/all/<chkpt>/secondary/scores_REGIME.json, no checkpoint selection, no
+# coord/arm/dataset/phase/test stats, no learning-curve figure, no eval-printout block. Each regime is
+# labelled by its aliases.yaml `eval-regimes` alias in all of them
   native-macro: false  # {true, false}
   joint: false  # {true, false}
   joint-macro: true  # {true, false}

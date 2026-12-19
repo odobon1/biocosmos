@@ -47,7 +47,7 @@ from utils.config import (
     apply_overrides,
     apply_dev_overrides,
     inject_snapshots,
-    eval_groups,
+    eval_regimes,
     field_kwargs,
     freeze_aliases,
     name_value,
@@ -210,7 +210,7 @@ def _halt(code: int, reason: str, render_proc: subprocess.Popen | None) -> None:
     print(f"campaign_queue: {reason} -- exiting queue (exit code {code})", flush=True)
     sys.exit(code)
 
-def _render_phase_tables(camp_name: str, study_name: str, phase: str, groups: dict) -> None:
+def _render_phase_tables(camp_name: str, study_name: str, phase: str, regimes: dict) -> None:
     """Re-render every cross-coord level's tables/plots/workbooks (arm_summary, dataset_summary, phase_summary) of
     the phase from whatever is on disk, over its recorded matrix. A trial renders its own arm's and dataset's
     pngs at its end but the phase workbooks only once its seed has completed across the whole matrix (train.py),
@@ -225,9 +225,9 @@ def _render_phase_tables(camp_name: str, study_name: str, phase: str, groups: di
     matrix = load_json(ArtifactManager.dpath_phase / "phase_metadata.json")["matrix"]
     for dataset, arms in matrix.items():
         for arm in arms:
-            update_arm_metrics(dataset, arm, groups, cfg_stats)
-        update_dataset_metrics(dataset, groups, cfg_stats)
-    update_phase_metrics(groups, cfg_stats)
+            update_arm_metrics(dataset, arm, regimes, cfg_stats)
+        update_dataset_metrics(dataset, regimes, cfg_stats)
+    update_phase_metrics(regimes, cfg_stats)
 
 def _bump_crash_counts(dpath_trial: Path, dpath_phase: Path, kind: str) -> None:
     """Increment n_crashes[kind] ('ram' | 'vram' | 'other', see _classify_crash) at the trial,
@@ -646,7 +646,7 @@ def _matrix_items(matrix: dict) -> dict[str, list]:
     }
 
 def _prune_removed(camp_name: str, study_name: str, phase: str, prev_seeds: list, seeds: list, prev: dict, matrix: dict,
-                   groups: dict) -> bool:
+                   regimes: dict) -> bool:
     """Delete the artifacts of every dataset / arm / coord / seed the phase's recorded plan (`prev_seeds`, `prev`: the
     plan last applied) has that the current plan (`seeds`, `matrix`) drops -- an item removed from the study yaml, a
     seed count lowered, or a refine pick replaced by a new screening best:
@@ -697,8 +697,8 @@ def _prune_removed(camp_name: str, study_name: str, phase: str, prev_seeds: list
             if combo in shrunk:
                 ArtifactManager.dataset = combo[0]
                 ArtifactManager.dpath_coord = _dpath_coord(dpath_phase, *combo)
-                update_chkpt_selection(groups, cfg_stats)
-                update_metric_stats(groups, cfg_stats)
+                update_chkpt_selection(regimes, cfg_stats)
+                update_metric_stats(regimes, cfg_stats)
     return bool(removed or seeds_removed)
 
 def _enable_child_subreaper() -> None:
@@ -1097,7 +1097,7 @@ def _study_metadata(camp_name: str, study_name: str, runner: str) -> None:
                 save_json(stamped, fpath)
 
 def _phase_metadata(camp_name: str, study_name: str, phase: str, seeds: list[int], matrix: dict, coords: list,
-                    groups: dict) -> tuple[dict, Path]:
+                    regimes: dict) -> tuple[dict, Path]:
     """Load (or, on the phase's first launch, create) the phase's phase_metadata.json and record its plan: `seeds`,
     `matrix` ({dataset: {arm: [coords]}} -- the phase's planned (dataset, arm, coord) combos in study order: every
     coord under every arm for the screening phase, each arm's picked coord for the refine and trainval phases -- the
@@ -1120,7 +1120,7 @@ def _phase_metadata(camp_name: str, study_name: str, phase: str, seeds: list[int
             added = [v for v in items[kind] if v not in prev_items[kind]]
             if added:
                 print(f"Study: '{camp_name}/{study_name}' {phase}: {kind} added: {added}", flush=True)
-        pruned = _prune_removed(camp_name, study_name, phase, metadata["seeds"], seeds, metadata["matrix"], matrix, groups)
+        pruned = _prune_removed(camp_name, study_name, phase, metadata["seeds"], seeds, metadata["matrix"], matrix, regimes)
         # record the planned matrix so the next read can tell what it added or dropped -- into the file as it reads
         # NOW, under its lock (update_json), not over the copy read above: the pruning in between can take a while,
         # and whatever a trial process added to the file meanwhile (its duration, memory, a crash count) must survive
@@ -1150,12 +1150,12 @@ def _phase_metadata(camp_name: str, study_name: str, phase: str, seeds: list[int
         }
         save_json(metadata, fpath_meta)
     if pruned:  # the tables' rows changed: render them over the recorded matrix now rather than at the next trial end (the workbooks a sweep later)
-        _render_phase_tables(camp_name, study_name, phase, groups)
+        _render_phase_tables(camp_name, study_name, phase, regimes)
     return metadata, fpath_meta
 
 def _refine_picks(camp_name: str, study_name: str, datasets: list[str], arm_names: list[str]) -> dict:
     """The refine matrix, {dataset: {arm: [coord]}}: the single coord each arm goes into the refine phase with, per
-    dataset -- its current screening best, the coord with the highest across-trial mean Native mAP composite All
+    dataset -- its current screening best, the coord with the highest across-trial mean Native Global mAP
     score at its selected checkpoint (report.pick_best_coords; every arm has one, the screening phase having
     completed in full). Every coord decision is made here, on the screening results alone: the refine phase only adds
     trials to the pick (a steadier curve for the trainval checkpoint selection), never re-ranks. A relaunch or live
@@ -1182,8 +1182,8 @@ def _copy_refine_picks(camp_name: str, study_name: str, matrix: dict) -> None:
 
 def _trainval_stops(camp_name: str, study_name: str, matrix: dict) -> dict[tuple[str, str, str], int]:
     """{(dataset, arm, coord): checkpoint index} over the refine phase's matrix: the checkpoint each pick is trained
-    up to in the trainval phase -- its refine-selected one, the argmax of the pick's across-trial mean Native mAP
-    composite All curve over its refine trials (report.update_chkpt_selection's sel_chkpt, read from the
+    up to in the trainval phase -- its refine-selected one, the argmax of the pick's across-trial mean Native
+    Global mAP curve over its refine trials (report.update_chkpt_selection's sel_chkpt, read from the
     refine coord's coord_metadata.json; final once every refine trial of the pick is in). Index 0 is the base eval,
     a selection candidate like any other: a pick whose pretrained model beat its own trained checkpoints trains
     not at all in the trainval phase and delivers those base weights (train.py's _deliver_base_model)."""
@@ -1311,7 +1311,7 @@ def _apply_plan(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict,
     if phase == "refine":
         _copy_refine_picks(camp_name, study_name, plan.matrix)
     _, fpath_meta = _phase_metadata(camp_name, study_name, phase, plan.seeds, plan.matrix, plan.coords,
-                                    eval_groups(cfg_snapshot["reporting"]))
+                                    eval_regimes(cfg_snapshot["reporting"]))
 
     # a plan that grows an arm (a coord or a seed added) leaves it short of its trials again: its arm_summary/best_coord/ mirror
     # goes here, the moment the edit is applied, rather than surviving until the arm's next completed trial -- the
@@ -1376,9 +1376,9 @@ def _phase_steps(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict
     duration (~1.5 h on leps), past the cluster's 1-hour 0%-utilization cancellation, so the caller overlaps it
     with the next phase/study's trials instead."""
     dpath_phase = _dpath_phase(camp_name, study_name, phase)
-    # the eval groups every table/plot of the phase is rendered per -- off the FROZEN snapshot, the set
-    # its trials actually scored, so a later reporting.yaml edit can't ask for a group never written
-    groups = eval_groups(cfg_snapshot["reporting"])
+    # the eval regimes every table/plot of the phase is rendered per -- off the FROZEN snapshot, the set
+    # its trials actually scored, so a later reporting.yaml edit can't ask for a regime never written
+    regimes = eval_regimes(cfg_snapshot["reporting"])
     plans = None  # the plans applied: the earlier phases', then this one's (_plan_phases)
     trials: list[tuple] = []
 
@@ -1410,7 +1410,7 @@ def _phase_steps(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict
             # never an unconditional blocking drain (_reconcile_render)
             render_proc = _reconcile_render(render_proc, camp_name, study_name, phase, plans_new)
             for earlier, plan_earlier in zip(_PHASES, plans_new[:-1]):
-                _phase_metadata(camp_name, study_name, earlier, plan_earlier.seeds, plan_earlier.matrix, plan_earlier.coords, groups)
+                _phase_metadata(camp_name, study_name, earlier, plan_earlier.seeds, plan_earlier.matrix, plan_earlier.coords, regimes)
             plans = plans_new
             plan = plans[-1]
             _apply_plan(camp_name, study_name, phase, cfg_snapshot, plan)
@@ -1493,7 +1493,7 @@ def _phase_steps(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict
                 )
                 if render_proc is not None and render_proc.poll() is None:
                     render_proc.terminate()
-                _render_phase_tables(camp_name, study_name, phase, groups)
+                _render_phase_tables(camp_name, study_name, phase, regimes)
                 PrintLog.manifest(dpath_phase, trials, plan.seeds, in_progress=[])
                 return "interrupted", render_proc
             except Exception as e:
@@ -1574,7 +1574,7 @@ def _phase_steps(camp_name: str, study_name: str, phase: str, cfg_snapshot: dict
     if plans is None:  # handed back before a plan was ever applied: nothing of the phase was touched
         return outcome, render_proc
 
-    _render_phase_tables(camp_name, study_name, phase, groups)
+    _render_phase_tables(camp_name, study_name, phase, regimes)
     # the last trial's render is NOT drained here -- it rides out with the outcome so the caller overlaps it
     # with the next phase/study's trials (see the docstring; main drains it when the queue ends)
 

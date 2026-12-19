@@ -5,7 +5,7 @@
 - **Bold text:** notes.
 - **Scope:** final artifacts only: what a finished campaign leaves in its tree. Transient and crash-only items (a running trial's resume checkpoints, crash logs, NCCL traces, ...) are omitted.
 - **Config-conditional items:** included, with a note naming the setting they are written under (`loss.*`, `reporting.*`, `manifold-viz.*`: the `config/train/` and `config/harness/` yamls; `hpo-coords`, `n-trials-refine`, `trainval`: the study's yaml).
-- **GROUP:** a secondary eval group (`native-macro`, `joint`, `joint-macro`), written only with its `reporting.eval` switch on (`native-macro`, `joint`, `joint-macro`).
+- **REGIME:** a secondary eval regime (`native-macro`, `joint`, `joint-macro`), written only with its `reporting.eval` switch on (`native-macro`, `joint`, `joint-macro`).
 - **Manifold viz trials:** in screen and refine, the seeds inside the `manifold-viz.n-seeds` window starting at `manifold-viz.n-seeds-offset`; in test, every trial.
 
 Click a directory's disclosure arrow to collapse or expand its nested items. All directories start expanded.
@@ -89,9 +89,9 @@ Rendering and maintenance:
                                                                                                 <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                                   <li>
                                                                                                     <details open>
-                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                                                                      <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(REGIME: each secondary eval regime on under reporting.eval)</strong></summary>
                                                                                                       <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.json</code></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_REGIME.json</code></li>
                                                                                                       </ul>
                                                                                                     </details>
                                                                                                   </li>
@@ -128,9 +128,9 @@ Rendering and maintenance:
                                                                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                             <li>
                                                                                               <details open>
-                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(REGIME: each secondary eval regime on under reporting.eval)</strong></summary>
                                                                                                 <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.json</code></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_REGIME.json</code></li>
                                                                                                 </ul>
                                                                                               </details>
                                                                                             </li>
@@ -154,9 +154,9 @@ Rendering and maintenance:
                                                                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                             <li>
                                                                                               <details open>
-                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                                                                <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(REGIME: each secondary eval regime on under reporting.eval)</strong></summary>
                                                                                                 <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.json</code></li>
+                                                                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_REGIME.json</code></li>
                                                                                                 </ul>
                                                                                               </details>
                                                                                             </li>
@@ -193,9 +193,9 @@ Rendering and maintenance:
                                                                                     <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                       <li>
                                                                                         <details open>
-                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span> <strong>(REGIME: each secondary eval regime on under reporting.eval)</strong></summary>
                                                                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.png</code></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_REGIME.png</code></li>
                                                                                           </ul>
                                                                                         </details>
                                                                                       </li>
@@ -263,12 +263,12 @@ Rendering and maintenance:
                                                                         <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                           <li>
                                                                             <details open>
-                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                                              <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(REGIME: each secondary eval regime on under reporting.eval)</strong></summary>
                                                                               <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">chkpt_means_GROUP.pkl</code></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">chkpt_means_GROUP.png</code></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_agg_GROUP.json</code></li>
-                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_trials_GROUP.json</code></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">chkpt_means_REGIME.pkl</code></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">chkpt_means_REGIME.png</code></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_agg_REGIME.json</code></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_trials_REGIME.json</code></li>
                                                                               </ul>
                                                                             </details>
                                                                           </li>
@@ -311,9 +311,9 @@ Rendering and maintenance:
                                                                                     <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                       <li>
                                                                                         <details open>
-                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(REGIME: each secondary eval regime on under reporting.eval)</strong></summary>
                                                                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.json</code></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_REGIME.json</code></li>
                                                                                           </ul>
                                                                                         </details>
                                                                                       </li>
@@ -337,9 +337,9 @@ Rendering and maintenance:
                                                                                     <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                       <li>
                                                                                         <details open>
-                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                                                          <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(REGIME: each secondary eval regime on under reporting.eval)</strong></summary>
                                                                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.json</code></li>
+                                                                                            <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_REGIME.json</code></li>
                                                                                           </ul>
                                                                                         </details>
                                                                                       </li>
@@ -366,9 +366,9 @@ Rendering and maintenance:
                                                                               <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                                 <li>
                                                                                   <details open>
-                                                                                    <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                                                    <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(REGIME: each secondary eval regime on under reporting.eval)</strong></summary>
                                                                                     <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.png</code></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_REGIME.png</code></li>
                                                                                     </ul>
                                                                                   </details>
                                                                                 </li>
@@ -462,11 +462,11 @@ Rendering and maintenance:
                                                                   <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                                     <li>
                                                                       <details open>
-                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                                        <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(REGIME: each secondary eval regime on under reporting.eval)</strong></summary>
                                                                         <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence_GROUP.png</code></li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores-hpo2d_VAR1_VAR2_GROUP.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen</span></span> <strong>(one per pair of hpo-coords variables with two or more values)</strong></li>
-                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.png</code></li>
+                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence_REGIME.png</code></li>
+                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores-hpo2d_VAR1_VAR2_REGIME.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen</span></span> <strong>(one per pair of hpo-coords variables with two or more values)</strong></li>
+                                                                          <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_REGIME.png</code></li>
                                                                         </ul>
                                                                       </details>
                                                                     </li>
@@ -536,10 +536,10 @@ Rendering and maintenance:
                                                       <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                                         <li>
                                                           <details open>
-                                                            <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                            <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(REGIME: each secondary eval regime on under reporting.eval)</strong></summary>
                                                             <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence_GROUP.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></li>
-                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_GROUP.png</code></li>
+                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">convergence_REGIME.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></li>
+                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">scores_REGIME.png</code></li>
                                                             </ul>
                                                           </details>
                                                         </li>
@@ -576,9 +576,9 @@ Rendering and maintenance:
                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                             <li>
                                               <details open>
-                                                <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(REGIME: each secondary eval regime on under reporting.eval)</strong></summary>
                                                 <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">CAMP_STUDY_PHASE-armcoords_GROUP.xlsx</code></li>
+                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">CAMP_STUDY_PHASE-armcoords_REGIME.xlsx</code></li>
                                                 </ul>
                                               </details>
                                             </li>
@@ -592,9 +592,9 @@ Rendering and maintenance:
                                           <ul style="list-style:none;margin:0;padding-left:1.15em;">
                                             <li>
                                               <details open>
-                                                <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(GROUP: each secondary eval group on under reporting.eval)</strong></summary>
+                                                <summary style="cursor:pointer;line-height:1.6;"><code>secondary/</code> <strong>(REGIME: each secondary eval regime on under reporting.eval)</strong></summary>
                                                 <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">CAMP_STUDY_PHASE-arms_GROUP.xlsx</code></li>
+                                                  <li style="line-height:1.6;">🟩 <code style="color:#218739;">CAMP_STUDY_PHASE-arms_REGIME.xlsx</code></li>
                                                 </ul>
                                               </details>
                                             </li>

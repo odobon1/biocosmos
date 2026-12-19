@@ -1,17 +1,17 @@
 """
 Study reporting/presentation: per-coord metric-stats aggregation + checkpoint selection
-(_dataset/DATASET/_arm/ARM/_coord/COORD/coord_summary/), the per-eval-group composite-score summary
+(_dataset/DATASET/_arm/ARM/_coord/COORD/coord_summary/), the per-eval-regime composite-score summary
 tables + convergence plots at every cross-coord level -- per arm (_arm/ARM/arm_summary/performance/), per dataset
 (_dataset/DATASET/dataset_summary/performance/, each arm at its best coord) -- each
-{scores,convergence}.png + secondary/{scores,convergence}_GROUP.png (a screening arm's also scores-hpo2d_VAR1_VAR2.png:
-its coords' composite mAP All gridded over each pair of the variables hpo-coords sweeps), beside each level's logit-scale tables
+{scores,convergence}.png + secondary/{scores,convergence}_REGIME.png (a screening arm's also scores-hpo2d_VAR1_VAR2.png:
+its coords' Global mAP gridded over each pair of the variables hpo-coords sweeps), beside each level's logit-scale tables
 ({scale,logscale}/table.png one dir up over the 1-loss rows, {scale1,scale2,logscale1,logscale2}/table.png over the
 rows under separate logit scalars: the trials' scale at its init / selected / best / final checkpoints), the phase
-workbooks (phase_summary/{armcoords,arms}/CAMP_STUDY_PHASE-<kind>.xlsx + secondary/CAMP_STUDY_PHASE-<kind>_GROUP.xlsx,
+workbooks (phase_summary/{armcoords,arms}/CAMP_STUDY_PHASE-<kind>.xlsx + secondary/CAMP_STUDY_PHASE-<kind>_REGIME.xlsx,
 mAP / Acc / scale / logscale (split alike) / HW sheets; arms/ only in the refine phase), the test
-workbooks (artifacts/CAMP/_study/STUDY/_phase/test/phase_summary/arms/CAMP_STUDY_test-arms.xlsx + secondary/CAMP_STUDY_test-arms_GROUP.xlsx
+workbooks (artifacts/CAMP/_study/STUDY/_phase/test/phase_summary/arms/CAMP_STUDY_test-arms.xlsx + secondary/CAMP_STUDY_test-arms_REGIME.xlsx
 + per-dataset score tables
-_dataset/DATASET/dataset_summary/performance/{scores,secondary/scores_GROUP}.png, from the score files test.py writes), per-trial
+_dataset/DATASET/dataset_summary/performance/{scores,secondary/scores_REGIME}.png, from the score files test.py writes), per-trial
 learning-curve plots, each arm's coords' logit-scale and pair-entropy panels stacked into strip figures
 (_arm/ARM/arm_summary/coord_strips/) -- and, for an arm sweeping lr.init x loss.logits.scalars.scale.init, its coords'
 logit scales overlaid on one axes coloured by lr (_arm/ARM/arm_summary/{scale,logscale}/{trials/TRIAL_IDX,agg}/convergence.png)
@@ -54,7 +54,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from utils.config import fmt_name_value, group_path, load_snapshot, name_value, thaw_aliases
+from utils.config import fmt_name_value, regime_path, load_snapshot, name_value, thaw_aliases
 from utils.ddp import rank0
 from utils.manifold_viz import VizContext, render_eval
 from utils.train import ArtifactManager, arm_lock, copy_viz, dpath_eval_seq, dpath_viz_cache, fpath_eval_scores, viz_plot_dirs
@@ -73,12 +73,12 @@ from utils.paths import paths, DATASET_ALIAS2NAME
 import pdb
 
 
-# Every entry point here takes `eval_groups` -- {group key: reported name} for the groups the study
-# has in play (utils.config.eval_groups, off reporting.yaml's frozen `eval` block). The key is the scores
-# group key and places the group's artifacts (utils.config.group_path: native's at the plain name, every
-# other group's under secondary/), the value the name titles and banners carry; every stats
-# table/xlsx/plot artifact is rendered once per group. `native` is always in the map, so anything that
-# just needs SOME group's file on disk reads native's plain-named one.
+# Every entry point here takes `eval_regimes` -- {regime key: reported name} for the regimes the study
+# has in play (utils.config.eval_regimes, off reporting.yaml's frozen `eval` block). The key is the scores
+# regime key and places the regime's artifacts (utils.config.regime_path: native's at the plain name, every
+# other regime's under secondary/), the value the name titles and banners carry; every stats
+# table/xlsx/plot artifact is rendered once per regime. `native` is always in the map, so anything that
+# just needs SOME regime's file on disk reads native's plain-named one.
 
 # "HW" table columns; _HW_LABELS key the per-trial dicts built by _collect_hw,
 # _HW_CRASH_LABELS the per-row crash totals summed from the coord_metadata.json n_crashes it reads
@@ -104,12 +104,12 @@ _SCALE_TABLES = (tuple((key, name, heading) for key, name, heading, *_ in _SCALE
                        for table in ((key, f"{name}1", f"{heading}₁"), (f"{key}2", f"{name}2", f"{heading}₂"))))
 
 # Learning-curve palette for the eval panels. Three visual families, so the two orthogonal rollups
-# of the same quantity don't read as peers: maroon = the composite headline (also _mark_best's star
+# of the same quantity don't read as peers: maroon = the Global headline (also _mark_best's star
 # color), grayscale = the partition rollups (ID/OOD), hue = the modality rollups. The modality hues
 # sit ~120 deg apart and dark enough to stay legible where lines bunch; I2I keeps Okabe-Ito's
 # vermillion, which is both far from maroon and the safest partner for the other two under
 # red-green color blindness. Linestyle still carries partition (solid ID, dashed OOD), and the line
-# weights rank the families so the composite reads as the answer rather than one line among six.
+# weights rank the families so Global reads as the answer rather than one line among six.
 _COLOR_COMP = "maroon"
 _COLOR_PARTITION = "#707070"
 _COLOR_I2T = "#26418F"  # deep indigo blue
@@ -241,15 +241,15 @@ def _listview_metric_stats(values):
     return [f"{float(v) * 100:.2f}" for v in values]
 
 @rank0
-def update_metric_stats(eval_groups, cfg_stats):
+def update_metric_stats(eval_regimes, cfg_stats):
     dpath_coord = ArtifactManager.dpath_coord
     dpath_metrics = dpath_coord / "coord_summary"
-    for group_key in eval_groups:
+    for regime_key in eval_regimes:
         metric_dicts = []
         for dpath_trial in _trial_dpaths(dpath_coord):
             # update_chkpt_selection runs first and (re)writes eval/sel/ for
             # exactly the completed trials, so their presence still marks the set to aggregate
-            fpath_metrics = fpath_eval_scores(dpath_trial / "eval" / "sel", group_key)
+            fpath_metrics = fpath_eval_scores(dpath_trial / "eval" / "sel", regime_key)
             if not fpath_metrics.exists():
                 continue
             metric_dicts.append(load_json(fpath_metrics))
@@ -266,10 +266,10 @@ def update_metric_stats(eval_groups, cfg_stats):
             "n_trials": n_trials,
             **_listview_metric_stats(metric_dicts),
         }
-        fpath_agg = group_path(dpath_metrics, group_key, "scores_agg", ".json")
+        fpath_agg = regime_path(dpath_metrics, regime_key, "scores_agg", ".json")
         fpath_agg.parent.mkdir(parents=True, exist_ok=True)
         save_json(stats, fpath_agg)
-        save_json_listview(listview, group_path(dpath_metrics, group_key, "scores_trials", ".json"))
+        save_json_listview(listview, regime_path(dpath_metrics, regime_key, "scores_trials", ".json"))
 
 def _dpath_coord(dataset, arm, coord):
     """The coord dir holding (arm, coord)'s trials on `dataset`: _dataset/DATASET/_arm/ARM/_coord/COORD."""
@@ -406,7 +406,7 @@ def _epoch_ticks(epochs_by_row, log):
 
 def _plot_chkpt_means(epochs, means, spreads, idx_best, n_trials, spread_type, score_name, title, fpath, dpi):
     """The coord's across-trial mean curve -- one point per checkpoint, at its epoch (`epochs`), the axis ticked
-    at whole epochs (_epoch_ticks) -- with its spread band and the group's pick marked, the legend naming the
+    at whole epochs (_epoch_ticks) -- with its spread band and the regime's pick marked, the legend naming the
     picked checkpoint's index."""
     fig, ax = plt.subplots(figsize=(8, 5))
     ax.set_xticks(_epoch_ticks([epochs], log=False))
@@ -446,22 +446,22 @@ def _render_missing_stills(dpath_eval, chkpt, metadata):
     render_eval(dpath_evals, dpath_eval.name, cfg_manifold_viz, viz_context, chkpt)
 
 @rank0
-def update_chkpt_selection(eval_groups, cfg_stats):
+def update_chkpt_selection(eval_regimes, cfg_stats):
     """Checkpoint selection for this coord/dataset: the ONE checkpoint index every one of its trials is
     scored at, argmaxed over the across-trial MEAN Native curve rather than per trial --
-    argmax(mean(...)), not mean(argmax(...)). The curve is native's comp mAP All score
-    (scores.comp.map.all) at every checkpoint of every completed trial (_chkpt_dpaths); the base eval
+    argmax(mean(...)), not mean(argmax(...)). The curve is native's Global mAP score
+    (scores.comp.map.global) at every checkpoint of every completed trial (_chkpt_dpaths); the base eval
     (checkpoint 0) competes like any other, the earliest taking ties. Native alone selects: every eval
-    group is scored at native's pick, so all of a trial's selected files (and its viz/) are one
+    regime is scored at native's pick, so all of a trial's selected files (and its viz/) are one
     eval. Killed trials (kill-thresh: stopped at an earlier eval, so their curves are shorter) shape
     the mean curve only when every trial of the coord/dataset was killed; either way each is scored at
     its OWN native argmax, since it may have no eval at the coord's index.
 
     The selection MOVES as trials land, so all of this is rewritten from scratch at each trial
     completion, for every completed trial of the coord/dataset -- not just the one that finished:
-      - eval/sel/ in each trial: every group's metrics file of ITS eval/all/<idx_best>/ (a killed
+      - eval/sel/ in each trial: every regime's metrics file of ITS eval/all/<idx_best>/ (a killed
         trial's eval at its own argmax), copied as-is into an eval dir's layout (scores.json,
-        secondary/scores_GROUP.json: fpath_eval_scores); and that eval's manifold-viz dir
+        secondary/scores_REGIME.json: fpath_eval_scores); and that eval's manifold-viz dir
         stills under viz/ (copy_viz: the panel-group dirs, not cache/), drawn on demand first when
         stills: marked left that eval unrendered and the pick is final (_render_missing_stills)
       - eval/best/ in each trial: the same, at the trial's OWN native argmax (same base and tie
@@ -470,22 +470,22 @@ def update_chkpt_selection(eval_groups, cfg_stats):
       - coord_summary/chkpt_means.pkl ({'n_trials', 'chkpts', 'epochs', 'means', 'spreads', 'idx_best'}: 'epochs'
         each checkpoint's epoch, k * n_epochs / n_chkpts -- the eval thresholds' nominal positions, off
         trial_metadata.json's progress.n_epochs and n_chkpts -- the curve plots' x axis)
-        + chkpt_means.png, per group (utils.config.group_path: the plain name for native,
-        secondary/chkpt_means_GROUP.{pkl,png} for the rest): that group's mean curve, mean +- spread
-        band, and that group's own pick marked -- the argmax of its own mean curve (native's is the
-        selection; a secondary group's is for reference only, scoring nothing)
+        + chkpt_means.png, per regime (utils.config.regime_path: the plain name for native,
+        secondary/chkpt_means_REGIME.{pkl,png} for the rest): that regime's mean curve, mean +- spread
+        band, and that regime's own pick marked -- the argmax of its own mean curve (native's is the
+        selection; a secondary regime's is for reference only, scoring nothing)
       - coord_metadata.json's sel_chkpt ({'idx', 'n_trials', 'mean_score'}: native's pick and its mean)
     """
     dpath_coord = ArtifactManager.dpath_coord
-    trials = []  # (trial dir, its eval dirs, {group: its comp score at each checkpoint}, its trial_metadata.json), completed trials only
+    trials = []  # (trial dir, its eval dirs, {regime: its comp score at each checkpoint}, its trial_metadata.json), completed trials only
     for dpath_trial in _trial_dpaths(dpath_coord):
         dpaths_chkpt = _chkpt_dpaths(dpath_trial)
         if dpaths_chkpt is None:
             continue
         trials.append((dpath_trial, dpaths_chkpt, {
-            group_key: [float(load_json(fpath_eval_scores(dpath, group_key))["comp"]["map"]["all"])
+            regime_key: [float(load_json(fpath_eval_scores(dpath, regime_key))["comp"]["map"]["global"])
                         for dpath in dpaths_chkpt]
-            for group_key in eval_groups
+            for regime_key in eval_regimes
         }, load_json(dpath_trial / "trial_metadata.json")))
 
     if not trials:
@@ -513,24 +513,24 @@ def update_chkpt_selection(eval_groups, cfg_stats):
             idxs = {"sel": idx_trial_best if metadata["killed"] else idx_best, "best": idx_trial_best}
             for name, idx in idxs.items():
                 dpath_dest = dpath_trial / "eval" / name
-                for group_key in eval_groups:
-                    fpath_dest = fpath_eval_scores(dpath_dest, group_key)
+                for regime_key in eval_regimes:
+                    fpath_dest = fpath_eval_scores(dpath_dest, regime_key)
                     fpath_dest.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(fpath_eval_scores(dpaths_chkpt[idx], group_key), fpath_dest)
+                    shutil.copyfile(fpath_eval_scores(dpaths_chkpt[idx], regime_key), fpath_dest)
                 _render_missing_stills(dpaths_chkpt[idx], idxs, metadata)
                 copy_viz(dpaths_chkpt[idx], dpath_dest)
             with update_json(dpath_trial / "trial_metadata.json") as metadata_trial:  # re-read under its lock: `metadata` predates the arm lock
                 metadata_trial["chkpt"] = idxs
 
     dpath_metrics = dpath_coord / "coord_summary"
-    for group_key, group_name in eval_groups.items():
-        curves = np.array([trial_curves[group_key] for _, _, trial_curves, _ in live])
+    for regime_key, regime_name in eval_regimes.items():
+        curves = np.array([trial_curves[regime_key] for _, _, trial_curves, _ in live])
         # a lone trial has no ddof=1 spread -> flat (invisible) band
         spreads = (np.zeros(curves.shape[1]) if n_trials == 1
                    else np.array([_spread(col, cfg_stats.spread_type) for col in curves.T]))
         means = curves.mean(axis=0)
-        idx_group = int(np.argmax(means))  # native's is idx_best itself
-        fpath_means = group_path(dpath_metrics, group_key, "chkpt_means", ".pkl")
+        idx_regime = int(np.argmax(means))  # native's is idx_best itself
+        fpath_means = regime_path(dpath_metrics, regime_key, "chkpt_means", ".pkl")
         fpath_means.parent.mkdir(parents=True, exist_ok=True)
         save_pickle(
             {
@@ -539,13 +539,13 @@ def update_chkpt_selection(eval_groups, cfg_stats):
                 "epochs": epochs,
                 "means": means,
                 "spreads": spreads,
-                "idx_best": idx_group,
+                "idx_best": idx_regime,
             },
             fpath_means,
         )
-        title = f"Composite mAP ({group_name})\n{_title_lines(ArtifactManager.dataset, dpath_coord.parent.parent.name, dpath_coord.name)}"
-        _plot_chkpt_means(epochs, means, spreads, idx_group, n_trials, cfg_stats.spread_type, "Composite mAP", title,
-                          group_path(dpath_metrics, group_key, "chkpt_means", ".png"), cfg_stats.dpi)
+        title = f"Global mAP ({regime_name})\n{_title_lines(ArtifactManager.dataset, dpath_coord.parent.parent.name, dpath_coord.name)}"
+        _plot_chkpt_means(epochs, means, spreads, idx_regime, n_trials, cfg_stats.spread_type, "Global mAP", title,
+                          regime_path(dpath_metrics, regime_key, "chkpt_means", ".png"), cfg_stats.dpi)
 
     with update_json(dpath_coord / "coord_metadata.json") as metadata:
         metadata["sel_chkpt"] = {"idx": idx_best, "n_trials": n_trials, "mean_score": f"{means_native[idx_best]:.4f}"}
@@ -588,22 +588,22 @@ def _stats_table_grid(headers, labels, rows, score_key, spread_type, mult=100.0)
             killed_rows.add(len(grid) - 1)
     return grid, killed_rows
 
-def _comp_entry(scores_grp):
-    """One trial's {'map': ..., 'acc': ..., 'nshot': [...]} entry from a metrics file (one eval group's
+def _comp_entry(scores_regime):
+    """One trial's {'map': ..., 'acc': ..., 'nshot': [...]} entry from a metrics file (one eval regime's
     scores subtree) -- 'map'/'acc' flat label->score dicts merging the comp scores with the
     per-partition primitives ('id i2t' ... 'ood t2i') and the ID partition's n-shot bucket scores
     (keyed by lowercased bucket name), so table labels map to keys by lowercasing; 'nshot' the
     trial's bucket names in the file's (split) order. The eval writes the 'n-shot' dicts only for
     buckets with classes in the eval partition (the dev split drops some), so a bucket can be
     absent from a dataset's files."""
-    nshot_map = scores_grp["id"]["map"].get("n-shot", {})
-    nshot_acc = scores_grp["id"]["acc"].get("n-shot", {})
+    nshot_map = scores_regime["id"]["map"].get("n-shot", {})
+    nshot_acc = scores_regime["id"]["acc"].get("n-shot", {})
     return {
-        "map": {**scores_grp["comp"]["map"],
-                **{f"{p} {m}": scores_grp[p]["map"][m] for p in ("id", "ood") for m in ("i2t", "i2i", "t2i")},
+        "map": {**scores_regime["comp"]["map"],
+                **{f"{p} {m}": scores_regime[p]["map"][m] for p in ("id", "ood") for m in ("i2t", "i2i", "t2i")},
                 **{b.lower(): v for b, v in nshot_map.items()}},
-        "acc": {**scores_grp["comp"]["acc"],
-                **{f"{p} i2t": scores_grp[p]["acc"]["i2t"] for p in ("id", "ood")},
+        "acc": {**scores_regime["comp"]["acc"],
+                **{f"{p} i2t": scores_regime[p]["acc"]["i2t"] for p in ("id", "ood")},
                 **{b.lower(): v for b, v in nshot_acc.items()}},
         "nshot": [b.lower() for b in {**nshot_map, **nshot_acc}],
     }
@@ -619,34 +619,34 @@ def _has_sel(dpath_trial):
     except FileNotFoundError:
         return False
 
-def _collect_comps(group_keys, arm_coords, datasets):
-    """Per eval group in `group_keys`, each (arm, coord) x dataset's completed-trial score maps, keyed
+def _collect_comps(regime_keys, arm_coords, datasets):
+    """Per eval regime in `regime_keys`, each (arm, coord) x dataset's completed-trial score maps, keyed
     by trial number (the trial dir name; empty dict -> no trials yet):
-    comps_all[group_key][((arm, coord), dataset)][trial_num] is a _comp_entry plus 'killed' (trial_metadata.json's
-    flag: the trial was killed, kill-thresh). Each group reads its own selected-checkpoint metrics file
+    comps_all[regime_key][((arm, coord), dataset)][trial_num] is a _comp_entry plus 'killed' (trial_metadata.json's
+    flag: the trial was killed, kill-thresh). Each regime reads its own selected-checkpoint metrics file
     (eval/sel/, looked for by a listing first: _has_sel), whose presence is also the completion signal, same as
     update_metric_stats."""
-    comps_all = {group_key: {} for group_key in group_keys}
+    comps_all = {regime_key: {} for regime_key in regime_keys}
     for arm, coord in arm_coords:
         for dataset in datasets:
             dpath_coord = _dpath_coord(dataset, arm, coord)
-            comps = {group_key: {} for group_key in group_keys}
+            comps = {regime_key: {} for regime_key in regime_keys}
             if (dpath_coord / "_trial").exists():
                 for dpath_trial in _trial_dpaths(dpath_coord):
                     if not _has_sel(dpath_trial):
                         continue
-                    for group_key in group_keys:
-                        fpath_metrics = fpath_eval_scores(dpath_trial / "eval" / "sel", group_key)
+                    for regime_key in regime_keys:
+                        fpath_metrics = fpath_eval_scores(dpath_trial / "eval" / "sel", regime_key)
                         if fpath_metrics.exists():
                             killed = load_json(dpath_trial / "trial_metadata.json")["killed"]
-                            comps[group_key][dpath_trial.name] = {**_comp_entry(load_json(fpath_metrics)), "killed": killed}
-            for group_key in group_keys:
-                comps_all[group_key][((arm, coord), dataset)] = comps[group_key]
+                            comps[regime_key][dpath_trial.name] = {**_comp_entry(load_json(fpath_metrics)), "killed": killed}
+            for regime_key in regime_keys:
+                comps_all[regime_key][((arm, coord), dataset)] = comps[regime_key]
     return comps_all
 
 def _nshot_names(comps_all):
     """The n-shot bucket names (_collect_comps' 'nshot' lists) seen across every collected trial of
-    comps_all ({group_key: comps_by}), in the files' bucket order. A dataset's files
+    comps_all ({regime_key: comps_by}), in the files' bucket order. A dataset's files
     may lack a bucket (no classes there), so the per-trial lists are merged: each unseen name is
     inserted right after its predecessor in that trial's list."""
     names = []
@@ -666,7 +666,7 @@ def _collect_hw(arm_coords, datasets):
     strings (numerator taken) -- plus 'killed', the file's flag: whether the trial was killed
     (kill-thresh). A written selected-checkpoint
     (eval/sel/) metrics file is the completion signal, same as _collect_comps (native's scores.json
-    stands in for the set -- all per-group files are materialized together at trial end). Also each
+    stands in for the set -- all per-regime files are materialized together at trial end). Also each
     (arm, coord) x dataset's n_crashes ({'ram'/'vram'/'other' -> int}, summed across its seeds, completed
     or not) from its coord_metadata.json (_dataset/DATASET/_arm/ARM/_coord/COORD/; zeros for a
     dataset the coord never launched in), whose counters survive the trial-dir wipes that reset
@@ -747,7 +747,7 @@ def _score_labels(supp_scores, nshot_names):
     supplemental groups (supp-scores: {'primitive', 'n-shot'} -> bool) -- primitive appends the
     per-partition primitive score columns (ID/OOD x modality), n-shot the ID-partition n-shot
     bucket columns (one per name in nshot_names: the bucket's composite mAP / I2T accuracy)."""
-    map_labels = ("All", "ID", "OOD", "I2T", "I2I", "T2I")
+    map_labels = ("Global", "ID", "OOD", "I2T", "I2I", "T2I")
     acc_labels = ("I2T",)
     if supp_scores["primitive"]:
         map_labels += ("ID I2T", "ID I2I", "ID T2I", "OOD I2T", "OOD I2I", "OOD T2I")
@@ -786,8 +786,8 @@ def _order_rows(rows, xmeans, label):
     return sorted(rows, key=lambda row: xmeans[(row, label)], reverse=True)
 
 def _best_coords(arm_coords, datasets, comps_by):
-    """best[(arm, dataset)]: the arm's best coord on that dataset for one eval group -- the
-    coord with the highest across-trial mean comp mAP All (the same figure the convergence plots
+    """best[(arm, dataset)]: the arm's best coord on that dataset for one eval regime -- the
+    coord with the highest across-trial mean Global mAP (the same figure the convergence plots
     pick their winner by) among the arm's planned coords (arm_coords: (arm, coord) pairs in study
     order) with completed trials there (comps_by[((arm, coord), dataset)] non-empty), ties to the
     first; no entry when none has any."""
@@ -796,12 +796,12 @@ def _best_coords(arm_coords, datasets, comps_by):
         for dataset in datasets:
             comps = comps_by[((arm, coord), dataset)]
             if comps:
-                mean = np.mean([float(comp["map"]["all"]) for comp in comps.values()])
+                mean = np.mean([float(comp["map"]["global"]) for comp in comps.values()])
                 means.setdefault((arm, dataset), []).append((coord, mean))
     return {key: max(cms, key=lambda cm: cm[1])[0] for key, cms in means.items()}  # max keeps the first of equals
 
 def _arm_rows(arms, arm_coords, datasets, comps_by):
-    """The best-coord-per-arm row set for one eval group: (rows, comps_arms, best) -- rows
+    """The best-coord-per-arm row set for one eval regime: (rows, comps_arms, best) -- rows
     the (arm,) keys of the arms with a best coord (_best_coords over arm_coords) in some dataset, study
     order; comps_arms[((arm,), dataset)] the best coord's score maps there ({} where the arm has none); and
     best itself."""
@@ -816,7 +816,7 @@ def _arm_rows(arms, arm_coords, datasets, comps_by):
 
 def pick_best_coords():
     """{(arm, dataset): coord} over the current phase tree: each arm's best planned coord per dataset by Native
-    mAP composite All -- eval group 'native' (_best_coords: the highest across-trial mean at
+    Global mAP -- eval regime 'native' (_best_coords: the highest across-trial mean at
     the selected checkpoint among the arm's coords with completed trials there, ties to the first in study
     order); no entry where none has any. The refine phase's selection (campaign_runner._refine_picks)."""
     matrix = _matrix()
@@ -825,11 +825,11 @@ def pick_best_coords():
     comps_by = _collect_comps(("native",), arm_coords, datasets)["native"]
     return _best_coords(arm_coords, datasets, comps_by)
 
-def _curve(dataset, arm, coord, group_key):
+def _curve(dataset, arm, coord, regime_key):
     """(epochs, means, idx_best) of the coord's across-trial mean curve on `dataset` for one eval
-    group -- update_chkpt_selection's coord_summary/{chkpt_means,secondary/chkpt_means_GROUP}.pkl, written for
+    regime -- update_chkpt_selection's coord_summary/{chkpt_means,secondary/chkpt_means_REGIME}.pkl, written for
     exactly the coords with completed trials there."""
-    chkpt_means = load_pickle(group_path(_dpath_coord(dataset, arm, coord) / "coord_summary", group_key, "chkpt_means", ".pkl"))
+    chkpt_means = load_pickle(regime_path(_dpath_coord(dataset, arm, coord) / "coord_summary", regime_key, "chkpt_means", ".pkl"))
     return chkpt_means["epochs"], chkpt_means["means"], chkpt_means["idx_best"]
 
 def _col_styles(grid, bold_high, n_keys):
@@ -939,36 +939,36 @@ def _plot_convergence(curves, idx_win, score_name, title, fpath, dpi):
         _wrap_text(entry, _CONVERGENCE_LEGEND_W * ax.get_window_extent().width)
     _finish_curve_png(fig, ax, title, score_name, fpath, dpi)
 
-def _render_stats_pngs(dpath_stats, headers, rowset_of, dataset, subject, eval_groups, labels, cfg_stats):
-    """Render one score table + one convergence plot per eval group for ONE
-    dataset: dpath_stats/scores.png for native, dpath_stats/secondary/scores_GROUP.png for
-    the rest -- the comp mAP table (All/ID/OOD/I2T/I2I/T2I score columns, plus the enabled
+def _render_stats_pngs(dpath_stats, headers, rowset_of, dataset, subject, eval_regimes, labels, cfg_stats):
+    """Render one score table + one convergence plot per eval regime for ONE
+    dataset: dpath_stats/scores.png for native, dpath_stats/secondary/scores_REGIME.png for
+    the rest -- the comp mAP table (Global/ID/OOD/I2T/I2I/T2I score columns, plus the enabled
     supplemental columns: labels, the mAP labels per _score_labels) at the selected checkpoints
-    (eval/sel/) -- and convergence.png (likewise secondary/convergence_GROUP.png). rowset_of(group_key) -> (rows, comps_by, curves): the table's row keys
+    (eval/sel/) -- and convergence.png (likewise secondary/convergence_REGIME.png). rowset_of(regime_key) -> (rows, comps_by, curves): the table's row keys
     (tuples of len(headers) cells, e.g. (arm, coord) under headers ('Arm', 'Coord')), comps_by[(row,
     dataset)] their completed-trial score maps by trial number (_collect_comps entries), and curves [(row,
     epochs, means, idx_best)] their across-trial mean curves (_curve) for the convergence plot.
 
     Tables: one '<key cells> (n_trials)' row per row key, stats aggregated across its completed
-    trials, titled 'mAP (<group name>; mean ± <spread>)' -- _agg_label: plain 'mean' over single-trial cells -- over
-    `subject`'s lines (the arm and the dataset, or the dataset alone), the convergence plot 'Composite mAP (<group name>)
+    trials, titled 'mAP (<regime name>; mean ± <spread>)' -- _agg_label: plain 'mean' over single-trial cells -- over
+    `subject`'s lines (the arm and the dataset, or the dataset alone), the convergence plot 'Global mAP (<regime name>)
     Log-Compute' over the same. cfg_stats (StatsConfig, stats.yaml's) styles them: bold_high bolds each score column's
     highest-mean cell (ties included; '-' cells ignored), ordered orders the rows by their mean mAP
-    'All' over THIS dataset's completed trials -- localized per dataset and per group, independent of the cross-dataset
+    'Global' over THIS dataset's completed trials -- localized per dataset and per regime, independent of the cross-dataset
     order used in the workbooks -- heatmap shades score cells white->#ff5533 over a fixed
     0.00->100.00 (as in update_phase_metrics), rows holding a killed trial (kill-thresh) in the
     killed yellow instead. Convergence plots overlay every row's curve on one
     log-scaled checkpoint axis, all grey, with the winner -- the highest mean at its OWN selected
     checkpoint, ties to the first row -- black on top, its selection marked (_plot_convergence, from
     checkpoint 0, the base eval); no plot when there are no curves."""
-    for group_key, group_name in eval_groups.items():
-        rows, comps_by, curves = rowset_of(group_key)
+    for regime_key, regime_name in eval_regimes.items():
+        rows, comps_by, curves = rowset_of(regime_key)
         if cfg_stats.ordered:
             # localized order: this dataset's per-row trial means (single-dataset degenerate
             # case of _cross_dataset_means), not the cross-dataset means backing the workbook order
             means = _cross_dataset_means(rows, (dataset,), comps_by, "map", (labels[0],))
             rows = _order_rows(rows, means, labels[0])
-        fpath_scores = group_path(dpath_stats, group_key, "scores", ".png")
+        fpath_scores = regime_path(dpath_stats, regime_key, "scores", ".png")
         fpath_scores.parent.mkdir(parents=True, exist_ok=True)
         grid, killed_rows = _stats_table_grid(
             headers,
@@ -977,12 +977,12 @@ def _render_stats_pngs(dpath_stats, headers, rowset_of, dataset, subject, eval_g
             "map",
             cfg_stats.spread_type,
         )
-        _render_stats_table(grid, len(headers), f"mAP ({group_name}; {_agg_label(cfg_stats.spread_type, [grid])})\n{subject}",
+        _render_stats_table(grid, len(headers), f"mAP ({regime_name}; {_agg_label(cfg_stats.spread_type, [grid])})\n{subject}",
                             fpath_scores, cfg_stats.bold_high, cfg_stats.heatmap, killed_rows, cfg_stats.dpi)
         if curves:
             idx_win = max(range(len(curves)), key=lambda i: curves[i][2][curves[i][3]])
-            _plot_convergence(curves, idx_win, "Composite mAP", f"Composite mAP ({group_name}) Log-Compute\n{subject}",
-                              group_path(dpath_stats, group_key, "convergence", ".png"), cfg_stats.dpi)
+            _plot_convergence(curves, idx_win, "Global mAP", f"Global mAP ({regime_name}) Log-Compute\n{subject}",
+                              regime_path(dpath_stats, regime_key, "convergence", ".png"), cfg_stats.dpi)
 
 def _render_scale_tables(dpath, headers, rows, comps_native, scales_by, dataset, subject, cfg_stats):
     """Render the logit-scale tables for ONE dataset beside its score tables: dpath/scale/table.png, the alpha the
@@ -992,13 +992,13 @@ def _render_scale_tables(dpath, headers, rows, comps_native, scales_by, dataset,
     (_scale_row_sets) -- one
     '<key cells> (n_trials)' row per row key, its trials' readings at the four checkpoints (_SCALE_LABELS,
     _trial_scales; scales_by[(row, dataset)] the _collect_scales entries) aggregated across them like the score
-    cells (mean ± spread). One figure, not one per eval group: the readings are the trials', every group being
+    cells (mean ± spread). One figure, not one per eval regime: the readings are the trials', every regime being
     scored at native's pick, so the rows are native's -- ordered as native's scores.png orders them (comps_native
     its score maps) under cfg_stats.ordered, so the two read row for row. No winner bold and no heatmap: a scale is not a
     score. Titled '<heading> (mean ± <spread>)' -- the table's _SCALE_TABLES entry ('Logit Scale α', 'Logit Log-Scale
     log α', the 2-loss ones subscripted) -- over `subject`'s lines (the arm and the dataset, or the dataset alone)."""
     if cfg_stats.ordered:
-        rows = _order_rows(rows, _cross_dataset_means(rows, (dataset,), comps_native, "map", ("All",)), "All")
+        rows = _order_rows(rows, _cross_dataset_means(rows, (dataset,), comps_native, "map", ("Global",)), "Global")
     for tables, rows_set in _scale_row_sets(rows, lambda row: scales_by[(row, dataset)].values()):
         entries = [(row, list(scales_by[(row, dataset)].values())) for row in rows_set]
         for key, name, heading in tables:
@@ -1007,10 +1007,10 @@ def _render_scale_tables(dpath, headers, rows, comps_native, scales_by, dataset,
             _render_stats_table(grid, len(headers), f"{heading} ({_agg_label(cfg_stats.spread_type, [grid])})\n{subject}",
                                 dpath / name / "table.png", False, False, killed_rows, cfg_stats.dpi)
 
-def _render_hpo2d_tables(dpath_stats, dataset, arm, coords, comps_all, eval_groups, subject, cfg_stats):
-    """Render the arm's coords' composite mAP All on `dataset` as 2-D grids over the variables hpo-coords sweeps: one
-    grid per PAIR of them and per eval group -- dpath_stats/scores-hpo2d_VAR1_VAR2.png for native,
-    dpath_stats/secondary/scores-hpo2d_VAR1_VAR2_GROUP.png for the rest, VAR a variable's alias or its key where it has
+def _render_hpo2d_tables(dpath_stats, dataset, arm, coords, comps_all, eval_regimes, subject, cfg_stats):
+    """Render the arm's coords' Global mAP on `dataset` as 2-D grids over the variables hpo-coords sweeps: one
+    grid per PAIR of them and per eval regime -- dpath_stats/scores-hpo2d_VAR1_VAR2.png for native,
+    dpath_stats/secondary/scores-hpo2d_VAR1_VAR2_REGIME.png for the rest, VAR a variable's alias or its key where it has
     none. Variables and values alike go by the study's FROZEN aliases (study_baseline_config.json's, the tables its arm /
     coord names were built from), so a grid's file name and labels never part from the coord dirs and the scores
     tables' rows when config/harness/aliases.yaml is edited while the campaign runs.
@@ -1020,7 +1020,7 @@ def _render_hpo2d_tables(dpath_stats, dataset, arm, coords, comps_all, eval_grou
     the yaml (campaign_runner._phase_metadata). So a variable given a second value mid-run gets its grids at the
     next render, its coords that have not launched yet reading '-'. A variable with a single value is pinned, not
     swept: it is no axis, and nothing a maximum is taken over. Fewer than two swept variables leave nothing to grid
-    (a one-variable sweep is scores.png's All column already).
+    (a one-variable sweep is scores.png's Global column already).
 
     A grid has its earlier-listed variable down the rows and the later across the columns, the values spelled as the
     coord names spell them (name_value), the corner cell naming the
@@ -1049,34 +1049,34 @@ def _render_hpo2d_tables(dpath_stats, dataset, arm, coords, comps_all, eval_grou
     spell = lambda key, val: name_value(key, val, tables["param-value"], tables["universal-value"])
     for key_v, key_h in itertools.combinations(swept, 2):
         others = [aliases[key] for key in swept if key not in (key_v, key_h)]
-        for group_key, group_name in eval_groups.items():
+        for regime_key, regime_name in eval_regimes.items():
             grid, killed = [[f"{aliases[key_v]} \\ {aliases[key_h]}", *(spell(key_h, val_h) for val_h in values[key_h])]], set()
             for r, val_v in enumerate(values[key_v], 1):
                 grid.append([spell(key_v, val_v)])
                 for c, val_h in enumerate(values[key_h], 1):
                     # the coords at this (row, column) with a completed trial, each as its trials' score maps
                     comps_cell = [comps for coord, payload in payloads.items() if (payload[key_v], payload[key_h]) == (val_v, val_h)
-                                  and (comps := list(comps_all[group_key][((arm, coord), dataset)].values()))]
-                    best = max(comps_cell, key=lambda comps: np.mean([float(comp["map"]["all"]) for comp in comps]), default=[])
-                    grid[r].append(_score_cells([comp["map"] for comp in best], ("All",), cfg_stats.spread_type)[0])
+                                  and (comps := list(comps_all[regime_key][((arm, coord), dataset)].values()))]
+                    best = max(comps_cell, key=lambda comps: np.mean([float(comp["map"]["global"]) for comp in comps]), default=[])
+                    grid[r].append(_score_cells([comp["map"] for comp in best], ("Global",), cfg_stats.spread_type)[0])
                     if any(comp["killed"] for comp in best):
                         killed.add((r, c))
             means = {(r, c): mean for c, (col_means, _) in _col_styles(grid, False, 1).items() for r, mean in col_means.items()}
             top = max(means.values(), default=None)
             winners = {rc for rc, mean in means.items() if cfg_stats.bold_high and mean == top}
             heading = _agg_label(cfg_stats.spread_type, [grid]) + (f"; max over {', '.join(others)}" if others else "")
-            fpath = group_path(dpath_stats, group_key, f"scores-hpo2d_{aliases[key_v]}_{aliases[key_h]}", ".png")
+            fpath = regime_path(dpath_stats, regime_key, f"scores-hpo2d_{aliases[key_v]}_{aliases[key_h]}", ".png")
             fpath.parent.mkdir(parents=True, exist_ok=True)
-            _draw_table(grid, 1, f"Composite mAP ({group_name}; {heading})\n{subject}", fpath, means, winners, killed,
+            _draw_table(grid, 1, f"Global mAP ({regime_name}; {heading})\n{subject}", fpath, means, winners, killed,
                         cfg_stats.heatmap, cfg_stats.dpi)
 
 @rank0
-def update_arm_metrics(dataset, arm, eval_groups, cfg_stats):
+def update_arm_metrics(dataset, arm, eval_regimes, cfg_stats):
     """Render `arm`'s cross-coord tables/plots for `dataset`:
     _dataset/DATASET/_arm/ARM/arm_summary/performance/{scores,convergence}.png (+ secondary/, see
     _render_stats_pngs) -- one 'Coord' row per planned coord of the arm (the phase's matrix) with >= 1
     completed trial in this dataset (coords without local trials are omitted: no blank rows in the pngs), titled
-    'mAP (GROUP; mean ± <spread>)' / ARM / DATASET, a line each -- in the screening phase the coords' composite mAP All gridded over
+    'mAP (REGIME; mean ± <spread>)' / ARM / DATASET, a line each -- in the screening phase the coords' Global mAP gridded over
     each pair of the variables hpo-coords sweeps as well, performance/scores-hpo2d_VAR1_VAR2.png (+ secondary/, _render_hpo2d_tables) -- and, over
     the same rows, the logit-scale tables
     arm_summary/{scale,logscale}/table.png (_render_scale_tables). An arm with no dir on this dataset (no trial of it
@@ -1089,21 +1089,21 @@ def update_arm_metrics(dataset, arm, eval_groups, cfg_stats):
         return
     coords = _matrix()[dataset][arm]
     arm_coords = [(arm, coord) for coord in coords]
-    comps_all = _collect_comps(eval_groups, arm_coords, (dataset,))
-    # update_chkpt_selection materializes every completed trial's sel/ files, all groups
-    # together, so row presence is group-independent
+    comps_all = _collect_comps(eval_regimes, arm_coords, (dataset,))
+    # update_chkpt_selection materializes every completed trial's sel/ files, all regimes
+    # together, so row presence is regime-independent
     comps_ref = next(iter(comps_all.values()))
     rows = [(coord,) for coord in coords if comps_ref[((arm, coord), dataset)]]
 
-    def rowset(group_key):
-        comps_by = {((coord,), dataset): comps_all[group_key][((arm, coord), dataset)] for (coord,) in rows}
-        curves = [((coord,), *_curve(dataset, arm, coord, group_key)) for (coord,) in rows]
+    def rowset(regime_key):
+        comps_by = {((coord,), dataset): comps_all[regime_key][((arm, coord), dataset)] for (coord,) in rows}
+        curves = [((coord,), *_curve(dataset, arm, coord, regime_key)) for (coord,) in rows]
         return rows, comps_by, curves
 
     subject = _title_lines(dataset, arm)  # every title's lines under its heading
-    _render_stats_pngs(dpath_arm / "arm_summary" / "performance", ("Coord",), rowset, dataset, subject, eval_groups,
+    _render_stats_pngs(dpath_arm / "arm_summary" / "performance", ("Coord",), rowset, dataset, subject, eval_regimes,
                        _score_labels(cfg_stats.supp_scores, _nshot_names(comps_all))[0], cfg_stats)
-    _render_hpo2d_tables(dpath_arm / "arm_summary" / "performance", dataset, arm, coords, comps_all, eval_groups, subject,
+    _render_hpo2d_tables(dpath_arm / "arm_summary" / "performance", dataset, arm, coords, comps_all, eval_regimes, subject,
                          cfg_stats)
     scales_by = _collect_scales(arm_coords, (dataset,))
     _render_scale_tables(dpath_arm / "arm_summary", ("Coord",), rows,
@@ -1118,11 +1118,11 @@ def update_arm_metrics(dataset, arm, eval_groups, cfg_stats):
 def update_best_coord(dataset, arm):
     """Mirror the learning curves and selected evals of `arm`'s best coord on `dataset` to
     _dataset/DATASET/_arm/ARM/arm_summary/best_coord/TRIAL_IDX/{learning_curves,eval/{best,sel}}/ -- every trial of that
-    coord, its learning_curves/ ({optim,sim_targ_train,sim_targ_val_{id,ood,comb},scale,logscale,KL,scores}.png + secondary/scores_GROUP.png) and
+    coord, its learning_curves/ ({optim,sim_targ_train,sim_targ_val_{id,ood,comb},scale,logscale,KL,scores}.png + secondary/scores_REGIME.png) and
     eval/{best,sel}/ dirs copied whole -- so the arm's answer reads off one dir without first working out which coord won.
 
-    Best is the coord with the highest across-trial mean Native mAP composite All at its selected
-    checkpoint (_best_coords on eval group 'native' -- the figure the refine phase picks
+    Best is the coord with the highest across-trial mean Native Global mAP at its selected
+    checkpoint (_best_coords on eval regime 'native' -- the figure the refine phase picks
     its arms' coords by, pick_best_coords), ties to the first in study order.
 
     The dir stands for a FINISHED arm, so it exists only while every planned trial of the arm is in
@@ -1262,7 +1262,7 @@ def _render_strips(strips, fpath_plot, best, label, sym, color, unit, plot_title
     pinned there, the limits padded past the ends as the trial figure's panel is; any other autoscales, a
     flat one ticked at its value (_pin_flat_yaxis).
 
-    Each strip is captioned by its coord's name over its `score` -- the strip's Native mAP composite All in
+    Each strip is captioned by its coord's name over its `score` -- the strip's Native Global mAP in
     parentheses, left-aligned under the name; a name wider than _STRIP_CAPTION_W of the figure wraps at its '_'
     separators (_wrap_text), so the captions leave the strips their room -- the figure's `best` coord's caption in bold, the captions
     alternating left / right down the figure with each strip's y ticks on its caption's side, so neither
@@ -1448,7 +1448,7 @@ def update_coord_strips(dataset, arm, cfg_stats, fontsize_axes=12, fontsize_tick
     (a scale over its target-implied bound trio), agg/ the series alone -- no trio -- as the mean over the
     coord's trials with a spread band (_strip_data, _render_strips). A coord whose trials don't record a
     series (the pair entropy is an InfoNCE trial's with sim-grad-sums on) drops out of that figure, and an
-    arm with none gets no such figure. Each strip's caption carries its Native mAP composite All at the
+    arm with none gets no such figure. Each strip's caption carries its Native Global mAP at the
     selected checkpoint under the coord's name -- on trials/TRIAL_IDX/ the trial's own, on agg/ the mean ± spread
     over the strip's trials, the cell the arm's scores table prints (_score_cells) -- and one caption is
     bold: on agg/ the arm's best coord's by the across-trial mean (_best_coords, as best_coord/ picks it), on
@@ -1466,7 +1466,7 @@ def update_coord_strips(dataset, arm, cfg_stats, fontsize_axes=12, fontsize_tick
     panels = _coord_panels(dataset, arm, coords)
     if not panels:  # no completed trial on this dataset yet
         return
-    # the captions' scores -- each trial's Native mAP composite All at the selected checkpoint, as the arm's
+    # the captions' scores -- each trial's Native Global mAP at the selected checkpoint, as the arm's
     # scores table reads them -- and the bold caption: the agg figure's is the arm's best coord by their
     # across-trial mean (best_coord/'s pick), a trial's figure's the coord scoring highest in that trial
     arm_coords = [(arm, coord) for coord in coords]
@@ -1474,10 +1474,10 @@ def update_coord_strips(dataset, arm, cfg_stats, fontsize_axes=12, fontsize_tick
     best_agg = _best_coords(arm_coords, (dataset,), comps_by)[(arm, dataset)]
 
     def score(coord, trial_nums):
-        return _score_cells([comps_by[((arm, coord), dataset)][t]["map"] for t in trial_nums], ("All",), cfg_stats.spread_type)[0]
+        return _score_cells([comps_by[((arm, coord), dataset)][t]["map"] for t in trial_nums], ("Global",), cfg_stats.spread_type)[0]
 
     def best_at(trial_num):  # ties to the first in study order, as _best_coords breaks them
-        scores = {coord: float(comps_by[((arm, coord), dataset)][trial_num]["map"]["all"])
+        scores = {coord: float(comps_by[((arm, coord), dataset)][trial_num]["map"]["global"])
                   for coord in coords if trial_num in comps_by[((arm, coord), dataset)]}
         return max(scores, key=scores.get)
 
@@ -1503,11 +1503,11 @@ def update_coord_strips(dataset, arm, cfg_stats, fontsize_axes=12, fontsize_tick
                        f"{heading}\n{lines}", *style)
 
 @rank0
-def update_dataset_metrics(dataset, eval_groups, cfg_stats):
+def update_dataset_metrics(dataset, eval_regimes, cfg_stats):
     """Render `dataset`'s cross-arm tables/plots:
     _dataset/DATASET/dataset_summary/performance/{scores,convergence}.png (+ secondary/, see _render_stats_pngs):
     one ('Arm', 'Coord') row per planned arm (the phase's matrix), each at its BEST coord for this dataset, named in
-    the row's Coord cell -- per group, the coord with the highest across-trial mean comp mAP All among the arm's
+    the row's Coord cell -- per regime, the coord with the highest across-trial mean Global mAP among the arm's
     coords with completed trials here, ties to the first in study order (_best_coords) -- so both its table row
     and its convergence curve are that coord's; arms with no completed trial here are omitted. Beside them, over the
     same rows (native's picks), the logit-scale tables dataset_summary/{scale,logscale}/table.png (_render_scale_tables).
@@ -1520,19 +1520,19 @@ def update_dataset_metrics(dataset, eval_groups, cfg_stats):
     matrix = _matrix()
     arms = list(matrix[dataset])
     arm_coords = _matrix_arm_coords(matrix, (dataset,))
-    comps_all = _collect_comps(eval_groups, arm_coords, (dataset,))
+    comps_all = _collect_comps(eval_regimes, arm_coords, (dataset,))
     labels = _score_labels(cfg_stats.supp_scores, _nshot_names(comps_all))[0]
     subject = _title_lines(dataset)
     dpath_stats = dpath_dataset / "dataset_summary"
 
-    def rowset_arms(group_key):
-        best = _best_coords(arm_coords, (dataset,), comps_all[group_key])
+    def rowset_arms(regime_key):
+        best = _best_coords(arm_coords, (dataset,), comps_all[regime_key])
         rows = [(arm, best[(arm, dataset)]) for arm in arms if (arm, dataset) in best]
-        curves = [(row, *_curve(dataset, *row, group_key)) for row in rows]
-        return rows, comps_all[group_key], curves
+        curves = [(row, *_curve(dataset, *row, regime_key)) for row in rows]
+        return rows, comps_all[regime_key], curves
 
     scales_by = _collect_scales(arm_coords, (dataset,))
-    _render_stats_pngs(dpath_stats / "performance", ("Arm", "Coord"), rowset_arms, dataset, subject, eval_groups,
+    _render_stats_pngs(dpath_stats / "performance", ("Arm", "Coord"), rowset_arms, dataset, subject, eval_regimes,
                        labels, cfg_stats)
     _render_scale_tables(dpath_stats, ("Arm", "Coord"), rowset_arms("native")[0], comps_all["native"], scales_by,
                          dataset, subject, cfg_stats)
@@ -1691,23 +1691,23 @@ def _write_sheet(ws, blocks, groups, bands, banner, n_keys, bold_high, heatmap, 
         # snug fit to each column's longest cell; blank separator columns get a small ~square width
         ws.column_dimensions[get_column_letter(c)].width = widths[c] + 2 if c in widths else 3
 
-def fpath_workbook(dpath_phase, kind, group_key):
+def fpath_workbook(dpath_phase, kind, regime_key):
     """Where the `kind` (armcoords / arms) workbook of the phase at `dpath_phase` (artifacts/CAMP/_study/STUDY/_phase/PHASE)
-    lives for eval group `group_key`: phase_summary/<kind>/CAMP_STUDY_PHASE-<kind>.xlsx for native, the primary
-    group; phase_summary/<kind>/secondary/CAMP_STUDY_PHASE-<kind>_GROUP.xlsx for every other."""
+    lives for eval regime `regime_key`: phase_summary/<kind>/CAMP_STUDY_PHASE-<kind>.xlsx for native, the primary
+    regime; phase_summary/<kind>/secondary/CAMP_STUDY_PHASE-<kind>_REGIME.xlsx for every other."""
     stem = f"{dpath_phase.parents[3].name}_{dpath_phase.parents[1].name}_{dpath_phase.name}-{kind}"
     dpath = dpath_phase / "phase_summary" / kind
-    return dpath / f"{stem}.xlsx" if group_key == "native" else dpath / "secondary" / f"{stem}_{group_key}.xlsx"
+    return dpath / f"{stem}.xlsx" if regime_key == "native" else dpath / "secondary" / f"{stem}_{regime_key}.xlsx"
 
 @rank0
-def update_phase_metrics(eval_groups, cfg_stats):
-    """Write the phase's workbooks, one per eval group under
+def update_phase_metrics(eval_regimes, cfg_stats):
+    """Write the phase's workbooks, one per eval regime under
     artifacts/CAMP/_study/STUDY/_phase/PHASE/phase_summary/{armcoords,arms}/: CAMP_STUDY_PHASE-<kind>.xlsx for native,
-    secondary/CAMP_STUDY_PHASE-<kind>_GROUP.xlsx for the rest (fpath_workbook). The armcoords/
+    secondary/CAMP_STUDY_PHASE-<kind>_REGIME.xlsx for the rest (fpath_workbook). The armcoords/
     workbooks have one row per planned (arm, coord) (the phase's matrix), keyed by two columns 'Arm' + 'Coord'; the arms/ workbooks
     one row per arm, each arm shown at its BEST coord per dataset -- the coord with the highest
-    across-trial mean comp mAP All among the arm's coords with completed
-    trials in that dataset, ties to the first in study order (_best_coords; a per-group
+    across-trial mean Global mAP among the arm's coords with completed
+    trials in that dataset, ties to the first in study order (_best_coords; a per-regime
     pick, so the workbook's mAP and accuracy sheets show the same coord) -- keyed by 'Arm' + 'Coord'
     too, the Coord cell naming that pick: a per-(arm, dataset) value, so every dataset table (aggregate
     and trial blocks alike, all three sheets) carries it ('-' where the arm has no completed trial in
@@ -1715,7 +1715,7 @@ def update_phase_metrics(eval_groups, cfg_stats):
     there has the single coord per dataset screening picked for it, so an armcoords/ workbook would repeat
     arms/ row for row. Every table below is laid out identically in both, over its own rows.
 
-    Each workbook has the sheets 'mAP' (comp map scores, All/ID/OOD/I2T/I2I/T2I score
+    Each workbook has the sheets 'mAP' (comp map scores, Global/ID/OOD/I2T/I2I/T2I score
     columns), 'Acc' (comp acc, single I2T column), 'scale' / 'logscale' and/or their numbered 1 / 2 pairs (by
     the rows' logit scales, see below) and 'HW' -- both score sheets source the selected checkpoints (eval/sel/), so the accuracy
     sheet holds the acc scores at the best-mAP checkpoint. supp_scores ({'primitive', 'n-shot'} -> bool) appends the
@@ -1724,7 +1724,7 @@ def update_phase_metrics(eval_groups, cfg_stats):
     bucket) to the right of both sheets' tables, and splits each mAP-sheet table banner into the
     title (over the key columns) plus grey merged 'Composite Scores' / 'Primitive Scores' / 'N-Shot
     Scores' group headers over their column groups (the accuracy sheet keeps full-width merged title
-    banners). Each sheet opens with a bold '<repo-parent-dir> - CAMP/STUDY (<eval group name>; mean ± <spread>)'
+    banners). Each sheet opens with a bold '<repo-parent-dir> - CAMP/STUDY (<eval regime name>; mean ± <spread>)'
     title cell (e.g. 'bc_dev - dev/dev (Standard; mean ± std)'; _agg_label over the mAP sheet's cells) and a blank row, then
     stacks one table per study dataset vertically -- a bold left-aligned title banner, then a
     table of header row (key columns + one column per score label) and one '<key cells> (n_trials)'
@@ -1732,12 +1732,12 @@ def update_phase_metrics(eval_groups, cfg_stats):
     summary table at the bottom: one row per key, each cell the arithmetic mean, across datasets with
     completed trials, of that row/label's per-dataset mean (a point value, no spread). Cells are '-'
     (0 trials), 'XX.XX' (1 trial, mean) or 'XX.XX ± XX.XX' (>1 trial, mean ± spread), aggregated
-    across the row's completed trials' scores.comp for the workbook's eval group. A row appears only
+    across the row's completed trials' scores.comp for the workbook's eval regime. A row appears only
     once it has >= 1 completed trial in some dataset -- it then appears in every table of both sheets,
     with blank '-' rows in dataset tables lacking its trials; rows with no completed trials anywhere
     are omitted entirely. When bold_high is True, the highest-mean cell in each score column is
     bolded (ties included; '-' cells ignored). When ordered is True, each sheet's rows are ordered by
-    its own metric's Mean-table first score column -- 'All' for mAP, 'I2T' for accuracy -- descending;
+    its own metric's Mean-table first score column -- 'Global' for mAP, 'I2T' for accuracy -- descending;
     when False, rows keep the fixed matrix order (arms, then coords within each arm).
     Within a sheet one row order is shared across all tables, but the two sheets' orders may differ.
     heatmap shades each score cell white->#ff5533 by value over a fixed 0.00->100.00 (False leaves
@@ -1798,9 +1798,9 @@ def update_phase_metrics(eval_groups, cfg_stats):
     arms = _matrix_arms(matrix, datasets)
     arm_coords = _matrix_arm_coords(matrix, datasets)
 
-    comps_all = _collect_comps(eval_groups, arm_coords, datasets)
-    # update_chkpt_selection materializes every completed trial's sel/ files, all groups
-    # together, so row presence and trials are group-independent. an (arm, coord) gets
+    comps_all = _collect_comps(eval_regimes, arm_coords, datasets)
+    # update_chkpt_selection materializes every completed trial's sel/ files, all regimes
+    # together, so row presence and trials are regime-independent. an (arm, coord) gets
     # rows only once it has >= 1 completed trial in some dataset; it then appears in every dataset
     # table (blank '-' row where that dataset has no trials for it yet)
     comps_ref = next(iter(comps_all.values()))
@@ -1925,12 +1925,12 @@ def update_phase_metrics(eval_groups, cfg_stats):
     map_groups = _map_groups(supp_scores, nshot_names)
 
     def write_workbook(fpath, headers, rows, key_cells, comps_by, hw_by, scales_by, crash_totals, band_specs, config_by,
-                       group_name):
+                       regime_name):
         wb = Workbook()
         ws_map = wb.active
         ws_map.title = "mAP"
         map_blocks, map_rows = build_blocks(headers, rows, key_cells, comps_by, "map", map_labels)
-        banner = f"{group_name}; {_agg_label(spread_type, [grid for _, tables in map_blocks for _, grid, _ in tables])}"
+        banner = f"{regime_name}; {_agg_label(spread_type, [grid for _, tables in map_blocks for _, grid, _ in tables])}"
         _write_sheet(ws_map, map_blocks, map_groups, _band_grids(band_specs, map_rows, config_by), banner, len(headers),
                      bold_high, heatmap)
         acc_blocks, acc_rows = build_blocks(headers, rows, key_cells, comps_by, "acc", acc_labels)
@@ -1955,13 +1955,13 @@ def update_phase_metrics(eval_groups, cfg_stats):
         row: {kind: sum(crashes_by[(row, dataset)][kind] for dataset in datasets) for kind in _CRASH_KINDS}
         for row in rows_ac
     }
-    for group_key, group_name in eval_groups.items():
-        comps_by = comps_all[group_key]
+    for regime_key, regime_name in eval_regimes.items():
+        comps_by = comps_all[regime_key]
         if ArtifactManager.dpath_phase.name != "refine":
-            write_workbook(fpath_workbook(ArtifactManager.dpath_phase, "armcoords", group_key),
+            write_workbook(fpath_workbook(ArtifactManager.dpath_phase, "armcoords", regime_key),
                            ("Arm", "Coord"), rows_ac, lambda row, dataset: row, comps_by, hw_by, scales_by,
-                           crash_totals_ac, band_specs_ac, config_ac, group_name)
-        # arms: each arm at its best coord per dataset under this group, the pick
+                           crash_totals_ac, band_specs_ac, config_ac, regime_name)
+        # arms: each arm at its best coord per dataset under this regime, the pick
         # named in the row's Coord cell -- '-' where the arm has no trials in that dataset, and in the
         # Mean table (dataset None: no single pick there)
         rows, comps_arms, best = _arm_rows(arms, arm_coords, datasets, comps_by)
@@ -1992,36 +1992,36 @@ def update_phase_metrics(eval_groups, cfg_stats):
             band_specs_arms = [("Arm Overrides", _band_keys("arm", rows, declared_arms, config_arms))]
             if all(len(picks[row]) == 1 for row in rows):
                 band_specs_arms.append(("Coord Overrides", _band_keys("coord", rows, declared_arms, config_arms)))
-        write_workbook(fpath_workbook(ArtifactManager.dpath_phase, "arms", group_key),
+        write_workbook(fpath_workbook(ArtifactManager.dpath_phase, "arms", regime_key),
                        ("Arm", "Coord"), rows, key_cells_arms, comps_arms, hw_arms, scales_arms, crash_totals_arms,
-                       band_specs_arms, config_arms, group_name)
+                       band_specs_arms, config_arms, regime_name)
 
 
-def _collect_test_scores(group_keys, arm_coords, datasets):
-    """(comps_all, chkpts) over the test tree (ArtifactManager.dpath_phase): per eval group, each
+def _collect_test_scores(regime_keys, arm_coords, datasets):
+    """(comps_all, chkpts) over the test tree (ArtifactManager.dpath_phase): per eval regime, each
     (arm, coord) x dataset's scored-trial score maps keyed by trial number (the trial dir name; empty
-    dict -> no scored trials yet) -- comps_all[group_key][((arm, coord), dataset)][trial_num] is a
+    dict -> no scored trials yet) -- comps_all[regime_key][((arm, coord), dataset)][trial_num] is a
     _comp_entry (+ 'killed': False, as _collect_comps' entries) read from the trial's _trial/TRIAL_IDX/eval/sel/ score file (scores.json for native,
-    secondary/scores_GROUP.json for the rest; test.py writes all groups
-    together, so any group's presence marks the trial scored) -- and chkpts[((arm, coord), dataset)]
+    secondary/scores_REGIME.json for the rest; test.py writes all regimes
+    together, so any regime's presence marks the trial scored) -- and chkpts[((arm, coord), dataset)]
     the checkpoint index the combo's trainval models were saved at: the chkpt_stop of the coord's
     config.json copy (test._seed_test_tree); no entry where the combo has no scored trials."""
-    comps_all = {group_key: {} for group_key in group_keys}
+    comps_all = {regime_key: {} for regime_key in regime_keys}
     chkpts = {}
     for arm, coord in arm_coords:
         for dataset in datasets:
             dpath_coord = _dpath_coord(dataset, arm, coord)
-            comps = {group_key: {} for group_key in group_keys}
+            comps = {regime_key: {} for regime_key in regime_keys}
             if (dpath_coord / "_trial").exists():
                 for dpath_trial in _trial_dpaths(dpath_coord):
-                    for group_key in group_keys:
-                        fpath_scores = fpath_eval_scores(dpath_trial / "eval" / "sel", group_key)
+                    for regime_key in regime_keys:
+                        fpath_scores = fpath_eval_scores(dpath_trial / "eval" / "sel", regime_key)
                         if fpath_scores.exists():
                             # never killed: trainval runs no evals, so kill-thresh never fires
-                            comps[group_key][dpath_trial.name] = {**_comp_entry(load_json(fpath_scores)), "killed": False}
+                            comps[regime_key][dpath_trial.name] = {**_comp_entry(load_json(fpath_scores)), "killed": False}
                             chkpts[((arm, coord), dataset)] = load_json(dpath_coord / "config.json")["chkpt-stop"]
-            for group_key in group_keys:
-                comps_all[group_key][((arm, coord), dataset)] = comps[group_key]
+            for regime_key in regime_keys:
+                comps_all[regime_key][((arm, coord), dataset)] = comps[regime_key]
     return comps_all, chkpts
 
 def _build_test_blocks(rows, datasets, trial_nums, comps_by, chkpts, score_key, labels, spread_type, ordered):
@@ -2068,9 +2068,9 @@ def _build_test_blocks(rows, datasets, trial_nums, comps_by, chkpts, score_key, 
     return blocks, rows
 
 @rank0
-def update_test_stats(eval_groups, cfg_stats):
-    """Write the test workbooks, one per eval group under artifacts/CAMP/_study/STUDY/_phase/test/phase_summary/arms/:
-    CAMP_STUDY_test-arms.xlsx for native, secondary/CAMP_STUDY_test-arms_GROUP.xlsx for the rest (fpath_workbook)
+def update_test_stats(eval_regimes, cfg_stats):
+    """Write the test workbooks, one per eval regime under artifacts/CAMP/_study/STUDY/_phase/test/phase_summary/arms/:
+    CAMP_STUDY_test-arms.xlsx for native, secondary/CAMP_STUDY_test-arms_REGIME.xlsx for the rest (fpath_workbook)
     (ArtifactManager.dpath_phase = the test dir; every trainval model already sits at its refine-selected
     best-mAP checkpoint). Each workbook is laid out like the phase_summary/armcoords/ ones --
     'mAP' + 'Acc' sheets of stacked per-dataset tables + bottom Mean
@@ -2083,7 +2083,7 @@ def update_test_stats(eval_groups, cfg_stats):
     files (_collect_test_scores) over the recorded matrix, same row-presence rule as the phase
     workbooks: a planned (arm, coord) appears once it has >= 1 scored trial in some dataset.
     Alongside, each dataset's score tables, like the phase's dataset_summary/ ones:
-    _dataset/DATASET/dataset_summary/performance/{scores,secondary/scores_GROUP}.png (_render_stats_pngs), one
+    _dataset/DATASET/dataset_summary/performance/{scores,secondary/scores_REGIME}.png (_render_stats_pngs), one
     ('Arm', 'Coord') row per row with >= 1 scored trial in the dataset -- trainval runs each arm at its one
     refine pick, so no best-coord selection -- and no convergence.png (test scores a single checkpoint)."""
     spread_type, bold_high, ordered, heatmap, supp_scores, overrides, dpi = (
@@ -2092,7 +2092,7 @@ def update_test_stats(eval_groups, cfg_stats):
     matrix = _matrix()
     datasets = list(matrix)
     arm_coords = _matrix_arm_coords(matrix, datasets)
-    comps_all, chkpts = _collect_test_scores(eval_groups, arm_coords, datasets)
+    comps_all, chkpts = _collect_test_scores(eval_regimes, arm_coords, datasets)
     comps_ref = next(iter(comps_all.values()))
     rows = [row for row in arm_coords if any(comps_ref[(row, dataset)] for dataset in datasets)]
     trial_nums = sorted({trial_num for comps in comps_ref.values() for trial_num in comps}, key=int)
@@ -2111,21 +2111,21 @@ def update_test_stats(eval_groups, cfg_stats):
     map_labels, acc_labels = _score_labels(supp_scores, nshot_names)
     map_groups = _map_groups(supp_scores, nshot_names)
 
-    for group_key, group_name in eval_groups.items():
-        comps_by = comps_all[group_key]
+    for regime_key, regime_name in eval_regimes.items():
+        comps_by = comps_all[regime_key]
         wb = Workbook()
         ws_map = wb.active
         ws_map.title = "mAP"
         map_blocks, map_rows = _build_test_blocks(rows, datasets, trial_nums, comps_by, chkpts, "map", map_labels,
                                                   spread_type, ordered)
-        banner = f"{group_name}; test; {_agg_label(spread_type, [grid for _, tables in map_blocks for _, grid, _ in tables])}"
+        banner = f"{regime_name}; test; {_agg_label(spread_type, [grid for _, tables in map_blocks for _, grid, _ in tables])}"
         _write_sheet(ws_map, map_blocks, map_groups, _band_grids(band_specs, map_rows, config_by), banner, 3,
                      bold_high, heatmap)
         acc_blocks, acc_rows = _build_test_blocks(rows, datasets, trial_nums, comps_by, chkpts, "acc", acc_labels,
                                                   spread_type, ordered)
         _write_sheet(wb.create_sheet("Acc"), acc_blocks, None, _band_grids(band_specs, acc_rows, config_by),
                      banner, 3, bold_high, heatmap)
-        fpath = fpath_workbook(ArtifactManager.dpath_phase, "arms", group_key)
+        fpath = fpath_workbook(ArtifactManager.dpath_phase, "arms", regime_key)
         fpath.parent.mkdir(parents=True, exist_ok=True)
         wb.save(fpath)
 
@@ -2133,8 +2133,8 @@ def update_test_stats(eval_groups, cfg_stats):
         rows_dataset = [row for row in rows if comps_ref[(row, dataset)]]
         if rows_dataset:
             _render_stats_pngs(ArtifactManager.dpath_phase / "_dataset" / dataset / "dataset_summary" / "performance",
-                               ("Arm", "Coord"), lambda group_key, rows=rows_dataset: (rows, comps_all[group_key], []),
-                               dataset, _title_lines(dataset), eval_groups, map_labels, cfg_stats)
+                               ("Arm", "Coord"), lambda regime_key, rows=rows_dataset: (rows, comps_all[regime_key], []),
+                               dataset, _title_lines(dataset), eval_regimes, map_labels, cfg_stats)
 
 
 @rank0
@@ -2144,7 +2144,7 @@ def plot_metrics(
         nshot_bucket_names,
         epoch_size,
         hpsm,
-        eval_groups,
+        eval_regimes,
         dpi,
         fontsize_axes=12,
         fontsize_ticks=8,
@@ -2157,7 +2157,7 @@ def plot_metrics(
     data = data_tracker.data
     data_epoch = data["epoch"]
     data_eval = data["eval"]
-    # three title lines: arm, coord, then the dataset (plus, per eval group, the group's name)
+    # three title lines: arm, coord, then the dataset (plus, per eval regime, the regime's name)
     dpath_coord = ArtifactManager.dpath_coord
     title_prefix = _title_lines(ArtifactManager.dataset, dpath_coord.parent.parent.name, dpath_coord.name)
 
@@ -2171,10 +2171,10 @@ def plot_metrics(
     # measured on the pre-step model -- stamp at batch start so the train curves anchor at 0
     x_train = [0.0, *(v / epoch_size for v in data_epoch["n_examps_seen"][:-1])]
 
-    # under learning_curves/: the five eval-score panels go to scores.png for the native group and to
-    # secondary/scores_GROUP.png for each other eval group, and the evals' similarity / target diagnostics
+    # under learning_curves/: the five eval-score panels go to scores.png for the native regime and to
+    # secondary/scores_REGIME.png for each other eval regime, and the evals' similarity / target diagnostics
     # to sim_targ_val_{id,ood,comb}.png (a trial with no eval data -- the trainval phase -- gets none of these),
-    # and the rest, the same for every group,
+    # and the rest, the same for every regime,
     # to optim.png (loss, model gradient and step norms, LR), sim_targ_train.png (the train batches' similarity /
     # target diagnostics: the sim-grad sums, hard-pair margins and S / P / Q panels), scale.png / logscale.png (the logit scale, as
     # the alpha the logits carry / as the log alpha parameter the model learns, over its InfoNCE
@@ -2186,7 +2186,7 @@ def plot_metrics(
     # the same size however many the figure holds.
     height_fixed = 1.8
     if has_eval:
-        for group_key, group_name in eval_groups.items():
+        for regime_key, regime_name in eval_regimes.items():
             plot_score_curves(
                 data_eval,
                 x_eval,
@@ -2199,9 +2199,9 @@ def plot_metrics(
                 height_fixed,
                 height_panel_scores,
                 dpi,
-                group_key=group_key,
-                plot_title=f"{title_prefix} ({group_name})",
-                fpath_plot=group_path(dpath_trial / "learning_curves", group_key, "scores", ".png"),
+                regime_key=regime_key,
+                plot_title=f"{title_prefix} ({regime_name})",
+                fpath_plot=regime_path(dpath_trial / "learning_curves", regime_key, "scores", ".png"),
             )
     plot_optim_curves(
         data_epoch,
@@ -2355,7 +2355,7 @@ def plot_score_curves(
     height_fixed,
     height_panel,
     dpi,
-    group_key,
+    regime_key,
     plot_title,
     fpath_plot,
 ):
@@ -2370,15 +2370,15 @@ def plot_score_curves(
         ("i2i", "I2I", _COLOR_I2I),
         ("t2i", "T2I", _COLOR_T2I),
     )
-    comp_scores = data_eval["scores"][group_key]["comp"]
+    comp_scores = data_eval["scores"][regime_key]["comp"]
     comp_map = comp_scores["map"]
-    # the composite is the series checkpoint selection argmaxes -- heaviest and on top
-    ax0.plot(x_eval, comp_map["all"], label="All", color=_COLOR_COMP, linewidth=_LW_COMP, zorder=4)
+    # Global is the series checkpoint selection argmaxes -- heaviest and on top
+    ax0.plot(x_eval, comp_map["global"], label="Global", color=_COLOR_COMP, linewidth=_LW_COMP, zorder=4)
     ax0.plot(x_eval, comp_map["id"], label="ID", color=_COLOR_PARTITION, linewidth=_LW_PARTITION)
     ax0.plot(x_eval, comp_map["ood"], label="OOD", color=_COLOR_PARTITION, linestyle="--", linewidth=_LW_PARTITION)
     for metric_name, metric_label, color in retrieval_specs:
         ax0.plot(x_eval, comp_map[metric_name], label=metric_label, color=color, linewidth=_LW_MODALITY)
-    _mark_best(ax0, x_eval, comp_map["all"], fontsize_legend)
+    _mark_best(ax0, x_eval, comp_map["global"], fontsize_legend)
     ax0.set_ylabel("mAP Composite", fontsize=fontsize_axes)
     ax0.set_ylim(0, 1)
     legend_handles[ax0] = ax0.get_legend_handles_labels()[0]
@@ -2387,7 +2387,7 @@ def plot_score_curves(
 
     ax1 = fig.add_subplot(gs[1, 0], sharex=ax0)
     for partition, partition_label, linestyle in (("id", "ID", "-"), ("ood", "OOD", "--")):
-        partition_map = data_eval["scores"][group_key][partition]["map"]
+        partition_map = data_eval["scores"][regime_key][partition]["map"]
         for metric_name, metric_label, color in retrieval_specs:
             ax1.plot(
                 x_eval,
@@ -2405,7 +2405,7 @@ def plot_score_curves(
     ax1.tick_params(labelbottom=False, labelsize=fontsize_ticks)
 
     ax2 = fig.add_subplot(gs[2, 0], sharex=ax0)
-    id_mode_scores = data_eval["scores"][group_key]["id"]
+    id_mode_scores = data_eval["scores"][regime_key]["id"]
     comp_nshot = id_mode_scores["map"].get("n-shot", {})
     if bucket_comp_keys:
         for key in reversed(bucket_comp_keys):
@@ -2421,7 +2421,7 @@ def plot_score_curves(
     for partition, partition_label, linestyle in (("id", "ID", "-"), ("ood", "OOD", "--")):
         ax3.plot(
             x_eval,
-            data_eval["scores"][group_key][partition]["acc"]["i2t"],
+            data_eval["scores"][regime_key][partition]["acc"]["i2t"],
             label=partition_label,
             color=_COLOR_I2T,  # this panel is all-I2T, so it keeps that modality's hue
             linestyle=linestyle,

@@ -13,7 +13,7 @@ import yaml
 import campaign_runner as cr
 from utils import chkpt, stop
 from utils.config import StudyConfig
-from utils.config import fmt_name_value, group_path, yaml_keys
+from utils.config import fmt_name_value, regime_path, yaml_keys
 from utils.report import fpath_workbook
 from utils.log import PrintLog
 from utils.train import ArtifactManager
@@ -40,11 +40,11 @@ _ALIASES = {"config": {
     "universal-value": {True: "T", False: "F", None: "N"},
 }}
 
-# the stub snapshots' reporting.eval, and the eval groups it puts in play: native (always) + joint-macro.
+# the stub snapshots' reporting.eval, and the eval regimes it puts in play: native (always) + joint-macro.
 # native-macro / joint are off, so no artifact of theirs may be written anywhere.
 _EVAL_TOGGLES = {"native-macro": False, "joint": False, "joint-macro": True}
-_GROUPS_ON = ("native", "joint-macro")
-_GROUPS_OFF = ("native-macro", "joint")
+_REGIMES_ON = ("native", "joint-macro")
+_REGIMES_OFF = ("native-macro", "joint")
 
 
 def _set_study(monkeypatch, active=True, **spec) -> None:
@@ -905,14 +905,14 @@ def test_run_study_holds_a_campaign_to_its_gpus_unless_allow_mixed_gpus(tmp_path
     assert len(scheduled) == n_first + 1 and on_record() == [[["gpu-a", 2], ["gpu-b", 1]]] * 3
 
 
-def _study_table_fpaths(dpath_phase: Path, dataset: str, arm: str, groups=_GROUPS_ON) -> list[Path]:
+def _study_table_fpaths(dpath_phase: Path, dataset: str, arm: str, regimes=_REGIMES_ON) -> list[Path]:
     dpath_dataset = dpath_phase / "_dataset" / dataset
     fpaths = []
-    for group in groups:
-        fpaths.append(group_path(dpath_dataset / "_arm" / arm / "arm_summary" / "performance", group, "scores", ".png"))
-        fpaths.append(group_path(dpath_dataset / "dataset_summary" / "performance", group, "scores", ".png"))
+    for regime in regimes:
+        fpaths.append(regime_path(dpath_dataset / "_arm" / arm / "arm_summary" / "performance", regime, "scores", ".png"))
+        fpaths.append(regime_path(dpath_dataset / "dataset_summary" / "performance", regime, "scores", ".png"))
         for kind in ("armcoords", "arms"):
-            fpaths.append(fpath_workbook(dpath_phase, kind, group))
+            fpaths.append(fpath_workbook(dpath_phase, kind, regime))
     return fpaths
 
 
@@ -946,8 +946,8 @@ def test_run_study_renders_tables_at_exit(tmp_path, monkeypatch, interrupted: bo
     # no trial ever completed, so the tables are empty -- the point is that they were written at all
     for fpath in _study_table_fpaths(tmp_path / _CAMP / "_study" / "cmp_render" / "_phase" / "screen", "cub", "sp"):
         assert fpath.exists(), fpath
-    # ... and only for the eval groups reporting.eval has in play
-    for fpath in _study_table_fpaths(tmp_path / _CAMP / "_study" / "cmp_render" / "_phase" / "screen", "cub", "sp", groups=_GROUPS_OFF):
+    # ... and only for the eval regimes reporting.eval has in play
+    for fpath in _study_table_fpaths(tmp_path / _CAMP / "_study" / "cmp_render" / "_phase" / "screen", "cub", "sp", regimes=_REGIMES_OFF):
         assert not fpath.exists(), fpath
 
 
@@ -3130,8 +3130,8 @@ def test_run_study_prunes_removed_seed(tmp_path, monkeypatch) -> None:
     assert (dpath_arms / "hp" / "_coord" / "base" / "_trial" / "2" / "trial_metadata.json").exists()
 
     reselected = []
-    monkeypatch.setattr(cr, "update_chkpt_selection", lambda groups, cfg_stats: reselected.append(("select", cr.ArtifactManager.dpath_coord)))
-    monkeypatch.setattr(cr, "update_metric_stats", lambda groups, cfg_stats: reselected.append(("stats", cr.ArtifactManager.dpath_coord)))
+    monkeypatch.setattr(cr, "update_chkpt_selection", lambda regimes, cfg_stats: reselected.append(("select", cr.ArtifactManager.dpath_coord)))
+    monkeypatch.setattr(cr, "update_metric_stats", lambda regimes, cfg_stats: reselected.append(("stats", cr.ArtifactManager.dpath_coord)))
     del scheduled[:]
     _set_study(monkeypatch, n_trials_screen=1, **study)
     cr.run_study(_CAMP, "cmp_rm_seed", None)
@@ -4666,8 +4666,8 @@ def test_run_study_refine_prunes_removed_seed(tmp_path, monkeypatch) -> None:
 
     reselected = []
     monkeypatch.setattr(cr, "update_chkpt_selection",
-                        lambda groups, cfg_stats: reselected.append((cr.ArtifactManager.dpath_phase.name, cr.ArtifactManager.dpath_coord.name)))
-    monkeypatch.setattr(cr, "update_metric_stats", lambda groups, cfg_stats: None)
+                        lambda regimes, cfg_stats: reselected.append((cr.ArtifactManager.dpath_phase.name, cr.ArtifactManager.dpath_coord.name)))
+    monkeypatch.setattr(cr, "update_metric_stats", lambda regimes, cfg_stats: None)
     del scheduled[:]
     _set_study(monkeypatch, n_trials_refine=2, **study)
     assert cr.run_study(_CAMP, "cmp_refine_rm_seed", None)[0]

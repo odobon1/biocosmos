@@ -124,8 +124,8 @@ def _legend_specs(color_nshot, nst_names):
     _apply_legend, threaded onto every t-SNE/PCA axis."""
     entries = [("zero-shot", color_nshot[_OOD_LABEL])] + [(name, color_nshot[name]) for name in nst_names]
     return {
-        "leaf":   ("text", "leaf-class coloring"),
-        "penult": ("text", "penultimate-class coloring"),
+        "leaf":   ("text", "species coloring"),
+        "penult": ("text", "genus coloring"),
         "nshot":  ("legend", entries),
     }
 

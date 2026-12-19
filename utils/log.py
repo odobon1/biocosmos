@@ -343,7 +343,7 @@ class PrintLog:
     def eval(
         eval_metrics: Dict[str, Any],
         eval_pipe,
-        eval_groups: Dict[str, str],
+        eval_regimes: Dict[str, str],
         header: Optional[str] = None,
         banner_suffix: Optional[str] = None,
         n_examps_seen: Optional[int] = None,
@@ -355,7 +355,7 @@ class PrintLog:
 
         def _format_composite_block(title: str, map_scores: Dict[str, Any]) -> str:
             pairs = [
-                ("All", f"{map_scores['all']:.4f}"),
+                ("Global", f"{map_scores['global']:.4f}"),
                 ("I2I", f"{map_scores['i2i']:.4f}"),
                 *((p.upper(), f"{map_scores[p]:.4f}") for p in partitions),
             ]
@@ -365,11 +365,11 @@ class PrintLog:
 
         lines_comp = f"{' ID/OOD Eval ':=^{SECTION_WIDTH}}\n"
 
-        # one block per eval group in play (reporting.yaml's `eval`), under its reported name
-        for group_key, group_name in eval_groups.items():
+        # one block per eval regime in play (reporting.yaml's `eval`), under its reported name
+        for regime_key, regime_name in eval_regimes.items():
             lines_comp += _format_composite_block(
-                f" {group_name} Composite mAP ",
-                eval_metrics["scores"][group_key]["comp"]["map"],
+                f" {regime_name} Composite mAP ",
+                eval_metrics["scores"][regime_key]["comp"]["map"],
             )
 
         loss_pairs = [

@@ -1,3 +1,5 @@
+# Evaluation Protocol
+
 We evaluate three retrieval tasks on both the ID and OOD sets. ID and OOD status is relative to $\mathcal D^{\text{(train)}}$ for validation and $\mathcal D^{\text{(trainval)}}$ for test.
 
 | Task | Query | Relevant gallery items |

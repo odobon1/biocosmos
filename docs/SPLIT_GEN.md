@@ -1,3 +1,5 @@
+# Split Generation Protocol
+
 **Overall motivation:**\
 We want to produce a split such that:\
 • ID eval sets are stratified by class (species)\
@@ -39,7 +41,7 @@ Original example count $N_0=\left\lvert\mathcal{E}\right\rvert$
 
 $\lfloor\cdot\rceil$ denotes rounding to the nearest integer.
 
-# Algorithm 1: Dataset split construction
+## Algorithm 1: Dataset split construction
 
 The split-generation procedure partitions the source example pool $\mathcal{E}$ into 5 disjoint subsets: the training set $\mathcal{D}^{\text{(train)}}$ and the $\lbrace\mathrm{test}, \mathrm{val}\rbrace\times\lbrace\mathrm{OOD}, \mathrm{ID}\rbrace$ sets $\mathcal{D}^{\text{(test, OOD)}}, \mathcal{D}^{\text{(test, ID)}}, \mathcal{D}^{\text{(val, OOD)}}, \mathcal{D}^{\text{(val, ID)}}$.
 
@@ -60,7 +62,7 @@ $\mathcal{D}^{\text{(val, ID)}}, \mathcal{D}^{\text{(train)}} \leftarrow \text{s
 
 **return** $\mathcal{D}^{\text{(train)}}, \mathcal{D}^{\text{(test, OOD)}}, \mathcal{D}^{\text{(test, ID)}}, \mathcal{D}^{\text{(val, OOD)}}, \mathcal{D}^{\text{(val, ID)}}$
 
-# Algorithm 2: OOD set allocation (`split_ood`)
+## Algorithm 2: OOD set allocation (`split_ood`)
 
 Draw $d_{\mathrm{OOD}}$ classes, stratified by superclass, and allocate all their examples remaining in $E$. Reseed and repeat until the allocated example fraction is within $\tau$ of the target fraction $f$.
 
@@ -78,7 +80,7 @@ $\quad A\leftarrow\lbrace e\in E:y(e)\in\mathcal C_A\rbrace$\
 $R\leftarrow E\setminus A$\
 **return** $A,R$
 
-# Algorithm 3: ID set allocation (`split_id`)
+## Algorithm 3: ID set allocation (`split_id`)
 
 Draw $d_{\mathrm{ID}}$ examples, stratified by class, excluding examples from singleton classes in the current source pool (sampling them would effectively render the classes OOD). Given the bound on $f$ (see Config), every class in $E$ keeps at least one example in $R$.
 
@@ -95,7 +97,7 @@ $A,\text{\textunderscore}\leftarrow\mathrm{split}(E_{\gt1},y,d_{\mathrm{ID}})$
 $R\leftarrow E\setminus A$\
 **return** $A,R$
 
-# Algorithm 4: Stratified unit sampling (`split`)
+## Algorithm 4: Stratified unit sampling (`split`)
 
 Provides a generalized interface for sampling units from strata.
 

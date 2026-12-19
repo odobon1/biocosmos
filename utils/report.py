@@ -223,22 +223,28 @@ def _spread(nums, spread_type):
     spread = nums.std(ddof=1)
     return spread / np.sqrt(len(nums)) if spread_type == "ste" else spread
 
+def _fmt_num(num):
+    """A number as the stats files and table cells report it -- a score in percent, a logit-scale reading: to three
+    decimals where that reads below 10 in magnitude ('7.072'), to two from 10 up ('55.00')."""
+    text = f"{num:.3f}"
+    return text if abs(float(text)) < 10 else f"{num:.2f}"
+
 def _aggregate_metric_stats(values, spread_type):
     first = values[0]
     if isinstance(first, dict):
         return {k: _aggregate_metric_stats([v[k] for v in values], spread_type) for k in first}
     if len(values) == 1:
-        return values[0]
-    nums = np.array([float(v) for v in values])
+        return _fmt_num(values[0] * 100)
+    nums = np.array(values)
     mean = nums.mean()
     spread = _spread(nums, spread_type)
-    return f"{mean * 100:.2f} ± {spread * 100:.2f}"
+    return f"{_fmt_num(mean * 100)} ± {_fmt_num(spread * 100)}"
 
 def _listview_metric_stats(values):
     first = values[0]
     if isinstance(first, dict):
         return {k: _listview_metric_stats([v[k] for v in values]) for k in first}
-    return [f"{float(v) * 100:.2f}" for v in values]
+    return [_fmt_num(v * 100) for v in values]
 
 @rank0
 def update_metric_stats(eval_regimes, cfg_stats):
@@ -483,7 +489,7 @@ def update_chkpt_selection(eval_regimes, cfg_stats):
         if dpaths_chkpt is None:
             continue
         trials.append((dpath_trial, dpaths_chkpt, {
-            regime_key: [float(load_json(fpath_eval_scores(dpath, regime_key))["comp"]["map"]["global"])
+            regime_key: [load_json(fpath_eval_scores(dpath, regime_key))["comp"]["map"]["global"]
                         for dpath in dpaths_chkpt]
             for regime_key in eval_regimes
         }, load_json(dpath_trial / "trial_metadata.json")))
@@ -552,20 +558,20 @@ def update_chkpt_selection(eval_regimes, cfg_stats):
 
 def _score_cells(score_maps, labels, spread_type, mult=100.0):
     """One data cell per label, aggregated across `score_maps` (one score dict per completed trial),
-    each read by its label's lowercased key: '-' (0 trials, or none carrying the score), 'XX.XX'
-    (1 trial, mean), or 'XX.XX ± XX.XX' (>1 trial, mean ± spread). `mult` scales the values first:
+    each read by its label's lowercased key: '-' (0 trials, or none carrying the score), the mean
+    (1 trial), or 'mean ± spread' (>1 trial), each number as _fmt_num spells it. `mult` scales the values first:
     the score fractions to percent; 1 for the logit-scale tables' readings, shown as they are."""
     cells = []
     for label in labels:
         key = label.lower()
         # an n-shot bucket with no classes in this dataset's eval partition is absent from its files
-        nums = np.array([float(score_map[key]) for score_map in score_maps if key in score_map]) * mult
+        nums = np.array([score_map[key] for score_map in score_maps if key in score_map]) * mult
         if len(nums) == 0:
             cells.append("-")
         elif len(nums) == 1:
-            cells.append(f"{nums[0]:.2f}")
+            cells.append(_fmt_num(nums[0]))
         else:
-            cells.append(f"{nums.mean():.2f} ± {_spread(nums, spread_type):.2f}")
+            cells.append(f"{_fmt_num(nums.mean())} ± {_fmt_num(_spread(nums, spread_type))}")
     return cells
 
 def _stats_table_grid(headers, labels, rows, score_key, spread_type, mult=100.0):
@@ -768,7 +774,7 @@ def _cross_dataset_means(rows, datasets, comps_by, score_key, labels, mult=100.0
         means = []
         for dataset in datasets:
             # an n-shot bucket absent from a dataset's files (no classes there) leaves it out of the mean
-            vals = [float(comp[score_key][key]) for comp in comps_by[(row, dataset)].values() if key in comp[score_key]]
+            vals = [comp[score_key][key] for comp in comps_by[(row, dataset)].values() if key in comp[score_key]]
             if vals:
                 means.append(np.mean(vals) * mult)
         return means
@@ -796,7 +802,7 @@ def _best_coords(arm_coords, datasets, comps_by):
         for dataset in datasets:
             comps = comps_by[((arm, coord), dataset)]
             if comps:
-                mean = np.mean([float(comp["map"]["global"]) for comp in comps.values()])
+                mean = np.mean([comp["map"]["global"] for comp in comps.values()])
                 means.setdefault((arm, dataset), []).append((coord, mean))
     return {key: max(cms, key=lambda cm: cm[1])[0] for key, cms in means.items()}  # max keeps the first of equals
 
@@ -1057,7 +1063,7 @@ def _render_hpo2d_tables(dpath_stats, dataset, arm, coords, comps_all, eval_regi
                     # the coords at this (row, column) with a completed trial, each as its trials' score maps
                     comps_cell = [comps for coord, payload in payloads.items() if (payload[key_v], payload[key_h]) == (val_v, val_h)
                                   and (comps := list(comps_all[regime_key][((arm, coord), dataset)].values()))]
-                    best = max(comps_cell, key=lambda comps: np.mean([float(comp["map"]["global"]) for comp in comps]), default=[])
+                    best = max(comps_cell, key=lambda comps: np.mean([comp["map"]["global"] for comp in comps]), default=[])
                     grid[r].append(_score_cells([comp["map"] for comp in best], ("Global",), cfg_stats.spread_type)[0])
                     if any(comp["killed"] for comp in best):
                         killed.add((r, c))
@@ -1477,7 +1483,7 @@ def update_coord_strips(dataset, arm, cfg_stats, fontsize_axes=12, fontsize_tick
         return _score_cells([comps_by[((arm, coord), dataset)][t]["map"] for t in trial_nums], ("Global",), cfg_stats.spread_type)[0]
 
     def best_at(trial_num):  # ties to the first in study order, as _best_coords breaks them
-        scores = {coord: float(comps_by[((arm, coord), dataset)][trial_num]["map"]["global"])
+        scores = {coord: comps_by[((arm, coord), dataset)][trial_num]["map"]["global"]
                   for coord in coords if trial_num in comps_by[((arm, coord), dataset)]}
         return max(scores, key=scores.get)
 
@@ -1731,7 +1737,7 @@ def update_phase_metrics(eval_regimes, cfg_stats):
     row per row key, then a blank spacer row before the next dataset -- with the always-shown 'Mean'
     summary table at the bottom: one row per key, each cell the arithmetic mean, across datasets with
     completed trials, of that row/label's per-dataset mean (a point value, no spread). Cells are '-'
-    (0 trials), 'XX.XX' (1 trial, mean) or 'XX.XX ± XX.XX' (>1 trial, mean ± spread), aggregated
+    (0 trials), the mean (1 trial) or 'mean ± spread' (>1 trial), aggregated
     across the row's completed trials' scores.comp for the workbook's eval regime. A row appears only
     once it has >= 1 completed trial in some dataset -- it then appears in every table of both sheets,
     with blank '-' rows in dataset tables lacking its trials; rows with no completed trials anywhere
@@ -1745,7 +1751,7 @@ def update_phase_metrics(eval_regimes, cfg_stats):
     blocks (one blank separator column apart): a 'trial <n>' label in the study-banner row,
     then the per-dataset tables only (no Mean summary) built from trial n alone,
     sitting in the same rows as the aggregate block's dataset tables -- plain key cells (no trial
-    counts), single-trial 'XX.XX' cells, '-' where that trial hasn't completed -- sharing the
+    counts), single-trial cells, '-' where that trial hasn't completed -- sharing the
     aggregate block's rows/order.
 
     overrides adds the config bands -- 'Arm Overrides' and 'Coord Overrides' -- to each
@@ -1781,7 +1787,7 @@ def update_phase_metrics(eval_regimes, cfg_stats):
     bands, no styling) over the trials' logit-scale readings (_collect_scales, _trial_scales): Init / Sel / Best /
     Final columns -- the alpha the logits carry ('scale') or the log alpha parameter ('logscale') at checkpoint 0,
     at the coord's selected checkpoint, at the trial's own best and at the last recorded batch -- aggregated
-    exactly as the score cells are ('XX.XX ± XX.XX' across a row's trials, the Mean table averaging the
+    exactly as the score cells are ('mean ± spread' across a row's trials, the Mean table averaging the
     per-dataset means), an arms/ row reading its best coords' trials. The rows split by the scales they record
     (_scale_row_sets): 'scale' / 'logscale' carry the rows recording the primary logit scale alone (1-loss arms),
     and 'scale1', 'scale2', 'logscale1', 'logscale2' -- after them, before 'HW' -- those recording loss2's term's
@@ -1823,7 +1829,7 @@ def update_phase_metrics(eval_regimes, cfg_stats):
         block (label None): one table per study dataset, then the always-shown 'Mean'
         cross-dataset summary table at the bottom; then one block per completed trial (label
         'trial <n>'): the per-dataset tables only (no Mean summary), built from that
-        trial alone -- plain key cells (no trial counts), single-trial 'XX.XX' cells, '-'
+        trial alone -- plain key cells (no trial counts), single-trial cells, '-'
         where that trial hasn't completed. key_cells(row, dataset) -> the row's key cells
         (one per header) in that dataset's tables, dataset None the Mean table's: the row itself in
         the armcoords workbooks, the arm + its best coord there in the arms ones. Rows are shared
@@ -1850,7 +1856,7 @@ def update_phase_metrics(eval_regimes, cfg_stats):
         xkilled = set()
         for r, row in enumerate(rows, 1):
             xgrid.append([*key_cells(row, None)]
-                         + ["-" if xmeans[(row, label)] is None else f"{xmeans[(row, label)]:.2f}" for label in labels])
+                         + ["-" if xmeans[(row, label)] is None else _fmt_num(xmeans[(row, label)]) for label in labels])
             if any(comp["killed"] for dataset in datasets for comp in comps_by[(row, dataset)].values()):
                 xkilled.add(r)
         tables.append(("Mean", xgrid, xkilled))
@@ -1865,7 +1871,7 @@ def update_phase_metrics(eval_regimes, cfg_stats):
                     comp = comps_by[(row, dataset)].get(trial_num)
                     grid.append([*key_cells(row, dataset)]
                                 + ["-" if comp is None or label.lower() not in comp[score_key]
-                                   else f"{float(comp[score_key][label.lower()]) * mult:.2f}"
+                                   else _fmt_num(comp[score_key][label.lower()] * mult)
                                    for label in labels])
                     if comp is not None and comp["killed"]:
                         killed_rows.add(r)
@@ -2049,7 +2055,7 @@ def _build_test_blocks(rows, datasets, trial_nums, comps_by, chkpts, score_key, 
         tables.append((DATASET_ALIAS2NAME[dataset], grid, set()))
     xgrid = [[*headers, *labels]]
     for row in rows:
-        xgrid.append([*row, "-"] + ["-" if xmeans[(row, label)] is None else f"{xmeans[(row, label)]:.2f}" for label in labels])
+        xgrid.append([*row, "-"] + ["-" if xmeans[(row, label)] is None else _fmt_num(xmeans[(row, label)]) for label in labels])
     tables.append(("Mean", xgrid, set()))
     blocks = [(None, tables)]
 
@@ -2061,7 +2067,7 @@ def _build_test_blocks(rows, datasets, trial_nums, comps_by, chkpts, score_key, 
                 comp = comps_by[(row, dataset)].get(trial_num)
                 grid.append([*row, chkpt_cell(row, dataset)]
                             + ["-" if comp is None or label.lower() not in comp[score_key]
-                               else f"{float(comp[score_key][label.lower()]) * 100:.2f}"
+                               else _fmt_num(comp[score_key][label.lower()] * 100)
                                for label in labels])
             stables.append((DATASET_ALIAS2NAME[dataset], grid, set()))
         blocks.append((f"trial {trial_num}", stables))

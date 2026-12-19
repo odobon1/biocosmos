@@ -33,20 +33,6 @@ import pdb
 ENV_SESSION = "BC_SESSION"
 
 
-def format_scores(scores):
-    if scores is None:
-        return None
-    if isinstance(scores, dict):
-        return {k: format_scores(v) for k, v in scores.items()}
-    return f"{float(scores):.4f}"
-
-def parse_scores(scores):
-    if scores is None:
-        return None
-    if isinstance(scores, dict):
-        return {k: parse_scores(v) for k, v in scores.items()}
-    return float(scores)
-
 def format_mem(mem):
     # {"ram": (used_bytes, total_bytes), "vram": ...} -> {"ram": "4.2/128.0 GB", "vram": ...}
     return {k: f"{used / 2**30:.1f}/{total / 2**30:.1f} GB" for k, (used, total) in mem.items()}
@@ -737,7 +723,7 @@ class ArtifactManager:
     def save_eval_data(dpath_model, eval_metrics):
         # one score file per eval regime (fpath_eval_scores), holding just that regime's scores subtree
         # ({partition: ..., 'comp': ...}); loss_raw/sim_targ live only in data_trial.pkl
-        for regime_key, scores_regime in format_scores(eval_metrics["scores"]).items():
+        for regime_key, scores_regime in eval_metrics["scores"].items():
             fpath = fpath_eval_scores(dpath_model, regime_key)
             fpath.parent.mkdir(parents=True, exist_ok=True)
             save_json(scores_regime, fpath)
@@ -810,7 +796,7 @@ class ArtifactManager:
         atomic replace: concurrent same-combo studies overwrite each other with equivalent entries,
         and readers never see a torn file; other combos' files are untouched."""
         entry = {
-            "metrics": {k: format_scores(v) for k, v in eval_metrics.items() if k not in ("loss_raw", "sim_targ")},
+            "metrics": {k: v for k, v in eval_metrics.items() if k not in ("loss_raw", "sim_targ")},
             "loss_inputs": {
                 partition: {k: v.cpu() if torch.is_tensor(v) else v for k, v in inputs.items()}
                 for partition, inputs in loss_inputs.items()

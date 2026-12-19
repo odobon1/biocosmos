@@ -24,7 +24,7 @@ from utils.data import spawn_dataloader, spawn_partition_data
 from utils.loss import configure_phylo_targs, Criterion, sep_logit_scalars, sim_grad_entropies_actual
 from utils.eval import EvaluationPipeline
 from utils.manifold_viz import compute_projections
-from utils.train import TrialData, ArtifactManager, dpath_eval_seq, dpath_viz_cache, parse_scores, report_lock
+from utils.train import TrialData, ArtifactManager, dpath_eval_seq, dpath_viz_cache, report_lock
 from utils.report import (
     plot_metrics,
     update_metric_stats,
@@ -621,7 +621,7 @@ class TrainPipeline:
                             partition: {k: v.to(self.modelw.device) if torch.is_tensor(v) else v for k, v in inputs.items()}
                             for partition, inputs in cached["loss_inputs"].items()
                         }
-                        sync[0] = {"scores": parse_scores(cached["metrics"]["scores"]),
+                        sync[0] = {"scores": cached["metrics"]["scores"],
                                    **self.eval_pipe.loss_metrics(self.modelw, loss_inputs)}
                     dist.broadcast_object_list(sync, src=0)
                     hit = sync[0] is not None

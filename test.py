@@ -9,15 +9,15 @@ saved there (the phase's matrix x seeds, each trial's model.pt) is rebuilt from 
 config snapshot + its coord's recorded overrides, its weights loaded, and evaluated once on the split's
 TEST partitions (test_id/test_ood, EvaluationPipeline with eval_pt="test"; n-shot buckets from the
 split's "trainval/test" view -- test_id classes by their trainval shot counts). Per-trial scores land as
-artifacts/CAMP/_study/STUDY/_phase/test/_dataset/DATASET/_arm/ARM/_coord/COORD/_trial/TRIAL_IDX/eval/sel/{scores,secondary/scores_GROUP}.json
-(the group's scores subtree; the tables' Chkpt column reads the coord's config.json copy); trials whose score files are all
+artifacts/CAMP/_study/STUDY/_phase/test/_dataset/DATASET/_arm/ARM/_coord/COORD/_trial/TRIAL_IDX/eval/sel/{scores,secondary/scores_REGIME}.json
+(the regime's scores subtree; the tables' Chkpt column reads the coord's config.json copy); trials whose score files are all
 present are skipped, so a relaunch resumes (and a fully-scored study just re-renders the tables).
 Every trial also gets the test partitions' manifold viz (no seed window here, unlike train.py's gate): PCA + the
 sharded t-SNE in the eval loop (collective), cached with the raw embeddings under the trial's eval/sel/viz/cache/,
 then -- once every study's evals are done, on rank 0 -- the UMAP fits and the stills under eval/sel/viz/
-(tools.regen_manifold_viz.render_test_trial; a relaunch renders whichever trials still lack stills). The run ends with the test workbooks, one per eval group at artifacts/CAMP/_study/STUDY/_phase/test/
-phase_summary/arms/CAMP_STUDY_test-arms.xlsx (+ secondary/CAMP_STUDY_test-arms_GROUP.xlsx), plus per-dataset score tables at
-_dataset/DATASET/dataset_summary/performance/{scores,secondary/scores_GROUP}.png
+(tools.regen_manifold_viz.render_test_trial; a relaunch renders whichever trials still lack stills). The run ends with the test workbooks, one per eval regime at artifacts/CAMP/_study/STUDY/_phase/test/
+phase_summary/arms/CAMP_STUDY_test-arms.xlsx (+ secondary/CAMP_STUDY_test-arms_REGIME.xlsx), plus per-dataset score tables at
+_dataset/DATASET/dataset_summary/performance/{scores,secondary/scores_REGIME}.png
 (report.update_test_stats), styled per the live config/render/stats.yaml, and each arm's
 _dataset/DATASET/_arm/ARM/arm_summary/best_coord/TRIAL_IDX/eval/sel/ mirror of its trials' score files + stills
 (report.update_test_best_coord).
@@ -33,7 +33,7 @@ import torch.distributed as dist
 
 from campaign_runner import _build_trial_cfg_dict
 from tools.regen_manifold_viz import render_test_trial
-from utils.config import eval_groups, get_config_stats, get_config_train, group_path, load_snapshot
+from utils.config import eval_regimes, get_config_stats, get_config_train, regime_path, load_snapshot
 from utils.data import stage_img_cache
 from utils.ddp import setup_ddp, cleanup_ddp, rank0
 from utils.eval import EvaluationPipeline
@@ -72,16 +72,16 @@ def _plan(camp_name, study_name):
               for coord in coords]
     return cfg_snapshot, metadata, combos
 
-def _pending(dpath_test, combos, seeds, groups):
+def _pending(dpath_test, combos, seeds, regimes):
     """{(dataset, arm, coord): [seeds]} of the trials still to score: those whose test score files
-    (_trial/TRIAL_IDX/eval/sel/ scores.json + secondary/scores_GROUP.json, every eval group the study has in play) aren't all on disk. Computed
+    (_trial/TRIAL_IDX/eval/sel/ scores.json + secondary/scores_REGIME.json, every eval regime the study has in play) aren't all on disk. Computed
     once up front, before anything is written, so every rank derives the identical eval sequence
     (evaluate() is collective)."""
     pending = {}
     for dataset, arm, coord in combos:
         for seed in seeds:
             dpath_scores = _dpath_coord(dpath_test, dataset, arm, coord) / "_trial" / str(seeds.index(seed) + 1) / "eval" / "sel"
-            if not all(group_path(dpath_scores, group_key, "scores", ".json").exists() for group_key in groups):
+            if not all(regime_path(dpath_scores, regime_key, "scores", ".json").exists() for regime_key in regimes):
                 pending.setdefault((dataset, arm, coord), []).append(seed)
     return pending
 
@@ -102,14 +102,14 @@ def _seed_test_tree(dpath_test, dpath_trainval, metadata, combos):
 
 @rank0
 def _save_test_scores(dpath_scores, eval_metrics):
-    """The trial's test score files under its eval/sel/, one per eval group (scores.json for native, secondary/scores_GROUP.json
-    for the rest): the group's scores subtree, the shape report._collect_test_scores reads. All groups are
+    """The trial's test score files under its eval/sel/, one per eval regime (scores.json for native, secondary/scores_REGIME.json
+    for the rest): the regime's scores subtree, the shape report._collect_test_scores reads. All regimes are
     written together, so any one file's presence marks the trial scored."""
     formatted = format_scores(eval_metrics["scores"])
-    for group_key, scores_grp in formatted.items():
-        fpath = group_path(dpath_scores, group_key, "scores", ".json")
+    for regime_key, scores_regime in formatted.items():
+        fpath = regime_path(dpath_scores, regime_key, "scores", ".json")
         fpath.parent.mkdir(parents=True, exist_ok=True)
-        save_json(scores_grp, fpath)
+        save_json(scores_regime, fpath)
 
 @rank0
 def _render_manifold_viz(dpath_test, combos, seeds, cfg_manifold_viz):
@@ -146,8 +146,8 @@ def _prepare(camp_name, study_name):
 
     cfg_snapshot, metadata, combos = _plan(camp_name, study_name)
     seeds = metadata["seeds"]
-    groups = eval_groups(cfg_snapshot["reporting"])  # the eval groups the study has in play (frozen)
-    pending = _pending(dpath_test, combos, seeds, groups)
+    regimes = eval_regimes(cfg_snapshot["reporting"])  # the eval regimes the study has in play (frozen)
+    pending = _pending(dpath_test, combos, seeds, regimes)
 
     # fail fast, before any GPU work: every still-unscored trial needs its trainval model on disk -- a
     # missing one means the trainval phase is incomplete (relaunch the study to finish it)
@@ -176,7 +176,7 @@ def _prepare(camp_name, study_name):
             chkpt_stop=chkpt_stop,
         )
         cfgs[(dataset, arm, coord)] = get_config_train(cfg_dict=cfg_dict)
-    return dpath_trainval, dpath_test, cfg_snapshot, metadata, combos, seeds, groups, pending, cfgs
+    return dpath_trainval, dpath_test, cfg_snapshot, metadata, combos, seeds, regimes, pending, cfgs
 
 def _test_study(camp_name, study_name, prepared, device):
     """Score one study's pending trainval models on the test partitions (module docstring; COLLECTIVE -- every rank
@@ -184,7 +184,7 @@ def _test_study(camp_name, study_name, prepared, device):
     from models import VLMWrapper  # local: models pulls open_clip/transformers, too heavy for module import
     from utils.loss import configure_phylo_targs  # local: utils.loss pulls torch/biopython (same reason)
 
-    dpath_trainval, dpath_test, cfg_snapshot, metadata, combos, seeds, groups, pending, cfgs = prepared
+    dpath_trainval, dpath_test, cfg_snapshot, metadata, combos, seeds, regimes, pending, cfgs = prepared
     _seed_test_tree(dpath_test, dpath_trainval, metadata, combos)
 
     n_evals = sum(len(combo_seeds) for combo_seeds in pending.values())
@@ -229,7 +229,7 @@ def _test_study(camp_name, study_name, prepared, device):
                                 1 << cfg.hw.eval["tsne-chunk-log2"])
             _save_test_scores(dpath_sel, eval_metrics)  # last: a scored trial's viz cache is complete
             if dist.get_rank() == 0:
-                score = float(eval_metrics["scores"]["native"]["comp"]["map"]["all"])
+                score = float(eval_metrics["scores"]["native"]["comp"]["map"]["global"])
                 print(f"[{idx_eval}/{n_evals}] {dataset}/{arm}/{coord}/{seed} (chkpt {cfg.chkpt_stop}): "
                       f"native comp mAP {score:.4f} ({time_eval:.0f}s)", flush=True)
 
@@ -239,9 +239,9 @@ def _render_study(prepared):
     its arms' best_coord/ mirrors: `prepared` is the study's _prepare. Rank 0 alone and long (the UMAP fits + stills),
     so main runs it once every study's evals are done: a rank left waiting in the next study's collective eval
     while rank 0 draws would be aborted by the process group's timeout."""
-    _, dpath_test, cfg_snapshot, metadata, combos, seeds, groups, _, _ = prepared
+    _, dpath_test, cfg_snapshot, metadata, combos, seeds, regimes, _, _ = prepared
     ArtifactManager.dpath_phase = dpath_test
-    update_test_stats(groups, get_config_stats())
+    update_test_stats(regimes, get_config_stats())
     # the viz render reads the study's frozen manifold_viz.yaml, as the study's render worker does
     # (tools.regen_manifold_viz's snapshot mode)
     _render_manifold_viz(dpath_test, combos, seeds, cfg_snapshot["manifold_viz"])

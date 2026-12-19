@@ -6,7 +6,7 @@ dev: false  # {true, false}
 
 kill-thresh: null  # {null, (0.0, 1.0)}; Fraction of the training run at which a trial that has not improved on its
 # base model is killed: at the train-time eval nearest that fraction, rounded up (ceil(kill-thresh * general.n-chkpts)), if no
-# eval so far has beaten the base eval's Composite-All Native mAP, the trial ends there and counts as complete --
+# eval so far has beaten the base eval's Native Global mAP, the trial ends there and counts as complete --
 # scored at its own best checkpoint and shaded yellow in the stats tables (see README); (null) Never kill
 
 del-base-eval-cache: campaign  # {null, campaign, trial}; (campaign) Delete base_eval_cache/ once, when the campaign

@@ -14,7 +14,7 @@
 # - A live param may read differently from one trial of a coord to the next (the coord's config.json keeps the
 #   first trial's value, and is not held to it), and under a trial that is resumed: list only what a campaign's
 #   results don't depend on.
-# - config/harness/aliases.yaml's own live entries (config.file, eval-groups) are not this list's: see there.
+# - config/harness/aliases.yaml's own live entries (config.file, eval-regimes) are not this list's: see there.
 
 live:
   - operational.allow-commit-change

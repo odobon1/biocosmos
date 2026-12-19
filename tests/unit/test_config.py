@@ -223,9 +223,9 @@ def test_train_config_rejects_unknown_plot_every(monkeypatch: pytest.MonkeyPatch
         TrainConfig(**field_kwargs(cfg_dict))
 
 
-def test_train_config_rejects_unknown_eval_group_toggle(monkeypatch: pytest.MonkeyPatch) -> None:
-    # native carries no toggle (it is always in play) and a typo'd group would otherwise silently
-    # drop that group from every artifact of the study
+def test_train_config_rejects_unknown_eval_regime_toggle(monkeypatch: pytest.MonkeyPatch) -> None:
+    # native carries no toggle (it is always in play) and a typo'd regime would otherwise silently
+    # drop that regime from every artifact of the study
     patch_hw(monkeypatch)
 
     cfg_dict = make_train_config_dummy()
@@ -234,22 +234,22 @@ def test_train_config_rejects_unknown_eval_group_toggle(monkeypatch: pytest.Monk
         TrainConfig(**field_kwargs(cfg_dict))
 
 
-def test_eval_groups_is_native_plus_the_toggles_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    # keys in EVAL_GROUPS order regardless of the yaml's; names from aliases.yaml's eval-groups,
+def test_eval_regimes_is_native_plus_the_toggles_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    # keys in EVAL_REGIMES order regardless of the yaml's; names from aliases.yaml's eval-regimes,
     # anything unlisted verbatim
     patch_hw(monkeypatch)
-    monkeypatch.setattr(config, "CFG_EVAL_GROUP_ALIASES", {"native": "Standard", "joint-macro": "GZSL"})
+    monkeypatch.setattr(config, "CFG_EVAL_REGIME_ALIASES", {"native": "Standard", "joint-macro": "GZSL"})
 
     cfg = TrainConfig(**field_kwargs(make_train_config_dummy()))
-    assert config.eval_groups(cfg.reporting) == {"native": "Standard", "joint-macro": "GZSL"}
+    assert config.eval_regimes(cfg.reporting) == {"native": "Standard", "joint-macro": "GZSL"}
 
     cfg.reporting["eval"] = {"joint-macro": False, "joint": True, "native-macro": True}
-    assert config.eval_groups(cfg.reporting) == {"native": "Standard", "native-macro": "native-macro", "joint": "joint"}
+    assert config.eval_regimes(cfg.reporting) == {"native": "Standard", "native-macro": "native-macro", "joint": "joint"}
 
 
-def test_group_path_puts_native_plain_and_the_rest_under_secondary(tmp_path) -> None:
-    assert config.group_path(tmp_path, "native", "metrics", ".json") == tmp_path / "metrics.json"
-    assert config.group_path(tmp_path, "joint-macro", "metrics", ".json") == tmp_path / "secondary" / "metrics_joint-macro.json"
+def test_regime_path_puts_native_plain_and_the_rest_under_secondary(tmp_path) -> None:
+    assert config.regime_path(tmp_path, "native", "metrics", ".json") == tmp_path / "metrics.json"
+    assert config.regime_path(tmp_path, "joint-macro", "metrics", ".json") == tmp_path / "secondary" / "metrics_joint-macro.json"
 
 
 def test_train_config_rejects_unknown_del_base_eval_cache(monkeypatch: pytest.MonkeyPatch) -> None:

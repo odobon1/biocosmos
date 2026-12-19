@@ -3,7 +3,7 @@ import json
 import pytest
 
 import test as test_script
-from utils.config import group_path
+from utils.config import regime_path
 
 
 def _write_trainval(dpath_trainval, metadata) -> None:
@@ -54,20 +54,20 @@ def test_study_names_are_the_campaigns_studies_with_a_trainval_phase(tmp_path, m
 
 
 def test_pending_skips_fully_scored_trials(tmp_path) -> None:
-    # a trial is scored once ALL its per-group score files are on disk; a partial write (crash
+    # a trial is scored once ALL its per-regime score files are on disk; a partial write (crash
     # mid-save) leaves it pending, so a relaunch re-runs it
     dpath_test = tmp_path / "test"
     combos = [("cub", "a1", "c1")]
-    groups = {"native": "Standard", "joint-macro": "GZSL"}
+    regimes = {"native": "Standard", "joint-macro": "GZSL"}
     dpath_trials = test_script._dpath_coord(dpath_test, "cub", "a1", "c1") / "_trial"
-    for group_key in groups:  # seed 42 (trial 1): fully scored
-        fpath = group_path(dpath_trials / "1" / "eval" / "sel", group_key, "scores", ".json")
+    for regime_key in regimes:  # seed 42 (trial 1): fully scored
+        fpath = regime_path(dpath_trials / "1" / "eval" / "sel", regime_key, "scores", ".json")
         fpath.parent.mkdir(parents=True, exist_ok=True)
         fpath.write_text("{}")
     (dpath_trials / "2" / "eval" / "sel").mkdir(parents=True)  # seed 43 (trial 2): partially scored
     (dpath_trials / "2" / "eval" / "sel" / "scores.json").write_text("{}")
 
-    pending = test_script._pending(dpath_test, combos, [42, 43, 44], groups)
+    pending = test_script._pending(dpath_test, combos, [42, 43, 44], regimes)
 
     assert pending == {("cub", "a1", "c1"): [43, 44]}
 

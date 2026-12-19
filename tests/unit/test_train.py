@@ -347,10 +347,10 @@ def test_update_eval_appends_none_leaves_for_a_partition_without_a_loss_chunk(tm
     # crash on it) so the eval curves stay index-aligned, while a partition with chunks nests its stats' series
     data = TrialData(tmp_path)
     stats = lambda mean: {"sim_mean": mean, "sim_hist": [0.5, 0.5], "sim_margin": [0.1]}
-    data.eval_metrics = {"scores": {"comp": {"map": {"all": 0.5}}}, "loss_raw": {"id": 0.7, "ood": None},
+    data.eval_metrics = {"scores": {"comp": {"map": {"global": 0.5}}}, "loss_raw": {"id": 0.7, "ood": None},
                          "sim_targ": {"id": stats(0.09), "ood": None, "comb": stats(0.09)}}
     data.update_eval(0)
-    data.eval_metrics = {"scores": {"comp": {"map": {"all": 0.6}}}, "loss_raw": {"id": 0.6, "ood": None},
+    data.eval_metrics = {"scores": {"comp": {"map": {"global": 0.6}}}, "loss_raw": {"id": 0.6, "ood": None},
                          "sim_targ": {"id": stats(0.11), "ood": None, "comb": stats(0.11)}}
     data.update_eval(1000)
 
@@ -360,7 +360,7 @@ def test_update_eval_appends_none_leaves_for_a_partition_without_a_loss_chunk(tm
     assert data.data_eval["sim_targ"]["ood"] == [None, None]
 
 
-def _cfg_eval_groups(**toggles):
+def _cfg_eval_regimes(**toggles):
     """A stub config carrying just reporting.eval -- what load_base_eval_cache reads off it."""
     eval_cfg = {"native-macro": False, "joint": False, "joint-macro": False, **toggles}
     return SimpleNamespace(reporting={"eval": eval_cfg})
@@ -372,9 +372,9 @@ def test_load_base_eval_cache_misses_when_entry_lacks_needed_pieces(tmp_path, mo
     # entry) rather than hit the missing piece downstream in _write_base_eval; leaner trials
     # still reuse the entry
     fpath = tmp_path / "combo.pkl"
-    cfg = _cfg_eval_groups()
+    cfg = _cfg_eval_regimes()
     monkeypatch.setattr(ArtifactManager, "base_eval_cache_fpath", lambda cfg: fpath)
-    entry = {"metrics": {"scores": {"native": {"comp": {"map": {"all": "0.50"}}}}}, "projections": None, "embs": None}
+    entry = {"metrics": {"scores": {"native": {"comp": {"map": {"global": "0.50"}}}}}, "projections": None, "embs": None}
 
     assert ArtifactManager.load_base_eval_cache(cfg, require_projections=False, require_embs=False) is None  # no file for this combo
 
@@ -392,18 +392,18 @@ def test_load_base_eval_cache_misses_when_entry_lacks_needed_pieces(tmp_path, mo
     assert ArtifactManager.load_base_eval_cache(cfg, require_projections=True, require_embs=True) == entry_embs
 
 
-def test_load_base_eval_cache_misses_when_entry_lacks_an_eval_group_in_play(tmp_path, monkeypatch) -> None:
-    # an entry written by a study with fewer eval groups in play carries only those groups' scores;
-    # a study needing more must recompute rather than KeyError on the missing group downstream, while
+def test_load_base_eval_cache_misses_when_entry_lacks_an_eval_regime_in_play(tmp_path, monkeypatch) -> None:
+    # an entry written by a study with fewer eval regimes in play carries only those regimes' scores;
+    # a study needing more must recompute rather than KeyError on the missing regime downstream, while
     # the leaner study still reuses the richer entry
     fpath = tmp_path / "combo.pkl"
     monkeypatch.setattr(ArtifactManager, "base_eval_cache_fpath", lambda cfg: fpath)
-    scores = {"native": {"comp": {"map": {"all": "0.50"}}}, "joint-macro": {"comp": {"map": {"all": "0.40"}}}}
+    scores = {"native": {"comp": {"map": {"global": "0.50"}}}, "joint-macro": {"comp": {"map": {"global": "0.40"}}}}
     entry = {"metrics": {"scores": scores}, "projections": None, "embs": None}
     save_pickle(entry, fpath)
 
-    cfg_lean = _cfg_eval_groups(joint_macro=True)
-    cfg_rich = _cfg_eval_groups(joint_macro=True, joint=True)
+    cfg_lean = _cfg_eval_regimes(joint_macro=True)
+    cfg_rich = _cfg_eval_regimes(joint_macro=True, joint=True)
 
     assert ArtifactManager.load_base_eval_cache(cfg_lean, require_projections=False, require_embs=False) == entry
     assert ArtifactManager.load_base_eval_cache(cfg_rich, require_projections=False, require_embs=False) is None
@@ -419,7 +419,7 @@ def test_save_base_eval_cache_writes_per_combo_file(tmp_path, monkeypatch) -> No
     dpath_base = tmp_path / "trial" / "eval" / "all" / "0" / "viz" / "cache"
     dpath_base.mkdir(parents=True)
     np.savez(dpath_base / "projections.npz", pca_id=np.arange(3))
-    eval_metrics = {"scores": {"comp": {"map": {"all": 0.5}}}, "loss_raw": {"id": 0.7, "ood": None},
+    eval_metrics = {"scores": {"comp": {"map": {"global": 0.5}}}, "loss_raw": {"id": 0.7, "ood": None},
                     "sim_targ": {"id": {"sim_mean": 0.1}, "ood": None, "comb": {"sim_mean": 0.1}}}
     loss_inputs = {"id": {"embs_img": torch.zeros(2, 3), "embs_txt": torch.ones(2, 3), "class_encs": torch.tensor([0, 1]),
                           "targ_data": [{"cid": "a"}, {"cid": "b"}]}}
@@ -427,7 +427,7 @@ def test_save_base_eval_cache_writes_per_combo_file(tmp_path, monkeypatch) -> No
     ArtifactManager.save_base_eval_cache(None, eval_metrics, loss_inputs)
 
     entry = load_pickle(dpath_cache / "combo.pkl")
-    assert entry["metrics"] == {"scores": {"comp": {"map": {"all": "0.5000"}}}}  # loss_raw / sim_targ stripped
+    assert entry["metrics"] == {"scores": {"comp": {"map": {"global": "0.5000"}}}}  # loss_raw / sim_targ stripped
     assert list(entry["loss_inputs"]) == ["id"] and entry["loss_inputs"]["id"]["targ_data"] == [{"cid": "a"}, {"cid": "b"}]
     assert torch.equal(entry["loss_inputs"]["id"]["embs_txt"], torch.ones(2, 3))  # the loss inputs, as given
     assert list(entry["projections"]) == ["pca_id"]

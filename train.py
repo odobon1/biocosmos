@@ -19,7 +19,7 @@ from utils.log import PrintLog
 from utils.timing import RunningMean, Timer, TimeTracker
 from utils.text import get_text_template
 from models import VLMWrapper
-from utils.config import eval_groups, get_config_stats, load_learning_curves_config_dict
+from utils.config import eval_regimes, get_config_stats, load_learning_curves_config_dict
 from utils.data import spawn_dataloader, spawn_partition_data
 from utils.loss import configure_phylo_targs, Criterion, sep_logit_scalars, sim_grad_entropies_actual
 from utils.eval import EvaluationPipeline
@@ -312,13 +312,13 @@ class TrainPipeline:
 
     def _kill_verdict(self, eval_metrics):
         """Whether the trial is killed at this train-time eval (kill-thresh): no eval so far, this one
-        included, has beaten the base eval's Composite-All Native mAP. Rank 0 decides from its TrialData eval
+        included, has beaten the base eval's Native Global mAP. Rank 0 decides from its TrialData eval
         history (the base eval first, then every recorded train-time eval; restored across resumes) and the
         verdict is broadcast so every rank leaves the loop together."""
         verdict = [None]
         if dist.get_rank() == 0:
-            history = self.data.data["eval"]["scores"]["native"]["comp"]["map"]["all"]
-            verdict[0] = max([*history[1:], eval_metrics["scores"]["native"]["comp"]["map"]["all"]]) <= history[0]
+            history = self.data.data["eval"]["scores"]["native"]["comp"]["map"]["global"]
+            verdict[0] = max([*history[1:], eval_metrics["scores"]["native"]["comp"]["map"]["global"]]) <= history[0]
         dist.broadcast_object_list(verdict, src=0)
         return verdict[0]
 
@@ -418,7 +418,7 @@ class TrainPipeline:
     @rank0
     def _write_base_eval(self, entry, eval_metrics):
         # materialize the base-eval cache entry into eval/all/0/ so base is a uniform member of the
-        # eval sequence the render pass sweeps. The per-group metrics files always (every trial records
+        # eval sequence the render pass sweeps. The per-regime metrics files always (every trial records
         # its base eval, written from eval_metrics as eval 0 so base carries the shared fields too);
         # projections + embs only for viz trials -- a non-viz trial computes none of its own projections,
         # so it mustn't inherit the cache's base projections either, and its cache hit is gated on the
@@ -466,7 +466,7 @@ class TrainPipeline:
         PrintLog.eval(
             self.data.eval_metrics,
             self.eval_pipe,
-            eval_groups(self.cfg.reporting),
+            eval_regimes(self.cfg.reporting),
             header=header,
             banner_suffix=f"[{self.cfg.idx_trial}/{self.cfg.n_trials_total}] ({self.cfg.campaign}/{self.cfg.study}/{self.cfg.phase}/{self.cfg.dataset}/{self.cfg.arm}/{self.cfg.coord}/{self.cfg.idx_seed + 1})",
             n_examps_seen=self.n_examps_seen,
@@ -504,7 +504,7 @@ class TrainPipeline:
         ArtifactManager.save_trial_state(self.data, self._chkpt_gen)
         if not stop and (final or self.cfg.reporting["plot-every"] == "chkpt"):
             plot_metrics(self.data, ArtifactManager.dpath_trial, self.eval_pipe.nshot_bucket_names if self.eval_enabled else [], self.cfg.examps_per_epoch,
-                         self.cfg.reporting["learning-curves"]["hpsm"], eval_groups(self.cfg.reporting),
+                         self.cfg.reporting["learning-curves"]["hpsm"], eval_regimes(self.cfg.reporting),
                          load_learning_curves_config_dict()["dpi"])
 
     @rank0
@@ -865,7 +865,7 @@ def _deliver_base_model(cfg, modelw, mem):
     ArtifactManager.save_metadata_trial(data, 0, TimeTracker(), 0, cfg.general["n-epochs"], cfg.general["n-chkpts"], 0, mem, False, init_flag=True,
                                         base_selected=True)
     plot_metrics(data, ArtifactManager.dpath_trial, [], cfg.examps_per_epoch,
-                 cfg.reporting["learning-curves"]["hpsm"], eval_groups(cfg.reporting), load_learning_curves_config_dict()["dpi"])
+                 cfg.reporting["learning-curves"]["hpsm"], eval_regimes(cfg.reporting), load_learning_curves_config_dict()["dpi"])
 
 def _stamp(msg):
     """Rank-tagged, flushed startup breadcrumb. Trial startup has hung with ranks stuck at different steps
@@ -940,19 +940,19 @@ def run_training(cfg):
         ArtifactManager.save_model(train_pipe.modelw)
     else:
         cfg_stats = get_config_stats()  # stats.yaml is render-time only: read live, not frozen into the study
-        groups = eval_groups(cfg.reporting)  # the eval groups the study has in play (frozen)
+        regimes = eval_regimes(cfg.reporting)  # the eval regimes the study has in play (frozen)
         # one trial's aggregation at a time, phase-wide (the updates are rank 0's alone, and so is the lock)
         with report_lock(ArtifactManager.dpath_phase) if dist.get_rank() == 0 else nullcontext():
             # reselects this coord/dataset's checkpoint over ALL its completed trials (this one included) and
             # rewrites their eval/sel/, so the aggregates below see the current selection
-            update_chkpt_selection(groups, cfg_stats)
-            update_metric_stats(groups, cfg_stats)
+            update_chkpt_selection(regimes, cfg_stats)
+            update_metric_stats(regimes, cfg_stats)
             # this trial's arm's (arm_summary) and dataset's (dataset_summary) pngs refresh at every trial completion,
             # over whatever trials are in -- mid-sweep their rows carry different trial counts, each row naming its
             # own; the phase workbooks (phase_summary) alone wait for the seed to complete across the whole matrix
-            update_arm_metrics(cfg.dataset, cfg.arm, groups, cfg_stats)
-            update_dataset_metrics(cfg.dataset, groups, cfg_stats)
+            update_arm_metrics(cfg.dataset, cfg.arm, regimes, cfg_stats)
+            update_dataset_metrics(cfg.dataset, regimes, cfg_stats)
             if seed_sweep_complete(cfg.idx_seed + 1):
-                update_phase_metrics(groups, cfg_stats)
+                update_phase_metrics(regimes, cfg_stats)
 
     cleanup_ddp()

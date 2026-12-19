@@ -11,17 +11,17 @@ from utils.data import spawn_dataloader, spawn_partition_data, spawn_partition_i
 from utils.head import compute_sim
 from utils.utils import load_split
 from utils.timing import Timer
-from utils.config import TrainConfig, eval_groups
+from utils.config import TrainConfig, eval_regimes
 
 import pdb
 
 
 RETRIEVAL_MODALITIES = ("i2t", "i2i", "t2i")
 
-# eval group key -> (the gallery its scores are retrieved against, the rollup over that gallery's
-# classes). Which of them a trial scores is reporting.yaml's `eval` (utils.config.eval_groups); a
-# gallery whose groups are all off is never even computed.
-EVAL_GROUP_SPECS = {
+# eval regime key -> (the gallery its scores are retrieved against, the rollup over that gallery's
+# classes). Which of them a trial scores is reporting.yaml's `eval` (utils.config.eval_regimes); a
+# gallery whose regimes are all off is never even computed.
+EVAL_REGIME_SPECS = {
     "native": ("native", "standard"),
     "native-macro": ("native", "macro"),
     "joint": ("joint", "standard"),
@@ -695,9 +695,9 @@ class EvaluationPipeline:
 
         self.header_tag = header_tag
 
-        # the groups this trial scores, and the galleries they need (reporting.yaml's `eval`)
-        self.eval_groups = list(eval_groups(config.reporting))
-        self.galleries = {EVAL_GROUP_SPECS[group_key][0] for group_key in self.eval_groups}
+        # the regimes this trial scores, and the galleries they need (reporting.yaml's `eval`)
+        self.eval_regimes = list(eval_regimes(config.reporting))
+        self.galleries = {EVAL_REGIME_SPECS[regime_key][0] for regime_key in self.eval_regimes}
 
         self.split = load_split(config.dataset, config.split["split"])
         self.nshot_bucket_names = list(self.split.nshot["names"])
@@ -749,11 +749,11 @@ class EvaluationPipeline:
         timer.start()
 
         eval_metrics: Dict[str, Any] = {
-            "scores": {group_key: {} for group_key in self.eval_groups},
+            "scores": {regime_key: {} for regime_key in self.eval_regimes},
         }
         accum = {
-            group_key: {"all": [], "i2t": [], "i2i": [], "t2i": [], "acc_i2t": []}
-            for group_key in self.eval_groups
+            regime_key: {"all": [], "i2t": [], "i2i": [], "t2i": [], "acc_i2t": []}
+            for regime_key in self.eval_regimes
         }
         eval_bundles: Dict[str, Dict[str, Any]] = {}
         loss_inputs: Dict[str, Optional[Dict[str, Any]]] = {}
@@ -768,7 +768,7 @@ class EvaluationPipeline:
             eval_metrics["loss_raw"] = {partition: None for partition in self.partitions}
             eval_metrics["sim_targ"] = {partition: None for partition in (*self.partitions, "comb")}
 
-        # the joint gallery is built (and retrieved against) only when a group in play reads it
+        # the joint gallery is built (and retrieved against) only when a regime in play reads it
         if "joint" in self.galleries:
             jointgall_embs_img = torch.cat(
                 [eval_bundles[partition]["embs_img"] for partition in self.partitions],
@@ -830,22 +830,22 @@ class EvaluationPipeline:
                     nshot_bucket_names=pipe.nshot_bucket_names,
                 )
 
-            for group_key in self.eval_groups:
-                gallery, grp = EVAL_GROUP_SPECS[group_key]
+            for regime_key in self.eval_regimes:
+                gallery, grp = EVAL_REGIME_SPECS[regime_key]
                 scores = scores_gallery[gallery]
-                a = accum[group_key]
+                a = accum[regime_key]
                 a["all"].append(harmonic_mean([scores[grp]["map"][m] for m in RETRIEVAL_MODALITIES]))
                 a["i2t"].append(scores[grp]["map"]["i2t"])
                 a["i2i"].append(scores[grp]["map"]["i2i"])
                 a["t2i"].append(scores[grp]["map"]["t2i"])
                 a["acc_i2t"].append(scores[grp]["acc"]["i2t"])
-                eval_metrics["scores"][group_key][partition] = scores[grp]
+                eval_metrics["scores"][regime_key][partition] = scores[grp]
 
-        for group_key, a in accum.items():
-            eval_metrics["scores"][group_key]["comp"] = {
+        for regime_key, a in accum.items():
+            eval_metrics["scores"][regime_key]["comp"] = {
                 "acc": {"i2t": harmonic_mean(a["acc_i2t"])},
                 "map": {
-                    "all": harmonic_mean(a["all"]),
+                    "global": harmonic_mean(a["all"]),
                     **dict(zip(self.partitions, a["all"])),
                     "i2t": harmonic_mean(a["i2t"]),
                     "i2i": harmonic_mean(a["i2i"]),

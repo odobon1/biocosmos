@@ -5,16 +5,16 @@ Regenerate the stats artifacts of every launched study of a campaign (artifacts/
 per study, phase by phase (screen/, and refine/ when it exists), from its completed
 trials -- no train/eval rerun. Reselects, per run (dataset, arm, coord) of the phase's matrix, the checkpoint its
 trials are scored at (argmax of the across-trial mean Native curve) and rewrites every completed trial's
-eval/sel/ ({scores,secondary/scores_GROUP}.json + viz/) to that checkpoint and its
+eval/sel/ ({scores,secondary/scores_REGIME}.json + viz/) to that checkpoint and its
 eval/best/ to its own best, plus
 _dataset/DATASET/_arm/ARM/_coord/COORD/coord_summary/{scores_agg.json, scores_trials.json, chkpt_means.pkl,
-chkpt_means.png} (+ secondary/{scores_agg,scores_trials,chkpt_means}_GROUP.*) and coord_metadata.json's sel_chkpt, and re-renders every
+chkpt_means.png} (+ secondary/{scores_agg,scores_trials,chkpt_means}_REGIME.*) and coord_metadata.json's sel_chkpt, and re-renders every
 cross-coord level: _dataset/DATASET/_arm/ARM/arm_summary/performance/
-({scores,convergence}.png + secondary/{scores,convergence}_GROUP.png; in screen/, a scores-hpo2d_VAR1_VAR2.png
+({scores,convergence}.png + secondary/{scores,convergence}_REGIME.png; in screen/, a scores-hpo2d_VAR1_VAR2.png
 per pair of swept hpo-coords variables too) and
-_dataset/DATASET/dataset_summary/performance/ ({scores,convergence}.png + secondary/{scores,convergence}_GROUP.png) and
-phase_summary/{armcoords,arms}/CAMP_STUDY_PHASE-<kind>.xlsx (+ secondary/CAMP_STUDY_PHASE-<kind>_GROUP.xlsx; arms/ only in refine/).
-(Native, the primary eval group, takes the plain name; every other group sits under secondary/.) Each
+_dataset/DATASET/dataset_summary/performance/ ({scores,convergence}.png + secondary/{scores,convergence}_REGIME.png) and
+phase_summary/{armcoords,arms}/CAMP_STUDY_PHASE-<kind>.xlsx (+ secondary/CAMP_STUDY_PHASE-<kind>_REGIME.xlsx; arms/ only in refine/).
+(Native, the primary eval regime, takes the plain name; every other regime sits under secondary/.) Each
 arm's _arm/ARM/arm_summary/coord_strips/ (its coords' logit-scale and pair-entropy panels stacked), its
 arm_summary/{scale,logscale}/{trials/TRIAL_IDX,agg}/convergence.png (the coords' logit scales overlaid, coloured by lr.init; a
 lr.init x loss.logits.scalars.scale.init sweep only) and, when the arm is
@@ -31,7 +31,7 @@ import sys
 
 from tqdm import tqdm
 
-from utils.config import eval_groups, get_config_stats, load_snapshot
+from utils.config import eval_regimes, get_config_stats, load_snapshot
 from utils.report import (
     update_metric_stats,
     update_chkpt_selection,
@@ -45,10 +45,10 @@ from utils.paths import paths
 
 
 def regen_study(camp_name, study_name, cfg_stats):
-    # the eval groups the study has in play, off its frozen snapshot -- the set its trials actually
-    # scored, so the live reporting.yaml having moved on can't ask for a group that was never written
+    # the eval regimes the study has in play, off its frozen snapshot -- the set its trials actually
+    # scored, so the live reporting.yaml having moved on can't ask for a regime that was never written
     dpath_study = paths["artifacts"] / camp_name / "_study" / study_name
-    groups = eval_groups(load_snapshot(dpath_study / "study_baseline_config.json")["reporting"])
+    regimes = eval_regimes(load_snapshot(dpath_study / "study_baseline_config.json")["reporting"])
     for phase in ("screen", "refine"):  # the trainval phase runs no evals: nothing to select, aggregate or render
         ArtifactManager.dpath_phase = dpath_study / "_phase" / phase
         if not ArtifactManager.dpath_phase.exists():  # no refine phase: n-trials-refine null, or not reached yet
@@ -64,12 +64,12 @@ def regen_study(camp_name, study_name, cfg_stats):
                         ArtifactManager.dpath_coord = (ArtifactManager.dpath_phase / "_dataset" / dataset / "_arm" / arm
                                                        / "_coord" / coord)
                         if ArtifactManager.dpath_coord.exists():
-                            update_chkpt_selection(groups, cfg_stats)
-                            update_metric_stats(groups, cfg_stats)
+                            update_chkpt_selection(regimes, cfg_stats)
+                            update_metric_stats(regimes, cfg_stats)
                         pbar.update(1)
-                    update_arm_metrics(dataset, arm, groups, cfg_stats)
-                update_dataset_metrics(dataset, groups, cfg_stats)
-        update_phase_metrics(groups, cfg_stats)
+                    update_arm_metrics(dataset, arm, regimes, cfg_stats)
+                update_dataset_metrics(dataset, regimes, cfg_stats)
+        update_phase_metrics(regimes, cfg_stats)
 
 def _study_names(camp_name):
     """The campaign's launched studies -- those with an artifacts dir, artifacts/CAMP/_study/STUDY/ -- in name order."""

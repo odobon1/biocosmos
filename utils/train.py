@@ -21,7 +21,7 @@ from utils.utils import (
 from utils import chkpt
 from utils.paths import paths
 from utils.timing import TimeTracker, Timer
-from utils.config import cls_imb_on, eval_groups, group_path, targ_dependent_loss, without_live, yaml_keys
+from utils.config import cls_imb_on, eval_regimes, regime_path, targ_dependent_loss, without_live, yaml_keys
 from utils.ddp import rank0
 from utils.hardware import get_gpus, with_gpus
 
@@ -303,10 +303,10 @@ def dpath_eval_seq(dpath_trial):
     (0 = the base eval, then 1..n_chkpts); the selection copies sit beside it, in TRIAL_IDX/eval/{sel,best}/."""
     return dpath_trial / "eval" / "all"
 
-def fpath_eval_scores(dpath_eval, group_key):
-    """An eval dir's score file for eval group `group_key`: scores.json for native,
-    secondary/scores_GROUP.json for the rest (utils.config.group_path)."""
-    return group_path(dpath_eval, group_key, "scores", ".json")
+def fpath_eval_scores(dpath_eval, regime_key):
+    """An eval dir's score file for eval regime `regime_key`: scores.json for native,
+    secondary/scores_REGIME.json for the rest (utils.config.regime_path)."""
+    return regime_path(dpath_eval, regime_key, "scores", ".json")
 
 def dpath_viz_cache(dpath_eval):
     """An eval dir's manifold-viz cache (embs.npz, projections.npz, orient_ref.pkl): viz/cache/."""
@@ -735,12 +735,12 @@ class ArtifactManager:
     @staticmethod
     @rank0
     def save_eval_data(dpath_model, eval_metrics):
-        # one score file per eval group (fpath_eval_scores), holding just that group's scores subtree
+        # one score file per eval regime (fpath_eval_scores), holding just that regime's scores subtree
         # ({partition: ..., 'comp': ...}); loss_raw/sim_targ live only in data_trial.pkl
-        for group_key, scores_grp in format_scores(eval_metrics["scores"]).items():
-            fpath = fpath_eval_scores(dpath_model, group_key)
+        for regime_key, scores_regime in format_scores(eval_metrics["scores"]).items():
+            fpath = fpath_eval_scores(dpath_model, regime_key)
             fpath.parent.mkdir(parents=True, exist_ok=True)
-            save_json(scores_grp, fpath)
+            save_json(scores_regime, fpath)
 
     @staticmethod
     def base_eval_cache_fpath(cfg_train):
@@ -781,7 +781,7 @@ class ArtifactManager:
         # @rank0: a concurrent same-combo study can create/replace this combo's file at any
         # moment, so independent per-rank reads could disagree on hit/miss; rank 0 alone reads and
         # the caller broadcasts the decision. Entries carry only what the caching trial computed
-        # (the eval groups its reporting.yaml had in play; projections + embs for viz trials): a
+        # (the eval regimes its reporting.yaml had in play; projections + embs for viz trials): a
         # trial must read an entry missing a piece it needs as a miss (recompute, overwriting the
         # entry with the richer version) rather than trip _write_base_eval on the missing piece
         # downstream. Leaner entries stay valid hits for trials that don't need the missing pieces.
@@ -789,7 +789,7 @@ class ArtifactManager:
         if not fpath.exists():
             return None
         entry = load_pickle(fpath)
-        if not eval_groups(cfg_train.reporting).keys() <= entry["metrics"]["scores"].keys():
+        if not eval_regimes(cfg_train.reporting).keys() <= entry["metrics"]["scores"].keys():
             return None
         if require_projections and entry["projections"] is None:
             return None

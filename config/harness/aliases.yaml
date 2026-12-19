@@ -3,7 +3,7 @@
 # arm / coord DIRECTORIES, so a campaign keeps the ones it launched with and its studies' names can never shift.
 # EXCEPTIONS, both read live (once per process at import): `config.file` below, because it maps config files
 # to the cfg keys the CURRENT code injects them under -- it must track the code, not the campaign -- and
-# `eval-groups`, whose aliases are display labels only (no artifact is named from them), so relabelling one
+# `eval-regimes`, whose aliases are display labels only (no artifact is named from them), so relabelling one
 # re-renders an existing campaign's tables, plots and printouts under the new label. (The live params of the other
 # config files are those config/harness/live.yaml lists; nothing of this file can be listed there.)
 
@@ -15,10 +15,10 @@
 # (hardware.mixed-prec == hw.mixed-prec): a leading stem is mapped to its alias at the boundary
 # (utils.config.canonical_key_path), so everything downstream sees the alias.
 #
-# `eval-groups` names the eval groups (reporting.yaml's `eval`) wherever they are reported -- stats table
-# and workbook titles/banners, learning-curve plot titles, the eval printout's section headers. The group
+# `eval-regimes` names the eval regimes (reporting.yaml's `eval`) wherever they are reported -- stats table
+# and workbook titles/banners, learning-curve plot titles, the eval printout's section headers. The regime
 # KEY still places every artifact file (native's plain-named, e.g. scores.json / coord_summary/scores_agg.json;
-# every other group's under secondary/, e.g. secondary/scores_GROUP.json), so an alias can be changed freely.
+# every other regime's under secondary/, e.g. secondary/scores_REGIME.json), so an alias can be changed freely.
 #
 # The rest name arm / coord names built from `ablation-arms` / `hpo-coords` keys/values (an arm's derived name
 # for an unnamed item and its combo-list name components; every coord's name): keys map through `param` and values through
@@ -119,6 +119,6 @@ config:
     false: F
     null: N
 
-eval-groups:
+eval-regimes:
   native: Standard
   joint-macro: GZSL

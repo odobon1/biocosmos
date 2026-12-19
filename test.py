@@ -40,7 +40,7 @@ from utils.eval import EvaluationPipeline
 from utils.hardware import apply_backend_flags
 from utils.manifold_viz import compute_projections
 from utils.report import update_test_best_coord, update_test_stats
-from utils.train import ArtifactManager, dpath_viz_cache, format_scores, viz_plot_dirs
+from utils.train import ArtifactManager, dpath_viz_cache, viz_plot_dirs
 from utils.utils import load_json, save_json, TZ_CENTRAL
 from utils.paths import paths
 from utils.text import get_text_template
@@ -105,8 +105,7 @@ def _save_test_scores(dpath_scores, eval_metrics):
     """The trial's test score files under its eval/sel/, one per eval regime (scores.json for native, secondary/scores_REGIME.json
     for the rest): the regime's scores subtree, the shape report._collect_test_scores reads. All regimes are
     written together, so any one file's presence marks the trial scored."""
-    formatted = format_scores(eval_metrics["scores"])
-    for regime_key, scores_regime in formatted.items():
+    for regime_key, scores_regime in eval_metrics["scores"].items():
         fpath = regime_path(dpath_scores, regime_key, "scores", ".json")
         fpath.parent.mkdir(parents=True, exist_ok=True)
         save_json(scores_regime, fpath)

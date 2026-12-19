@@ -374,7 +374,7 @@ def test_load_base_eval_cache_misses_when_entry_lacks_needed_pieces(tmp_path, mo
     fpath = tmp_path / "combo.pkl"
     cfg = _cfg_eval_regimes()
     monkeypatch.setattr(ArtifactManager, "base_eval_cache_fpath", lambda cfg: fpath)
-    entry = {"metrics": {"scores": {"native": {"comp": {"map": {"global": "0.50"}}}}}, "projections": None, "embs": None}
+    entry = {"metrics": {"scores": {"native": {"comp": {"map": {"global": 0.50}}}}}, "projections": None, "embs": None}
 
     assert ArtifactManager.load_base_eval_cache(cfg, require_projections=False, require_embs=False) is None  # no file for this combo
 
@@ -398,7 +398,7 @@ def test_load_base_eval_cache_misses_when_entry_lacks_an_eval_regime_in_play(tmp
     # the leaner study still reuses the richer entry
     fpath = tmp_path / "combo.pkl"
     monkeypatch.setattr(ArtifactManager, "base_eval_cache_fpath", lambda cfg: fpath)
-    scores = {"native": {"comp": {"map": {"global": "0.50"}}}, "joint-macro": {"comp": {"map": {"global": "0.40"}}}}
+    scores = {"native": {"comp": {"map": {"global": 0.50}}}, "joint-macro": {"comp": {"map": {"global": 0.40}}}}
     entry = {"metrics": {"scores": scores}, "projections": None, "embs": None}
     save_pickle(entry, fpath)
 
@@ -427,7 +427,7 @@ def test_save_base_eval_cache_writes_per_combo_file(tmp_path, monkeypatch) -> No
     ArtifactManager.save_base_eval_cache(None, eval_metrics, loss_inputs)
 
     entry = load_pickle(dpath_cache / "combo.pkl")
-    assert entry["metrics"] == {"scores": {"comp": {"map": {"global": "0.5000"}}}}  # loss_raw / sim_targ stripped
+    assert entry["metrics"] == {"scores": {"comp": {"map": {"global": 0.5}}}}  # loss_raw / sim_targ stripped
     assert list(entry["loss_inputs"]) == ["id"] and entry["loss_inputs"]["id"]["targ_data"] == [{"cid": "a"}, {"cid": "b"}]
     assert torch.equal(entry["loss_inputs"]["id"]["embs_txt"], torch.ones(2, 3))  # the loss inputs, as given
     assert list(entry["projections"]) == ["pca_id"]

@@ -1187,7 +1187,7 @@ class StudyConfig:
     (ablation-arms) x coords (hpo-coords) x datasets, run for n-trials-screen seeds each in the screening phase,
     then each arm's best coord per dataset topped up to n-trials-refine seeds in the refine phase (null: no refine
     phase), then -- with trainval -- each of those picks retrained on the trainval partition up to its
-    refine-selected checkpoint, one run per refine seed (the trainval phase). baseline-overrides is a flat set of
+    refine-selected checkpoint, n-trials-refine runs over the phase's own seeds (the trainval phase). baseline-overrides is a flat set of
     overrides laid over the campaign's baseline config into the study's own, which every trial of the study is
     built from (campaign_runner._load_or_build_study_config) -- nameless: arm / coord names read as if it were
     empty -- listed as hpo-coords is, one override key per entry, but each assigned ONE value; held here as the

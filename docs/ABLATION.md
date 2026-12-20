@@ -2,14 +2,13 @@
 
 This protocol assesses the performance of each method under independently tuned training conditions.
 
-The procedure is performed independently for each dataset.
-Each ablation arm undergoes independent hyperparameter optimization and checkpoint selection using validation performance, followed by retraining on the combined training and validation sets and evaluation on the held-out test sets.
+For each dataset, hyperparameter optimization and checkpoint selection are performed separately for each ablation arm using validation performance, followed by retraining on the combined training and validation sets and evaluation on the held-out test sets.
 
 **Given**\
 • Ablation arms $a \in \mathcal{A}$\
 • Per-arm hyperparameters $p \in \mathcal{P}_a$, each with a set of candidate values $\mathcal{V}_{a,p}$\
 • Per-arm hyperparameter search space $\mathcal{V}_a = \prod_{p \in \mathcal{P}_a} \mathcal{V}_{a,p}$\
-• Disjoint sets of screening and refinement seeds $S_1$ and $S_2$, respectively, with $S_1 \cap S_2 = \varnothing$ and $S = S_1 \cup S_2$ (held constant across ablation arms)\
+• Pairwise disjoint seed sets $S_1$, $S_2$, and $S_3$ for screening, refinement, and trainval, respectively, with $\lvert S_3\rvert = \lvert S_1 \cup S_2\rvert$. All arms share the same three seed sets.\
 • Number of regularly spaced training checkpoints $T$, including the final checkpoint\
 • Set of candidate checkpoint indices $\mathcal{T} = \lbrace 0, \ldots, T \rbrace$, where $t=0$ corresponds to the pretrained base model prior to fine-tuning\
 • Train, validation, and test data $\mathcal{D}^{\text{(train)}}$, $\mathcal{D}^{\text{(val)}} = \lbrace \mathcal{D}^{\text{(val, OOD)}}, \mathcal{D}^{\text{(val, ID)}} \rbrace$, $\mathcal{D}^{\text{(test)}} = \lbrace \mathcal{D}^{\text{(test, OOD)}}, \mathcal{D}^{\text{(test, ID)}} \rbrace$
@@ -44,7 +43,7 @@ For each ablation arm, select the checkpoint that achieves the highest mean vali
 $$
 t_a^* =
 \underset{t \in \mathcal{T}}{\operatorname{argmax}}
-\ \underset{s \in S}{\operatorname{mean}}
+\ \underset{s \in S_1 \cup S_2}{\operatorname{mean}}
 \ M^{\text{(val)}}_{a,\mathbf{v}_a^*,s,t}
 $$
 
@@ -65,10 +64,10 @@ The learning rate schedule retains its original functional form and epoch horizo
 
 **Assumption:** The estimated optimal fraction of the training schedule $\frac{t_a^*}{T}$ transfers from $\mathcal{D}^{\text{(train)}}$ to $\mathcal{D}^{\text{(trainval)}}$.
 
-For each ablation arm $a \in \mathcal{A}$ and seed $s \in S$, the pretrained base model is fine-tuned on $\mathcal{D}^{\text{(trainval)}}$ using the selected hyperparameter configuration $\mathbf{v}_a^*$. Training is truncated at the selected checkpoint index $t_a^*$, and the model $\theta_{a,s}$ is saved. No evaluations are performed during training.
+For each ablation arm $a \in \mathcal{A}$ and seed $s \in S_3$, the pretrained base model is fine-tuned on $\mathcal{D}^{\text{(trainval)}}$ using the selected hyperparameter configuration $\mathbf{v}_a^*$. Training is truncated at the selected checkpoint index $t_a^*$, and the model $\theta_{a,s}$ is saved. No evaluations are performed during training.
 
 ## Test
 
-For each ablation arm $a \in \mathcal{A}$ and seed $s \in S$, the saved model $\theta_{a,s}$ is evaluated on $\mathcal{D}^{\text{(test)}}$ to obtain all evaluation metrics.
+For each ablation arm $a \in \mathcal{A}$ and seed $s \in S_3$, the saved model $\theta_{a,s}$ is evaluated on $\mathcal{D}^{\text{(test)}}$ to obtain all evaluation metrics.
 
-We report the mean ± sample standard deviation of each evaluation metric across seeds for each ablation arm.
+We report the mean ± sample standard deviation of each evaluation metric across seeds $s \in S_3$ for each ablation arm.

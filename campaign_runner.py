@@ -115,7 +115,14 @@ faulthandler.register(signal.SIGUSR2, all_threads=True)
 os.environ.setdefault(ENV_SESSION, uuid.uuid4().hex)
 
 
-SEED0 = 42  # first trial seed; trial seeds are SEED0 .. SEED0 + n_trials - 1
+SEED0 = 4242  # first trial seed of the screening and refine phases; a phase's trial seeds are its first seed .. its first seed + n_trials - 1
+SEED0_TRAINVAL = 42  # first trial seed of the trainval phase, which trains over a seed set of its own
+
+def _seed0(phase: str) -> int:
+    """The first seed of `phase`'s seed sweep. The screening and refine phases share theirs (a refine pick's first
+    trials are its screening trials, copied over: _copy_refine_picks); the trainval phase has its own, which the test
+    tree -- test.py's scores of the trainval models, one trial dir per trainval trial -- is laid out over as well."""
+    return SEED0_TRAINVAL if phase in ("trainval", "test") else SEED0
 
 
 def _relevant_stderr(stderr: str) -> str:
@@ -271,9 +278,9 @@ def _dpath_coord(dpath_phase: Path, dataset: str, arm: str, coord: str) -> Path:
     return dpath_phase / "_dataset" / dataset / "_arm" / arm / "_coord" / coord
 
 def _dpath_trial(dpath_phase: Path, dataset: str, arm: str, coord: str, seed: int) -> Path:
-    """A trial's dir under a phase dir: its coord dir's _trial/TRIAL_IDX, n the seed's 1-based index in the seed sweep
-    (SEED0 -> 1, SEED0 + 1 -> 2, ...)."""
-    return _dpath_coord(dpath_phase, dataset, arm, coord) / "_trial" / str(seed - SEED0 + 1)
+    """A trial's dir under a phase dir: its coord dir's _trial/TRIAL_IDX, n the seed's 1-based index in the phase's
+    seed sweep (its first seed -> 1, the next -> 2, ...) -- the phase being the phase dir's name (_dpath_phase, _seed0)."""
+    return _dpath_coord(dpath_phase, dataset, arm, coord) / "_trial" / str(seed - _seed0(dpath_phase.name) + 1)
 
 def _check_commit(camp_name: str) -> str:
     """The repo's HEAD commit, once a campaign already started has been held to it: a campaign is not resumed under
@@ -634,8 +641,9 @@ def _write_overrides(dpath_coord: Path, arm_payload: dict, coord_payload: dict) 
     with atomic_write(dpath_coord / "overrides.json", "w") as f:  # rewritten at every trial launch of the coord, under its readers
         json.dump({"arm": arm_payload, "coord": coord_payload}, f, indent=2)
 
-def _iter_seeds(n_trials: int) -> list[int]:
-    return list(range(SEED0, SEED0 + n_trials))
+def _iter_seeds(phase: str, n_trials: int) -> list[int]:
+    seed0 = _seed0(phase)
+    return list(range(seed0, seed0 + n_trials))
 
 def _matrix_items(matrix: dict) -> dict[str, list]:
     """The distinct datasets / arms / coords a {dataset: {arm: [coords]}} matrix plans, each in first-seen order."""
@@ -932,7 +940,7 @@ def _render_trial_rel(camp_name: str, study_name: str, phase: str, trial: tuple)
     tools.regen_manifold_viz takes."""
     dataset, arm, coord, seed = trial
     return (f"{camp_name}/_study/{study_name}/_phase/{phase}/_dataset/{dataset}/_arm/{arm}/_coord/{coord}/_trial/"
-            f"{seed - SEED0 + 1}")
+            f"{seed - _seed0(phase) + 1}")
 
 def _spawn_render(camp_name: str, study_name: str, phase: str, trial: tuple) -> subprocess.Popen:
     """Spawn the post-trial manifold-viz render as a detached, CPU-only process so it overlaps the next
@@ -1221,18 +1229,19 @@ def _plan_phase(camp_name: str, study_name: str, phase: str, cfg: StudyConfig, a
     """`phase`'s plan under one read of the study yaml (`cfg`, with its `arms` / `coords` expanded): the screening
     phase plans every coord under every arm on every dataset over n-trials-screen seeds; the refine phase each arm's
     pick per dataset (_refine_picks -- from the screening results, so the screening phase must be complete) over
-    n-trials-refine seeds; the trainval phase the refine matrix again, each pick stopped at its refine-selected checkpoint
-    (_trainval_stops -- from the refine results, so the refine phase must be complete)."""
+    n-trials-refine seeds; the trainval phase the refine matrix again, over as many seeds but its own (_seed0), each
+    pick stopped at its refine-selected checkpoint (_trainval_stops -- from the refine results, so the refine phase
+    must be complete)."""
     datasets = list(cfg.datasets)
     arm_names = [name for name, _ in arms]
     if phase == "screen":
         matrix = {dataset: {arm: [name for name, _ in coords] for arm in arm_names} for dataset in datasets}
-        return _Plan(arms, coords, datasets, _iter_seeds(cfg.n_trials_screen), matrix, None)
+        return _Plan(arms, coords, datasets, _iter_seeds(phase, cfg.n_trials_screen), matrix, None)
     matrix = _refine_picks(camp_name, study_name, datasets, arm_names)
     picked = {coord for arms_ in matrix.values() for coords_ in arms_.values() for coord in coords_}
     coords_refine = [(name, payload) for name, payload in coords if name in picked]
     chkpt_stops = _trainval_stops(camp_name, study_name, matrix) if phase == "trainval" else None
-    return _Plan(arms, coords_refine, datasets, _iter_seeds(cfg.n_trials_refine), matrix, chkpt_stops)
+    return _Plan(arms, coords_refine, datasets, _iter_seeds(phase, cfg.n_trials_refine), matrix, chkpt_stops)
 
 def _plan_phases(camp_name: str, study_name: str, phase: str, cfg: StudyConfig, arms: list,
                  coords: list) -> list[_Plan] | None:
@@ -1659,7 +1668,7 @@ def _study_steps(camp_name: str, study_name: str, render_proc: subprocess.Popen 
     phase under _phase/refine/: each arm's refine pick per dataset -- its current screening best, replacing any earlier pick
     (_refine_picks) -- each pick's screening trials copied over (_copy_refine_picks) and topped up to
     n-trials-refine seeds, so the refine tree reads as if n-trials-refine trials had run for each pick -- then, with
-    `trainval`, the trainval phase under _phase/trainval/: every pick again over the refine seeds, each run on the trainval
+    `trainval`, the trainval phase under _phase/trainval/: every pick again over n-trials-refine seeds of its own (_seed0), each run on the trainval
     partition and stopped at the pick's refine-selected checkpoint (_trainval_stops) with its weights saved there
     (train.py); no evals.
     The yaml is re-read before every trial and at every phase transition (_Study), so it may be edited while the
@@ -1728,9 +1737,10 @@ def _study_steps(camp_name: str, study_name: str, render_proc: subprocess.Popen 
         cfg, _, _ = study.read()
         if not cfg.trainval:
             return "complete", render_proc
-        # trainval: the refine matrix once more, on the trainval partition -- one run per refine seed, each stopped at the
-        # pick's refine-selected checkpoint. The LR schedule keeps its full n_epochs horizon (warmup a fraction of it,
-        # cosine over all of it), so checkpoint k sees the LR it saw in train; only the epochs are longer.
+        # trainval: the refine matrix once more, on the trainval partition -- n-trials-refine runs per pick, over the
+        # phase's own seeds, each stopped at the pick's refine-selected checkpoint. The LR schedule keeps its full
+        # n_epochs horizon (warmup a fraction of it, cosine over all of it), so checkpoint k sees the LR it saw in
+        # train; only the epochs are longer.
         # the render rides into the trainval phase; _reconcile_render settles it at plan application (the
         # trainval entry copies nothing, so only a prune of the render's trial can touch it)
         outcome, render_proc = yield from _phase_steps(camp_name, study_name, "trainval", cfg_snapshot, study, done, render_proc)
@@ -1953,22 +1963,22 @@ def _study_progress(camp_name: str, study_name: str) -> tuple[dict, tuple] | Non
         return sum(_check_trial_completion(_dpath_trial(dpath_phase, dataset, arm, coord, seed))
                    for dataset in datasets for arm in arm_names for coord in picks.get(dataset, {}).get(arm, []) for seed in seeds)
 
-    seeds_screen = _iter_seeds(cfg.n_trials_screen)
+    seeds_screen = _iter_seeds("screen", cfg.n_trials_screen)
     picks = {dataset: {arm: [name for name, _ in coords] for arm in arm_names} for dataset in datasets}
     progress = {"screen": (n_complete("screen", picks, seeds_screen), len(datasets) * len(arm_names) * len(coords) * len(seeds_screen))}
     n_total, n_planned_total = progress["screen"]
     if cfg.n_trials_refine is not None:
-        seeds_refine = _iter_seeds(cfg.n_trials_refine)
         n_picks = len(datasets) * len(arm_names)
         for phase in ["refine"] + (["trainval"] if cfg.trainval else []):
             fpath_meta = _dpath_phase(camp_name, study_name, phase) / "phase_metadata.json"
             picks = load_json(fpath_meta)["matrix"] if fpath_meta.exists() else {}
-            seeds_copied = seeds_refine[:len(seeds_screen)] if phase == "refine" else []
+            seeds = _iter_seeds(phase, cfg.n_trials_refine)
+            seeds_copied = seeds[:len(seeds_screen)] if phase == "refine" else []
             n_copied = n_complete(phase, picks, seeds_copied)
-            n_own = n_complete(phase, picks, seeds_refine[len(seeds_copied):])
-            progress[phase] = (n_copied + n_own, n_picks * len(seeds_refine))
+            n_own = n_complete(phase, picks, seeds[len(seeds_copied):])
+            progress[phase] = (n_copied + n_own, n_picks * len(seeds))
             n_total += n_own
-            n_planned_total += n_picks * (len(seeds_refine) - len(seeds_copied))
+            n_planned_total += n_picks * (len(seeds) - len(seeds_copied))
     return progress, (n_total, n_planned_total)
 
 def _write_manifests(camp_names) -> None:

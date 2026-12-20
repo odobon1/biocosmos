@@ -892,6 +892,31 @@ def test_an_edit_that_adds_screening_work_holds_the_later_phases_until_it_is_in(
     assert not launch.dpath_trial.parents[1].exists() and _matrix("refine") == {"cub": {"sp": ["loss.sim--euc"], "hp": ["loss.sim--geo"]}}
     assert view.stale == {} and view.behind == set()
 
+def test_the_trainval_phase_is_planned_over_a_seed_set_of_its_own(study, monkeypatch) -> None:
+    # as under campaign_runner: the trainval phase runs each pick over as many seeds as the refine phase's, but its
+    # own -- counted up from the trainval phase's first seed (a stand-in here), none of them a screening or refine
+    # seed -- its trials numbered from 1 like any phase's
+    monkeypatch.setattr(cr, "SEED0_TRAINVAL", 700)
+    monkeypatch.setattr(cr, "_trainval_stops", lambda camp_name, study_name, matrix: {
+        (dataset, arm, coord): 1 for dataset, arms in matrix.items() for arm, coords in arms.items() for coord in coords})
+    study("camp", n_trials_screen=1, n_trials_refine=2, trainval=True)
+    pool = plan.prepare("p1", CAMP, "camp", budget=8, job="1")
+    plan.advance(pool, queue.view(pool))
+    for _ in ("screen", "refine"):  # each run to its end: the next phase is planned over it
+        for trial in queue.view(pool).claimable():
+            _run(pool, trial)
+        plan.advance(pool, queue.view(pool))
+
+    trainval = queue.view(pool).claimable()
+    assert _keys(trainval, f"{CAMP}/camp/trainval/cub/") == ["sp/base/1", "hp/base/1", "sp/base/2", "hp/base/2"]
+    dpath_trainval = cr._dpath_phase(CAMP, "camp", "trainval")
+    assert json.loads((dpath_trainval / "phase_metadata.json").read_text())["seeds"] == [700, 701]
+    assert json.loads((cr._dpath_phase(CAMP, "camp", "refine") / "phase_metadata.json").read_text())["seeds"] == [42, 43]
+    queue.claim(pool, trainval[2], ident("1"))
+    launch = plan.launch(pool, trainval[2])
+    assert launch.cfg_dict["seed"] == 701
+    assert launch.dpath_trial == dpath_trainval / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "base" / "_trial" / "2"
+
 def test_a_read_that_switches_the_study_off_names_no_phase(study) -> None:
     spec = dict(n_trials_screen=1, n_trials_refine=2, trainval=True)
     study("camp", **spec)

@@ -4533,6 +4533,68 @@ def test_run_study_refine_copies_picks_and_tops_up_seeds(tmp_path, monkeypatch) 
     assert json.loads((tmp_path / _CAMP / "_study" / "cmp_refine" / "_phase" / "screen" / "phase_metadata.json").read_text())["seeds"] == [42]
 
 
+def _setup_trainval_study(tmp_path, monkeypatch, picks: dict) -> list:
+    """_setup_phased_study for a run through the trainval phase: the trainval phase's first seed is a stand-in (700),
+    and each pick's refine-selected checkpoint (_trainval_stops, which reads the refine coords' real
+    coord_metadata.json) is stubbed to checkpoint 1."""
+    scheduled = _setup_phased_study(tmp_path, monkeypatch, picks)
+    monkeypatch.setattr(cr, "SEED0_TRAINVAL", 700)
+    monkeypatch.setattr(cr, "_trainval_stops", lambda camp_name, study_name, matrix: {
+        (dataset, arm, coord): 1 for dataset, arms in matrix.items() for arm, coords in arms.items() for coord in coords})
+    return scheduled
+
+
+def test_run_study_trainval_runs_each_pick_over_a_seed_set_of_its_own(tmp_path, monkeypatch) -> None:
+    # the trainval phase runs each refine pick over as many seeds as the refine phase's (n-trials-refine = 2) but its
+    # own -- counted up from the trainval phase's first seed, so none of them is a screening or refine seed --
+    # seed-major, its trials numbered from 1 as in any phase and its seeds recorded as its own; a relaunch finds
+    # every one of them complete
+    scheduled = _setup_trainval_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim--geo", ("hp", "cub"): "loss.sim--cos"})
+    _set_study(monkeypatch, n_trials_screen=1, n_trials_refine=2, trainval=True, datasets=("cub",),
+               ablation_arms=_ARMS_SP_HP, hpo_coords=_COORDS_SIM)
+    assert cr.run_study(_CAMP, "cmp_trainval", None)[0]
+
+    assert [trial for trial in scheduled if trial[0] == "refine"] == [("refine", "cub", "sp", "loss.sim--geo", 43),
+                                                                      ("refine", "cub", "hp", "loss.sim--cos", 43)]
+    assert [trial for trial in scheduled if trial[0] == "trainval"] == [
+        ("trainval", "cub", "sp", "loss.sim--geo", 700), ("trainval", "cub", "hp", "loss.sim--cos", 700),
+        ("trainval", "cub", "sp", "loss.sim--geo", 701), ("trainval", "cub", "hp", "loss.sim--cos", 701)]
+    dpath_phases = tmp_path / _CAMP / "_study" / "cmp_trainval" / "_phase"
+    assert json.loads((dpath_phases / "trainval" / "phase_metadata.json").read_text())["seeds"] == [700, 701]
+    assert json.loads((dpath_phases / "refine" / "phase_metadata.json").read_text())["seeds"] == [42, 43]
+    dpath_trials = dpath_phases / "trainval" / "_dataset" / "cub" / "_arm" / "sp" / "_coord" / "loss.sim--geo" / "_trial"
+    assert sorted(dpath.name for dpath in dpath_trials.iterdir()) == ["1", "2"]
+    assert all(json.loads((dpath_trials / n / "trial_metadata.json").read_text())["complete"] is True for n in ("1", "2"))
+
+    n_scheduled = len(scheduled)
+    assert cr.run_study(_CAMP, "cmp_trainval", None)[0]
+    assert len(scheduled) == n_scheduled
+
+
+def test_run_study_lowered_seed_count_drops_the_trainval_trial_and_its_test_scores(tmp_path, monkeypatch) -> None:
+    # n-trials-refine lowered between launches drops the last seed of the refine phase and of the trainval phase, each
+    # phase's own: the trainval trial of the trainval phase's dropped seed goes, and with it that trial's dir in the
+    # test tree (test.py's scores of the trainval models, one trial dir per trainval trial); the trials of the seeds
+    # kept stay in every tree
+    scheduled = _setup_trainval_study(tmp_path, monkeypatch, {("sp", "cub"): "loss.sim--geo"})
+    study = dict(n_trials_screen=1, trainval=True, datasets=("cub",), ablation_arms=_ARM_SP, hpo_coords=_COORDS_SIM)
+    _set_study(monkeypatch, n_trials_refine=2, **study)
+    assert cr.run_study(_CAMP, "cmp_tv_shrink", None)[0]
+    dpath_phases = tmp_path / _CAMP / "_study" / "cmp_tv_shrink" / "_phase"
+    rel = Path("_dataset") / "cub" / "_arm" / "sp" / "_coord" / "loss.sim--geo" / "_trial"
+    for n in ("1", "2"):  # as test.py leaves them
+        (dpath_phases / "test" / rel / n / "eval" / "sel").mkdir(parents=True)
+
+    del scheduled[:]
+    _set_study(monkeypatch, n_trials_refine=1, **study)
+    assert cr.run_study(_CAMP, "cmp_tv_shrink", None)[0]
+
+    assert scheduled == []
+    for phase in ("refine", "trainval", "test"):
+        assert sorted(dpath.name for dpath in (dpath_phases / phase / rel).iterdir()) == ["1"]
+    assert json.loads((dpath_phases / "trainval" / "phase_metadata.json").read_text())["seeds"] == [700]
+
+
 def test_run_study_writes_the_summary_manifests_at_every_plan_application(tmp_path, monkeypatch) -> None:
     # applying a phase's plan rewrites the study's study_manifest.log and its campaign's camp_manifest.log with it
     # (_apply_plan -> _write_manifests): both are there from the study's first plan application on, before a trial

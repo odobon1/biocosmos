@@ -173,6 +173,8 @@ def run(rank, world_size, port):
     import utils.loss as L
     from models import VLMWrapper
 
+    L.configure_htargs(split="main7", train_pt="train", batch_size=4, kernel="bm", beta=1.0, shuffle=False, seed=None)  # tax targets read the kernel (bm: no dataset-level constant)
+
     Harness._unwrapped_model = VLMWrapper._unwrapped_model
     Harness.compute_logits = VLMWrapper.compute_logits
     Harness._gather_batch = VLMWrapper._gather_batch

@@ -5,7 +5,7 @@ import abc
 from contextlib import nullcontext
 import math
 
-from utils.rank_encs import compute_rank_dists, compute_rank_encs
+from utils.rank_encs import compute_rank_dists, compute_rank_dists_chunked, compute_rank_encs, shuffle_rank_encs
 from utils.phylo import PhyloVCV
 from utils.imb import build_wting, compute_cls_imb_wts, _pair_prob_freqs, _compute_wts
 from utils.head import compute_sim
@@ -15,14 +15,17 @@ import pdb
 
 
 _phylo_vcv_cache: dict[tuple, PhyloVCV] = {}
-_phylo_params: dict | None = None
+_tax_avg_dist_cache: dict[tuple, float] = {}
+_tax_shuffle_cache: dict[tuple, dict] = {}
+_htarg_params: dict | None = None
 
 
-def configure_phylo_targs(split: str, train_pt: str, batch_size: int, kernel: str, beta: float,
-                          shuffle: bool, seed: int | None) -> None:
-    """Set the phylo-target params for this run; call once at setup before any loss is computed."""
-    global _phylo_params
-    _phylo_params = {
+def configure_htargs(split: str, train_pt: str, batch_size: int, kernel: str, beta: float,
+                     shuffle: bool, seed: int | None) -> None:
+    """Set the hierarchical-target (tax / phylo) params for this run; call once at setup before any loss is
+    computed."""
+    global _htarg_params
+    _htarg_params = {
         "split": split,
         "train_pt": train_pt,
         "batch_size": batch_size,
@@ -33,10 +36,68 @@ def configure_phylo_targs(split: str, train_pt: str, batch_size: int, kernel: st
     }
 
 def get_phylo_vcv(dataset: str) -> PhyloVCV:
-    key = (dataset, *_phylo_params.values())
+    key = (dataset, *_htarg_params.values())
     if key not in _phylo_vcv_cache:
-        _phylo_vcv_cache[key] = PhyloVCV(dataset=dataset, **_phylo_params)
+        _phylo_vcv_cache[key] = PhyloVCV(dataset=dataset, **_htarg_params)
     return _phylo_vcv_cache[key]
+
+def tax_rank_encs(targ_data_b):
+    """
+    The batch's taxonomy rank-encoding vectors, [B, R]: each example's own, or under ht.shuffle the one its class
+    is handed (utils.rank_encs.shuffle_rank_encs) -- which class sits where in the taxonomy scrambled by a
+    seed-derived permutation of the classes, as PhyloVCV scrambles the phylogeny's tips.
+    """
+    if not _htarg_params["shuffle"]:
+        return [td["rank_encs"] for td in targ_data_b]
+    key = (targ_data_b[0]["dataset"], _htarg_params["seed"])
+    if key not in _tax_shuffle_cache:
+        _tax_shuffle_cache[key] = shuffle_rank_encs(*key)
+    rank_encs = _tax_shuffle_cache[key]
+    return [rank_encs[td["cid"]] for td in targ_data_b]
+
+def tax_dists(rank_dists, kernel):
+    """The exp-decay kernels' tree metric on the taxonomy read as a tree of unit-length ranks, where a pair's
+    patristic distance is 2 * rank_dist: (laplace) its square root, (ou) the distance itself -- PhyloVCV's
+    metrics on the phylogeny."""
+    patristic = 2.0 * rank_dists
+    return torch.sqrt(patristic) if kernel == "laplace" else patristic
+
+def get_tax_avg_dist(dataset: str) -> float:
+    """
+    The exp-decay kernels' distance normalizer for tax targets: the pair-probability-frequency-weighted mean
+    of the tax tree metric (tax_dists) over the train partition's classes, same-class d = 0 pairs included --
+    PhyloVCV._avg_dist on the taxonomy, and like it the unshuffled tree's whatever ht.shuffle says: the shuffle
+    scrambles the classes over a kernel it leaves as built. A dataset-level constant, identical across batches
+    and DDP ranks.
+    """
+    split, train_pt, batch_size, kernel = (_htarg_params[k] for k in ("split", "train_pt", "batch_size", "kernel"))
+    key = (dataset, split, train_pt, batch_size, kernel)
+    if key not in _tax_avg_dist_cache:
+        split_obj = load_split(dataset, split)
+        counts = torch.tensor(split_obj.class_counts[train_pt], dtype=torch.float64)
+        encs = (~torch.isnan(counts)).nonzero(as_tuple=True)[0]  # classes present in the partition
+        cids = [split_obj.enc2cid[int(enc)] for enc in encs]
+        rank_dists = compute_rank_dists_chunked(compute_rank_encs(dataset, cids))
+        dists = tax_dists(rank_dists.double(), kernel)  # [K, K]
+        pair_freqs = _pair_prob_freqs(counts, encs, batch_size)
+        _tax_avg_dist_cache[key] = float((pair_freqs * dists).sum() / pair_freqs.sum())
+    return _tax_avg_dist_cache[key]
+
+def tax_kernel_fn(targ_data_b):
+    """
+    rank_dists -> tax targets, for a batch's dataset: the hierarchical-target kernel (ht.kernel) on the taxonomy
+    read as a tree of unit-length ranks -- R ranks deep, a pair's MRCA at depth R - rank_dist, so the tree's
+    Brownian-motion VCV is C_ab = R - rank_dist with C_aa = R, and the patristic distance 2 * rank_dist.
+    (bm) C_ab / sqrt(C_aa * C_bb) = 1 - rank_dist / R; (laplace | ou) exp(-beta * d / avg_dist) over tax_dists'
+    metric d, avg_dist the dataset's get_tax_avg_dist -- the kernels PhyloVCV builds on the phylogeny.
+    """
+    kernel = _htarg_params["kernel"]
+    if kernel == "bm":
+        R = len(targ_data_b[0]["rank_encs"])  # tree depth (max rank_dist)
+        return lambda rank_dists: 1 - rank_dists / R
+    beta = _htarg_params["beta"]
+    avg_dist = get_tax_avg_dist(targ_data_b[0]["dataset"])
+    return lambda rank_dists: torch.exp(-beta * tax_dists(rank_dists, kernel) / avg_dist)
 
 def compute_targets(targ_type, batch_size, class_encs_b, targ_data_b, device):
     if targ_type == "sp":
@@ -60,9 +121,8 @@ def compute_targs_sw(class_encs_b):
     return targs
 
 def compute_targs_tax(targ_data_b):
-    rank_dists = compute_rank_dists(targ_data_b)
-    R = len(targ_data_b[0]["rank_encs"])  # tree depth (max rank_dist)
-    targs = 1 - rank_dists / R
+    rank_dists = compute_rank_dists(tax_rank_encs(targ_data_b))
+    targs = tax_kernel_fn(targ_data_b)(rank_dists)
     return targs
 
 def compute_targs_phylo(targ_data_b):
@@ -1050,14 +1110,15 @@ def make_targ_block_fn(targ_type, class_encs_b, targ_data_b, B, device):
         cols = torch.arange(B, device=device)
         return lambda rs, re: (torch.arange(rs, re, device=device).unsqueeze(1) == cols.unsqueeze(0)).float()
     if targ_type == "tax":
-        tax_vecs = torch.tensor([td["rank_encs"] for td in targ_data_b], device=device)  # [B, R]
+        tax_vecs = torch.tensor(tax_rank_encs(targ_data_b), device=device)  # [B, R]
         R = tax_vecs.size(1)
+        kernel_fn = tax_kernel_fn(targ_data_b)
         def targ_block(rs, re):
             neq = (tax_vecs[rs:re].unsqueeze(1) != tax_vecs.unsqueeze(0)).int()  # [C, B, R]
             # first differing rank (deterministic, no argmax tie-break); all-equal -> R (rank_dist 0)
             div = R - (neq.cumsum(dim=2) >= 1).sum(dim=2)  # divergence level; [C, B]
             rank_dists = R - div
-            return (1.0 - rank_dists / R).float()
+            return kernel_fn(rank_dists).float()
         return targ_block
     if targ_type == "phylo":
         return get_phylo_vcv(targ_data_b[0]["dataset"]).make_targ_block_fn(targ_data_b, device)

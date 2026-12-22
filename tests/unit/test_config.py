@@ -275,20 +275,21 @@ def test_train_config_rejects_kill_thresh_out_of_range(monkeypatch: pytest.Monke
     assert TrainConfig(**field_kwargs(cfg_dict)).operational["kill-thresh"] == 0.25
 
 
-def test_train_config_rejects_htarg_shuffle_without_phylo_target(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_train_config_rejects_htarg_shuffle_without_hierarchical_target(monkeypatch: pytest.MonkeyPatch) -> None:
     patch_hw(monkeypatch)
 
-    with pytest.raises(ValueError, match="requires a live phylo target"):
+    with pytest.raises(ValueError, match="requires a live tax or phylo target"):
         TrainConfig(**field_kwargs(make_train_config_dummy(ht={"kernel": "laplace", "exp": {"beta": 1.0}, "shuffle": True})))
 
 
-def test_train_config_accepts_htarg_shuffle_with_secondary_phylo(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("targ", ["tax", "phylo"])
+def test_train_config_accepts_htarg_shuffle_with_secondary_hierarchical_target(monkeypatch: pytest.MonkeyPatch, targ: str) -> None:
     patch_hw(monkeypatch)
 
     cfg = TrainConfig(**field_kwargs(make_train_config_dummy(
         ht={"kernel": "laplace", "exp": {"beta": 1.0}, "shuffle": True},
         loss=_loss_cfg(lambda_=0.3),
-        loss2={"targ": "phylo"},
+        loss2={"targ": targ},
     )))
 
     assert cfg.ht["shuffle"] is True
@@ -1075,20 +1076,21 @@ def _full_targ_cfg(targ="mp", tsm_type="softmax"):
 
 
 def test_get_config_train_rejects_inert_override(monkeypatch: pytest.MonkeyPatch) -> None:
-    # loss.loss1.targ mp under loss.blend.lambda 0.0 leaves no live phylo target, so an ht.kernel override is never read:
+    # loss.loss1.targ mp under loss.blend.lambda 0.0 leaves no live tax / phylo target, so an ht.kernel override is never read:
     # refused even when it restates the baseline's own value -- the value is beside the point -- while the
     # live override alongside it (loss.loss1.targ) goes unmentioned
     patch_hw(monkeypatch)
     cfg_dict = make_train_config_dummy(loss=_full_loss_cfg(), loss1=_full_targ_cfg("mp"), loss2=_full_targ_cfg("phylo"))
     cfg_dict["_overrides"] = {"loss.loss1.targ": "mp", "ht.kernel": cfg_dict["ht"]["kernel"]}
 
-    with pytest.raises(ValueError, match=r"inert override\(s\).*ht\.kernel \(no live target is phylo\)") as excinfo:
+    with pytest.raises(ValueError, match=r"inert override\(s\).*ht\.kernel \(no live target is tax or phylo\)") as excinfo:
         get_config_train(cfg_dict)
     assert "loss.loss1.targ" not in str(excinfo.value)
 
 
-@pytest.mark.parametrize("live", [{"loss.loss1.targ": "phylo"}, {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo"}])
-def test_get_config_train_accepts_override_a_live_phylo_target_reads(monkeypatch: pytest.MonkeyPatch, live) -> None:
+@pytest.mark.parametrize("live", [{"loss.loss1.targ": "phylo"}, {"loss.blend.lambda": 0.3, "loss.loss2.targ": "phylo"},
+                                  {"loss.loss1.targ": "tax"}, {"loss.blend.lambda": 0.3, "loss.loss2.targ": "tax"}])
+def test_get_config_train_accepts_override_a_live_hierarchical_target_reads(monkeypatch: pytest.MonkeyPatch, live) -> None:
     patch_hw(monkeypatch)
     cfg_dict = make_train_config_dummy(loss=_full_loss_cfg(), loss1=_full_targ_cfg("mp"), loss2=_full_targ_cfg("phylo"))
     cfg_dict["_overrides"] = {**live, "ht.kernel": "bm"}
@@ -1306,8 +1308,20 @@ def test_inert_params_loss1_inert_at_lambda_one(monkeypatch: pytest.MonkeyPatch)
 
     inert = inert_params(cfg)
     assert inert["loss.loss1"] == "loss.blend.lambda is 1.0"
-    assert inert["ht"] == "no live target is phylo"
+    assert inert["ht"] == "no live target is tax or phylo"
     assert "loss.loss2" not in inert
+
+
+def test_inert_params_tax_target_reads_the_htarg_params(monkeypatch: pytest.MonkeyPatch) -> None:
+    # a lone tax target reads ht.kernel, ht.shuffle and, under an exp-decay kernel, ht.exp.beta, as a phylo target does
+    patch_hw(monkeypatch)
+    cfg = TrainConfig(**field_kwargs(make_train_config_dummy(
+        ht={"kernel": "ou", "exp": {"beta": 1.0}, "shuffle": False},
+        loss=_full_loss_cfg(), loss1=_full_targ_cfg("tax"), loss2=_full_targ_cfg("mp"),
+    )))
+
+    assert not {"ht", "ht.exp"} & inert_params(cfg).keys()
+    _check_overrides_live(cfg, {"ht.kernel": "laplace", "ht.exp.beta": 2.0, "ht.shuffle": False})
 
 
 def _make_stats_config_dummy(**overrides):
@@ -1704,7 +1718,7 @@ def test_get_config_train_checks_baseline_overrides_for_inert_ones_with_the_arms
     # the campaign's and the study's baseline overrides are part of the config a trial is built from already, so
     # only their keys ride along (`baseline-overrides`) -- held to the rule the arm's and coord's are, against the
     # config all four levels add up to: an ht.kernel baseline override is never read under an arm that leaves no
-    # live phylo target, and is read under one that sets one. An override of a config file no inert rule covers
+    # live tax / phylo target, and is read under one that sets one. An override of a config file no inert rule covers
     # (hardware, reporting) is never refused
     patch_hw(monkeypatch)
 
@@ -1714,7 +1728,7 @@ def test_get_config_train_checks_baseline_overrides_for_inert_ones_with_the_arms
         cfg_dict["_overrides"] = {"loss.loss1.targ": targ}
         return cfg_dict
 
-    with pytest.raises(ValueError, match=r"inert override\(s\).*ht\.kernel \(no live target is phylo\)") as excinfo:
+    with pytest.raises(ValueError, match=r"inert override\(s\).*ht\.kernel \(no live target is tax or phylo\)") as excinfo:
         get_config_train(cfg_dict("mp"))
     assert not any(key in str(excinfo.value) for key in ("hw.mixed-prec", "reporting.logging", "loss.loss1.targ"))
     assert get_config_train(cfg_dict("phylo")).loss["loss1"]["targ"] == "phylo"

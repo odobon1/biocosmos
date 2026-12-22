@@ -3,6 +3,8 @@ import math
 import sys
 import types
 
+import numpy as np
+import pytest
 import torch
 
 
@@ -48,7 +50,9 @@ def test_compute_targs_sw_marks_matching_classes() -> None:
 
 
 def test_compute_targs_tax_uses_rank_distances() -> None:
+    # the bm kernel on the taxonomy's unit-length rank tree: the shared leading ranks over the tree depth
     loss_mod = import_loss_module()
+    loss_mod.configure_htargs(split="main7", train_pt="train", batch_size=4, kernel="bm", beta=1.0, shuffle=False, seed=None)
     targ_data = [
         {"rank_encs": [10, 100]},
         {"rank_encs": [10, 200]},
@@ -69,6 +73,7 @@ def test_compute_targs_tax_uses_rank_distances() -> None:
 
 def test_compute_targs_tax_normalizes_by_tree_depth() -> None:
     loss_mod = import_loss_module()
+    loss_mod.configure_htargs(split="main7", train_pt="train", batch_size=4, kernel="bm", beta=1.0, shuffle=False, seed=None)
     targ_data = [
         {"rank_encs": [1, 10, 100, 1000]},
         {"rank_encs": [1, 10, 100, 2000]},  # diverges only at the deepest rank -> rank_dist 1
@@ -87,9 +92,102 @@ def test_compute_targs_tax_normalizes_by_tree_depth() -> None:
     assert torch.equal(targs, expected)
 
 
+TAX_TARG_DATA = [  # rank_dist 1 (deepest rank), 2 and R = 3 (top rank) from the first
+    {"rank_encs": [1, 10, 100], "dataset": "cub"},
+    {"rank_encs": [1, 10, 200], "dataset": "cub"},
+    {"rank_encs": [1, 20, 300], "dataset": "cub"},
+    {"rank_encs": [2, 30, 400], "dataset": "cub"},
+]
+TAX_RANK_DISTS = torch.tensor([[0, 1, 2, 3], [1, 0, 2, 3], [2, 2, 0, 3], [3, 3, 3, 0]])
+TAX_METRICS = {"ou": lambda patristic: patristic, "laplace": torch.sqrt}  # the exp-decay kernels' tree metric d
+
+
+@pytest.mark.parametrize("kernel", ["ou", "laplace"])
+def test_compute_targs_tax_exp_kernels_decay_in_the_rank_tree_metric(monkeypatch: pytest.MonkeyPatch, kernel: str) -> None:
+    # exp(-beta * d / avg_dist) over the unit-length rank tree, where a pair's patristic distance is 2 * rank_dist:
+    # d the distance itself (ou) or its square root (laplace), in units of the dataset's average pair distance
+    loss_mod = import_loss_module()
+    beta, avg_dist = 1.7, 2.5
+    loss_mod.configure_htargs(split="main7", train_pt="train", batch_size=4, kernel=kernel, beta=beta, shuffle=False, seed=None)
+    monkeypatch.setattr(loss_mod, "get_tax_avg_dist", lambda dataset: avg_dist)
+
+    targs = loss_mod.compute_targs_tax(TAX_TARG_DATA)
+
+    torch.testing.assert_close(targs, torch.exp(-beta * TAX_METRICS[kernel](2.0 * TAX_RANK_DISTS) / avg_dist))
+    assert torch.equal(targs.diagonal(), torch.ones(4))
+
+
+def test_tax_shuffle_scores_each_class_at_the_taxonomy_position_it_is_handed(monkeypatch: pytest.MonkeyPatch) -> None:
+    # ht.shuffle: a class's examples are scored as the class whose taxonomy position it was handed -- their own rank
+    # vectors go unread -- so a batch's target matrix is the unshuffled one of the handed positions
+    loss_mod = import_loss_module()
+    own = {cid: td["rank_encs"] for cid, td in zip("abcd", TAX_TARG_DATA)}
+    handed = {"a": own["c"], "b": own["a"], "c": own["d"], "d": own["b"]}
+    monkeypatch.setattr(loss_mod, "shuffle_rank_encs", lambda dataset, seed: handed)
+    cids = ["a", "b", "c", "d", "b"]
+
+    loss_mod.configure_htargs(split="main7", train_pt="train", batch_size=4, kernel="bm", beta=1.0, shuffle=True, seed=5)
+    shuffled = loss_mod.compute_targs_tax([{"rank_encs": own[cid], "cid": cid, "dataset": "cub"} for cid in cids])
+    loss_mod.configure_htargs(split="main7", train_pt="train", batch_size=4, kernel="bm", beta=1.0, shuffle=False, seed=5)
+    plain_handed = loss_mod.compute_targs_tax([{"rank_encs": handed[cid]} for cid in cids])
+    plain_own = loss_mod.compute_targs_tax([{"rank_encs": own[cid]} for cid in cids])
+
+    assert torch.equal(shuffled, plain_handed)
+    assert not torch.equal(shuffled, plain_own)
+
+
+@pytest.mark.parametrize("shuffle", [False, True])
+@pytest.mark.parametrize("kernel", ["bm", "ou", "laplace"])
+def test_tax_targ_blocks_tile_the_full_batch_matrix(monkeypatch: pytest.MonkeyPatch, kernel: str, shuffle: bool) -> None:
+    # the tiled loss's row-blocks are the full-batch matrix's rows, whichever kernel shapes it, shuffled or not
+    loss_mod = import_loss_module()
+    loss_mod.configure_htargs(split="main7", train_pt="train", batch_size=4, kernel=kernel, beta=0.6, shuffle=shuffle, seed=5)
+    monkeypatch.setattr(loss_mod, "get_tax_avg_dist", lambda dataset: 3.2)
+    g = torch.Generator().manual_seed(0)
+    B, K = 10, 6
+    rank_encs_cls = torch.randint(0, 3, (K, 4), generator=g).tolist()
+    monkeypatch.setattr(loss_mod, "shuffle_rank_encs", lambda dataset, seed: {f"c{k}": rank_encs_cls[(k + 1) % K] for k in range(K)})
+    targ_data = [{"rank_encs": rank_encs_cls[k], "cid": f"c{k}", "dataset": "cub"} for k in torch.randint(0, K, (B,), generator=g).tolist()]
+
+    full = loss_mod.compute_targets("tax", B, None, targ_data, "cpu")
+    targ_block = loss_mod.make_targ_block_fn("tax", None, targ_data, B, torch.device("cpu"))
+
+    assert torch.equal(torch.cat([targ_block(rs, min(rs + 4, B)) for rs in range(0, B, 4)]), full)
+
+
+@pytest.mark.parametrize("shuffle", [False, True])
+def test_tax_avg_dist_is_the_expected_distance_of_a_sampled_batch_pair(monkeypatch: pytest.MonkeyPatch, shuffle: bool) -> None:
+    # the exp-decay kernels' normalizer: the mean tree metric over a batch's B x B ordered slot pairs under uniform
+    # without-replacement sampling from the train partition -- 1/B of them an example against itself (d = 0), the
+    # rest two distinct examples, of classes (a, b) with probability n_a * n_b / (N * (N - 1)) for a != b. A class
+    # absent from the partition (NaN count) takes no part. One value per (kernel, batch size) the run is set to,
+    # and the unshuffled taxonomy's under ht.shuffle too: the shuffle scrambles the classes over a kernel left as built
+    loss_mod = import_loss_module()
+    counts = {"a": 6.0, "b": 3.0, "c": 2.0, "d": float("nan"), "e": 5.0}
+    rank_encs = {"a": [1, 10, 100], "b": [1, 10, 200], "c": [1, 20, 300], "d": [1, 20, 400], "e": [2, 30, 500]}
+    rank_dist = {("a", "b"): 1, ("a", "c"): 2, ("b", "c"): 2, ("a", "e"): 3, ("b", "e"): 3, ("c", "e"): 3}
+
+    class FakeSplit:
+        enc2cid = dict(enumerate(counts))
+        class_counts = {"train": np.array(list(counts.values()))}
+
+    monkeypatch.setattr(loss_mod, "load_split", lambda dataset, split: FakeSplit())
+    monkeypatch.setattr(loss_mod, "compute_rank_encs", lambda dataset, cids: [rank_encs[cid] for cid in cids])
+
+    N = sum(n for n in counts.values() if not math.isnan(n))
+    for kernel in ("ou", "laplace"):
+        for B in (4, 9):
+            loss_mod.configure_htargs(split="main7", train_pt="train", batch_size=B, kernel=kernel, beta=1.0, shuffle=shuffle, seed=5)
+            expected = (B - 1) / B * sum(
+                2 * counts[a] * counts[b] / (N * (N - 1)) * TAX_METRICS[kernel](torch.tensor(2.0 * rd)).item()
+                for (a, b), rd in rank_dist.items()  # each unordered class pair stands for both orders
+            )
+            assert loss_mod.get_tax_avg_dist("cub") == pytest.approx(expected)
+
+
 def test_compute_targs_phylo_delegates_to_phylo_matrix() -> None:
     loss_mod = import_loss_module()
-    loss_mod.configure_phylo_targs(split="main7", train_pt="train", batch_size=4, kernel="laplace", beta=1.0, shuffle=False, seed=None)
+    loss_mod.configure_htargs(split="main7", train_pt="train", batch_size=4, kernel="laplace", beta=1.0, shuffle=False, seed=None)
 
     targs = loss_mod.compute_targs_phylo([{"cid": "a", "dataset": "cub"}, {"cid": "b", "dataset": "cub"}])
 

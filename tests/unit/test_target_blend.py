@@ -42,6 +42,12 @@ def _targ(targ, tsm_type):
 CRIT_CLS = {"bce": L.BCECriterion, "bif-bce": L.BifurcatedBCECriterion, "xnce": L.InfoNCECriterion}
 
 
+@pytest.fixture(autouse=True)
+def _tax_kernel():
+    # tax targets read the kernel (bm: no dataset-level constant)
+    L.configure_htargs(split="main7", train_pt="train", batch_size=4, kernel="bm", beta=1.0, shuffle=False, seed=None)
+
+
 def _make_crit(cfg, specs, K, B):
     """A criterion over explicit (weight, target spec) pairs -- Criterion.targ_specs as built from
     loss.blend.lambda, or a lone (1.0, spec) for a single-target reference."""

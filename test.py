@@ -181,7 +181,7 @@ def _test_study(camp_name, study_name, prepared, device):
     """Score one study's pending trainval models on the test partitions (module docstring; COLLECTIVE -- every rank
     enters): `prepared` is the study's _prepare."""
     from models import VLMWrapper  # local: models pulls open_clip/transformers, too heavy for module import
-    from utils.loss import configure_phylo_targs  # local: utils.loss pulls torch/biopython (same reason)
+    from utils.loss import configure_htargs  # local: utils.loss pulls torch/biopython (same reason)
 
     dpath_trainval, dpath_test, cfg_snapshot, metadata, combos, seeds, regimes, pending, cfgs = prepared
     _seed_test_tree(dpath_test, dpath_trainval, metadata, combos)
@@ -206,9 +206,9 @@ def _test_study(camp_name, study_name, prepared, device):
         cfg.device = device
         apply_backend_flags(cfg.hw)
         # the wrapper resolves a pos-prevalence bias init at build (overwritten by the checkpoint below),
-        # which under a phylo target needs the run's phylo-target params set, as in train.py
-        configure_phylo_targs(cfg.split["split"], cfg.split["train-pt"], cfg.general["batch-size"],
-                              cfg.ht["kernel"], cfg.ht["exp"]["beta"], cfg.ht["shuffle"], cfg.seed)
+        # which under a tax / phylo target needs the run's hierarchical-target params set, as in train.py
+        configure_htargs(cfg.split["split"], cfg.split["train-pt"], cfg.general["batch-size"],
+                         cfg.ht["kernel"], cfg.ht["exp"]["beta"], cfg.ht["shuffle"], cfg.seed)
         modelw = VLMWrapper.build(cfg, verbose=(dist.get_rank() == 0))
         text_template_eval = get_text_template(cfg.general["text-template"]["eval"], dataset=dataset)
         eval_pipe = EvaluationPipeline(cfg, text_template_eval, modelw.img_pp_inf, eval_pt="test")

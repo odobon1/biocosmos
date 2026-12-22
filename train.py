@@ -21,7 +21,7 @@ from utils.text import get_text_template
 from models import VLMWrapper
 from utils.config import eval_regimes, get_config_stats, load_learning_curves_config_dict
 from utils.data import spawn_dataloader, spawn_partition_data
-from utils.loss import configure_phylo_targs, Criterion, sep_logit_scalars, sim_grad_entropies_actual
+from utils.loss import configure_htargs, Criterion, sep_logit_scalars, sim_grad_entropies_actual
 from utils.eval import EvaluationPipeline
 from utils.manifold_viz import compute_projections
 from utils.train import TrialData, ArtifactManager, dpath_eval_seq, dpath_viz_cache, report_lock
@@ -880,8 +880,8 @@ def run_training(cfg):
     cfg.device = device  # set local device
     seed_libs(cfg.seed)
     apply_backend_flags(cfg.hw)
-    configure_phylo_targs(cfg.split["split"], cfg.split["train-pt"], cfg.general["batch-size"],
-                          cfg.ht["kernel"], cfg.ht["exp"]["beta"], cfg.ht["shuffle"], cfg.seed)
+    configure_htargs(cfg.split["split"], cfg.split["train-pt"], cfg.general["batch-size"],
+                     cfg.ht["kernel"], cfg.ht["exp"]["beta"], cfg.ht["shuffle"], cfg.seed)
 
     ArtifactManager.set_paths(cfg)
     dist.barrier()  # every rank has read the trial dir's state before rank0 clears a leftover one

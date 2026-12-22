@@ -423,10 +423,10 @@ class TrainConfig:
         live_targs = [cfg_targ["targ"] for w, cfg_targ in ((1.0 - lambda_, self.loss["loss1"]), (lambda_, self.loss["loss2"])) if w != 0.0]
 
         if self.ht["shuffle"]:
-            if "phylo" not in live_targs:
+            if not {"tax", "phylo"} & set(live_targs):
                 raise ValueError(
-                    "ht.shuffle=True requires a live phylo target: "
-                    "loss.loss1.targ 'phylo' under loss.blend.lambda != 1.0, or loss.loss2.targ 'phylo' under loss.blend.lambda != 0.0"
+                    "ht.shuffle=True requires a live tax or phylo target: "
+                    "loss.loss1.targ 'tax' / 'phylo' under loss.blend.lambda != 1.0, or loss.loss2.targ 'tax' / 'phylo' under loss.blend.lambda != 0.0"
                 )
             if self.seed is None:
                 raise ValueError("ht.shuffle=True requires a non-null seed (the shuffle permutation is derived from it and must match across DDP ranks)")
@@ -610,7 +610,7 @@ def inert_params(cfg: TrainConfig) -> dict[str, str]:
         ("model.dropout.siglip.proj-head", cfg.model["arch"]["siglip"]["vis-proj-head"] is None, "model.arch.siglip.vis-proj-head is null"),
         ("opt.wd-excl", cfg.opt["wd"] == 0.0, "opt.wd is 0.0"),
         ("opt.wd-excl.siglip", not is_siglip, "model.arch.model-type is a CLIP model"),
-        ("ht", "phylo" not in live_targs, "no live target is phylo"),
+        ("ht", not {"tax", "phylo"} & set(live_targs), "no live target is tax or phylo"),
         ("ht.exp", cfg.ht["kernel"] == "bm", "ht.kernel is bm"),
         ("loss.loss1", lambda_ == 1.0, "loss.blend.lambda is 1.0"),
         ("loss.loss2", lambda_ == 0.0, "loss.blend.lambda is 0.0"),

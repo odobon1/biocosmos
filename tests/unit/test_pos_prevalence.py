@@ -54,6 +54,7 @@ def patch_metadata(monkeypatch):
     monkeypatch.setattr(loss_mod, "load_split", lambda dataset, split: FakeSplit())
     monkeypatch.setattr(loss_mod, "compute_rank_encs", lambda dataset, cids: [RANK_ENCS[cid] for cid in cids])
     monkeypatch.setattr(loss_mod, "get_phylo_vcv", lambda dataset: FakePhyloVCV())
+    loss_mod.configure_htargs(split="main7", train_pt="train", batch_size=BATCH_SIZE, kernel="bm", beta=1.0, shuffle=False, seed=None)  # tax targets read the kernel
 
 
 def prevalence(cfg_loss, targ, targ2="sp"):

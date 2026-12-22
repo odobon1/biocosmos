@@ -2858,7 +2858,7 @@ def plot_scale_curves(
             # / min_j Y_ij). Softmax feasibility is row-wise, so the batch's requirement is the max over
             # rows (solid), drawn with the min (solid) and the mean (dashed). A row holding a zero sits
             # at infinity and leaves a gap in the lines it reaches (the max and the mean): a stray one
-            # under graded targets (a tax top-rank split, a bm-kernel pair meeting at the root), every
+            # under graded targets on the bm kernel (a pair meeting at the root -- for tax, a top-rank split), every
             # row under sp/mp targets with the linear tsm, which then draws nothing
             # the legend names only the stats the panel actually draws (_req_labels: the mean and the max
             # go non-finite wherever a stray zero row reaches them, all three under hard binary targets,

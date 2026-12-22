@@ -52,6 +52,7 @@ class _DummyPhyloVCV:
 @pytest.fixture(autouse=True)
 def _phylo_targets_without_a_tree(monkeypatch):
     monkeypatch.setattr(L, "get_phylo_vcv", lambda dataset: _DummyPhyloVCV())
+    L.configure_htargs(split="main7", train_pt="train", batch_size=4, kernel="bm", beta=1.0, shuffle=False, seed=None)  # tax targets read the kernel (bm: no dataset-level constant)
 
 
 def _make_targ_data(B, K, R, class_encs_b):

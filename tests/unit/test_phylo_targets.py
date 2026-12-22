@@ -15,6 +15,7 @@ import torch
 from Bio import Phylo
 
 import utils.phylo as phylo_mod
+import utils.rank_encs as rank_encs_mod
 from utils.imb import _pair_prob_freqs
 
 
@@ -78,6 +79,48 @@ def test_targets_match_formula(vcv, kernel):
 
 def test_targets_unit_diagonal(vcv):
     np.testing.assert_array_equal(np.diag(vcv.targs), 1.0)
+
+
+def _patch_taxonomy(monkeypatch, cids):
+    """A one-rank taxonomy over `cids` (each class its own species) in place of the dataset's metadata pickles;
+    returns the rank-encoding vector of each class."""
+    class_data = {cid: {"species": cid} for cid in cids}
+    rank_maps = {"species": {cid: enc for enc, cid in enumerate(cids)}}
+    monkeypatch.setattr(rank_encs_mod, "load_pickle", lambda path: {"class_data.pkl": class_data, "rank_encs.pkl": rank_maps}[path.name])
+    return {cid: [enc] for cid, enc in rank_maps["species"].items()}
+
+
+def test_tax_shuffle_hands_every_class_another_classs_position(monkeypatch):
+    # ht.shuffle on a tax target: a permutation of the classes over the taxonomy's positions -- every position still
+    # held once -- that a seed fixes
+    cids = "fbdace"
+    own = _patch_taxonomy(monkeypatch, cids)
+
+    shuffled = rank_encs_mod.shuffle_rank_encs("cub", seed=3)
+
+    assert shuffled.keys() == own.keys() and sorted(shuffled.values()) == sorted(own.values())
+    assert shuffled != own
+    assert rank_encs_mod.shuffle_rank_encs("cub", seed=3) == shuffled
+    assert rank_encs_mod.shuffle_rank_encs("cub", seed=4) != shuffled
+
+
+def test_shuffle_scrambles_the_taxonomy_as_it_scrambles_the_tips(monkeypatch):
+    # under one seed, ht.shuffle hands a class the tip (phylo) and the taxonomy position (tax) of the same other
+    # class, so a tax and a phylo target stay each other's counterpart when shuffled
+    cids = "abcdef"
+    tree = Phylo.read(StringIO("(((a:1, b:1):1, (c:1, d:1):1):1, (e:1, f:1):2);"), "newick")
+    monkeypatch.setattr(phylo_mod, "get_tree", lambda dataset: tree)
+    own = _patch_taxonomy(monkeypatch, cids)
+    kwargs = dict(dataset="cub", split="main7", train_pt="train", batch_size=BATCH_SIZE, kernel="bm", beta=BETA)
+
+    plain = phylo_mod.PhyloVCV(**kwargs)
+    shuffled = phylo_mod.PhyloVCV(**kwargs, shuffle=True, seed=3)
+    tax_shuffled = rank_encs_mod.shuffle_rank_encs("cub", seed=3)
+
+    tip_of = {idx: cid for cid, idx in plain._cid_to_idx.items()}  # target-matrix row -> the class whose tip it is
+    assert shuffled._cid_to_idx != plain._cid_to_idx
+    for cid in cids:
+        assert tax_shuffled[cid] == own[tip_of[shuffled._cid_to_idx[cid]]]
 
 
 def test_a_class_on_two_tips_fails(monkeypatch):

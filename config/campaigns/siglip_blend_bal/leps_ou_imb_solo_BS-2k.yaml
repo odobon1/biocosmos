@@ -1,4 +1,4 @@
-active: true  # {true, false}
+active: false  # {true, false}
 
 datasets: [leps]
 
@@ -15,7 +15,7 @@ ablation-arms:
   - - {Targ: phylo, name: OU-HSig-Imb}
 
 hpo-coords:
-  - KernBeta: [1.0, 2.0]
+  - KernBeta: [1.0, 3.0, 10.0]
   - ScLRX: [100]
   - S0: [null]
   - B0: [null]

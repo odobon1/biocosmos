@@ -1,4 +1,4 @@
-active: true  # {true, false}
+active: false  # {true, false}
 
 datasets: [leps]
 
@@ -17,11 +17,11 @@ ablation-arms:
   - - {name: OU-Blend-IF}
 
 hpo-coords:
-  - KernBeta: [1.0, 2.0]
+  - KernBeta: [1.0, 3.0, 10.0]
   - IF: [0.5]
   - Blend: [loss]  # Inert if focal = 0.0 AND DSMR = false AND ScSh = true
   - Lambda: [0.1, 0.2, 0.3]
-  - ScSh: [true]
+  - ScSh: [true, false]
   - DSMR: [true]
   - Foc: [2.0]
   - CIN: [false]

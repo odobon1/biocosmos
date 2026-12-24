@@ -1,4 +1,4 @@
-active: true  # {true, false}
+active: false  # {true, false}
 
 datasets: [leps]
 
@@ -17,8 +17,9 @@ ablation-arms:
   - - {name: OU-Blend-Imb}
 
 hpo-coords:
-  - KernBeta: [1.0, 2.0]
+  - KernBeta: [1.0, 3.0, 10.0]
   - Lambda: [0.1, 0.2, 0.3]
+  - ScSh: [true, false]
   - ScLRX: [100]
   - S0: [null]
   - B0: [null]

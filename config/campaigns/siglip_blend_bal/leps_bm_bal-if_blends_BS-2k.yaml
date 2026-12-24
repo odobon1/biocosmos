@@ -1,4 +1,4 @@
-active: true  # {true, false}
+active: false  # {true, false}
 
 datasets: [leps]
 
@@ -20,11 +20,11 @@ hpo-coords:
   - IF: [0.5]
   - Blend: [loss]  # Inert if focal = 0.0 AND DSMR = false AND ScSh = true
   - Lambda: [0.1, 0.2, 0.3]
-  - ScSh: [true]
+  - ScSh: [true, false]
   - DSMR: [true]
   - Foc: [2.0]
   - CIN: [false]
   - ScLRX: [100]
   - S0: [null]
   - B0: [null]
-  - LR: [2.0e-5, 2.0e-4]
+  - LR: [2.0e-5, 6.0e-5, 2.0e-4, 6.0e-4]

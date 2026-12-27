@@ -77,3 +77,24 @@ $$
 where $\mathcal{C}_{\text{train}}\subseteq\mathcal{C}$ denotes the set of classes in the training partition and $\operatorname{EPF}_B(c_i,c_j)$ denotes the expected pair frequency of classes $c_i,c_j$ under batch size $B$.
 
 Note: as $\beta\rightarrow\infty$, $Y^H_{ab}\rightarrow$ multi-positive targets.
+
+# Learnable params excluded from weight decay
+
+**CLIP + SigLIP**
+
+- Vision positional embeddings
+- Text positional embeddings
+- Layer biases (attention, MLPs, convolutions, projections, pooling, etc.)
+- Normalization affine parameters
+- Logit-scale
+- Text vocab embeddings (configurable)
+
+**CLIP-specific**
+
+- Vision CLS-token embedding
+
+**SigLIP-specific**
+* Vision pooling query (configurable)
+
+**BCE-specific**
+* Logit-bias

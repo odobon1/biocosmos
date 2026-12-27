@@ -48,7 +48,7 @@ When your changes affect anything documented in a README (config paths, CLI comm
 - Don't leave documentation describing behavior that no longer applies — stale docs are another kind of orphan.
 - This applies even when the task description doesn't mention docs. If your change made a doc stale, fix it in the same change.
 
-`docs/SPLIT_GEN.md`, `docs/EVAL.md`, and `docs/ABLATION.md` are the exceptions:
+`docs/SPLIT_GEN.md`, `docs/EVAL.md`, `docs/ABLATION.md`, and `docs/TRAIN.md` are the exceptions:
 - Don't edit any of them without asking for approval first, even when a change makes it stale.
 - Recommending updates is welcome when sensible: say what is stale or missing and propose the wording, then wait for a go-ahead.
 

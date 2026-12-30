@@ -35,8 +35,9 @@ def gen_masks(emb_dim, inflection_points, sharpness=20.0, offset_root=0.0, offse
     end = 1.0 - offset_tips
     center = start + inflection_points * (end - start)
     x_adjusted = sharpness * (x[None, None, :] - center[..., None]) / (end - start)
-    mask = torch.sigmoid(x_adjusted)
-    return 1.0 - mask, mask
+    mask_pos = torch.sigmoid(-x_adjusted)
+    mask_neg = torch.sigmoid(x_adjusted)
+    return mask_pos, mask_neg
 
 def compute_fosa_sims(img, txt, Q, cfg):
     """Return active raw dots, divisors and BCE weights in (++, --[, +-, -+]) order.

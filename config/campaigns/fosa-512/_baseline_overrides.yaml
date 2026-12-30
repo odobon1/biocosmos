@@ -12,3 +12,4 @@ baseline-overrides:
   - loss.logits.scalars.bce.bias.init: 0.0
   - loss.logits.scalars.bce.bias.freeze: true
   - operational.kill-thresh: 0.5
+  - manifold_viz.store-cache: best

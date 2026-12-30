@@ -28,7 +28,7 @@ def test_render_trial_copies_viz_to_selected_and_best(tmp_path, monkeypatch) -> 
     # already on disk; the stills come over, the cache stays in eval/all/ -- then rebuilds the arm's best_coord/
     # mirror, which copies them
     dpath_trial, rebuilt = _stub_render(tmp_path, monkeypatch)
-    cfg = {"store-cache": True, "stills": "all"}
+    cfg = {"store-cache": "all", "stills": "all"}
 
     dpath_evals = dpath_trial / "eval" / "all"
     for idx in ("1", "2"):
@@ -59,7 +59,7 @@ def test_render_trial_marks_selected_only_once_the_coord_is_complete(tmp_path, m
     fpath.parent.mkdir(parents=True)
     fpath.write_text("")
     (dpath_trial / "trial_metadata.json").write_text(json.dumps({"chkpt": {"sel": 1, "best": 1}}))
-    cfg = {"store-cache": True, "stills": "all"}
+    cfg = {"store-cache": "all", "stills": "all"}
 
     rmv.render_trial(dpath_trial, cfg_manifold_viz=cfg)
     monkeypatch.setattr(rmv, "coord_complete", lambda dataset, arm, coord: (dataset, arm, coord) == ("cub", "hp", "c0"))
@@ -80,7 +80,7 @@ def test_render_trial_stills_marked_draws_only_the_marked_evals(tmp_path, monkey
         fpath.parent.mkdir(parents=True)
         fpath.write_text("")
     (dpath_trial / "trial_metadata.json").write_text(json.dumps({"chkpt": {"sel": 2, "best": 1}}))
-    cfg = {"store-cache": True, "stills": "marked"}
+    cfg = {"store-cache": "all", "stills": "marked"}
 
     rmv.render_trial(dpath_trial, cfg_manifold_viz=cfg)
     assert calls == ["0", "1"]  # base + own best; sel masked while the coord is incomplete
@@ -100,19 +100,19 @@ def test_render_trial_leaves_unselected_trials_alone(tmp_path, monkeypatch) -> N
     fpath.write_text("x")
     (dpath_trial / "trial_metadata.json").write_text(json.dumps({"chkpt": {"sel": None, "best": None}}))
 
-    rmv.render_trial(dpath_trial, cfg_manifold_viz={"store-cache": True, "stills": "all"})
+    rmv.render_trial(dpath_trial, cfg_manifold_viz={"store-cache": "all", "stills": "all"})
 
     assert not (dpath_trial / "eval" / "sel").exists() and not (dpath_trial / "eval" / "best").exists()
 
 
 def test_render_trial_full_render_drops_the_embeddings_when_not_stored(tmp_path, monkeypatch) -> None:
-    # store_cache false: the full render's UMAP fits are the raw embeddings' last consumer, so its final step
+    # store_cache null: the full render's UMAP fits are the raw embeddings' last consumer, so its final step
     # deletes every eval's embs.npz -- the projections stay (any eval's stills remain re-renderable), as do the
     # stills and the sel/best copies. A partial render (no_evo here) leaves the embeddings for the half it skipped.
     # The full render is also what a runner's post-trial render is: at its end the trial is owed one no longer
     # (render_owed, which a runner reads at its next launch to redo a render that was cut off)
     dpath_trial, _ = _stub_render(tmp_path, monkeypatch)
-    cfg = {"store-cache": False, "stills": "all"}
+    cfg = {"store-cache": None, "stills": "all"}
     render_owed = lambda: json.loads((dpath_trial / "trial_metadata.json").read_text())["render_owed"]
 
     dpath_evals = dpath_trial / "eval" / "all"
@@ -135,6 +135,35 @@ def test_render_trial_full_render_drops_the_embeddings_when_not_stored(tmp_path,
     assert (dpath_trial / "eval" / "sel" / "viz" / "6panel" / "joint.png").read_text() == "eval2"
 
 
+def test_render_trial_full_render_keeps_only_the_best_evals_embeddings(tmp_path, monkeypatch) -> None:
+    # store_cache best: the full render's final step deletes every eval's embs.npz but the trial's own-best eval's
+    # (chkpt.best -- not the coord's selected eval, which moves as trials land); every eval's projections stay.
+    # Nothing is deleted by a full render of a trial with no best recorded yet (a hand render mid-trial: there is
+    # no eval to keep by), nor by a partial render (no_evo here)
+    dpath_trial, _ = _stub_render(tmp_path, monkeypatch)
+    cfg = {"store-cache": "best", "stills": "all"}
+
+    dpath_evals = dpath_trial / "eval" / "all"
+    for idx in ("0", "1", "2"):
+        for name in ("projections.npz", "embs.npz"):
+            fpath = dpath_evals / idx / "viz" / "cache" / name
+            fpath.parent.mkdir(parents=True, exist_ok=True)
+            fpath.write_text(f"eval{idx}")
+    cached = lambda name: sorted(d.name for d in dpath_evals.iterdir() if (d / "viz" / "cache" / name).exists())
+
+    (dpath_trial / "trial_metadata.json").write_text(json.dumps({"chkpt": {"sel": None, "best": None}}))
+    rmv.render_trial(dpath_trial, cfg_manifold_viz=cfg)
+    assert cached("embs.npz") == ["0", "1", "2"]
+
+    (dpath_trial / "trial_metadata.json").write_text(json.dumps({"chkpt": {"sel": 2, "best": 1}}))
+    rmv.render_trial(dpath_trial, skip_evo=True, cfg_manifold_viz=cfg)
+    assert cached("embs.npz") == ["0", "1", "2"]
+
+    rmv.render_trial(dpath_trial, cfg_manifold_viz=cfg)
+    assert cached("embs.npz") == ["1"]
+    assert cached("projections.npz") == ["0", "1", "2"]
+
+
 def test_render_test_trial_renders_the_lone_eval_and_rebuilds_the_mirror(tmp_path, monkeypatch) -> None:
     # a test trial's one eval (eval/sel/) gets its UMAP fit and its stills drawn in place -- the context off the
     # path + the study's config snapshot (split; the coord's config.json copy prunes it) + the coord's config.json
@@ -150,7 +179,7 @@ def test_render_test_trial_renders_the_lone_eval_and_rebuilds_the_mirror(tmp_pat
     dpath_trial.mkdir(parents=True)
     (dpath_trial.parents[9] / "study_baseline_config.json").write_text(json.dumps({"frozen": {"train": {"split": {"split": "s1"}}}, "live": {}}))  # the study's
     (dpath_trial.parents[1] / "config.json").write_text(json.dumps({"split": {"train-pt": "trainval"}, "chkpt-stop": 3}))
-    cfg = {"umap": {"n-neighbors": 15}, "store-cache": True}
+    cfg = {"umap": {"n-neighbors": 15}, "store-cache": "all"}
 
     rmv.render_test_trial(dpath_trial, cfg)
 
@@ -161,9 +190,11 @@ def test_render_test_trial_renders_the_lone_eval_and_rebuilds_the_mirror(tmp_pat
                      ("mirror", tmp_path / "camp" / "_study" / "study" / "_phase" / "test", "cub", "hp")]
 
 
-def test_render_test_trial_drops_the_embeddings_when_not_stored(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("store_cache, kept", [(None, False), ("best", True), ("all", True)])
+def test_render_test_trial_drops_the_embeddings_when_not_stored(tmp_path, monkeypatch, store_cache, kept) -> None:
     # delete-after-use for a test trial's lone eval: stills drawn and mirror rebuilt, then its embs.npz goes --
-    # the projections stay, so the trial remains re-renderable
+    # the projections stay, so the trial remains re-renderable. Under store_cache null only: the lone eval is the
+    # trial's best, so best keeps its embeddings as all does
     for fn in ("compute_umap_eval", "render_test_eval"):
         monkeypatch.setattr(rmv, fn, lambda *a: None)
     monkeypatch.setattr(rmv, "update_test_best_coord", lambda dataset, arm: None)
@@ -176,9 +207,9 @@ def test_render_test_trial_drops_the_embeddings_when_not_stored(tmp_path, monkey
     (dpath_trial.parents[9] / "study_baseline_config.json").write_text(json.dumps({"frozen": {"train": {"split": {"split": "s1"}}}, "live": {}}))  # the study's
     (dpath_trial.parents[1] / "config.json").write_text(json.dumps({"chkpt-stop": 3}))
 
-    rmv.render_test_trial(dpath_trial, {"umap": {}, "store-cache": False})
+    rmv.render_test_trial(dpath_trial, {"umap": {}, "store-cache": store_cache})
 
-    assert not (dpath_cache / "embs.npz").exists()
+    assert (dpath_cache / "embs.npz").exists() is kept
     assert (dpath_cache / "projections.npz").exists()
 
 

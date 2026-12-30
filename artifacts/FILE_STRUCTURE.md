@@ -103,7 +103,7 @@ Rendering and maintenance:
                                                                                                           <details open>
                                                                                                             <summary style="cursor:pointer;line-height:1.6;"><code>cache/</code></summary>
                                                                                                             <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">embs.npz</code> <strong>(manifold-viz.store-cache: true)</strong></li>
+                                                                                                              <li style="line-height:1.6;">🟩 <code style="color:#218739;">embs.npz</code> <strong>(manifold-viz.store-cache: all; best for the trial's best eval only)</strong></li>
                                                                                                               <li style="line-height:1.6;">🟩 <code style="color:#218739;">orient_ref.pkl</code> <strong>(evals with stills)</strong></li>
                                                                                                               <li style="line-height:1.6;">🟩 <code style="color:#218739;">projections.npz</code></li>
                                                                                                             </ul>
@@ -168,7 +168,7 @@ Rendering and maintenance:
                                                                                                     <details open>
                                                                                                       <summary style="cursor:pointer;line-height:1.6;"><code>cache/</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">test</span></span></summary>
                                                                                                       <ul style="list-style:none;margin:0;padding-left:1.15em;">
-                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">embs.npz</code> <strong>(manifold-viz.store-cache: true)</strong></li>
+                                                                                                        <li style="line-height:1.6;">🟩 <code style="color:#218739;">embs.npz</code> <strong>(manifold-viz.store-cache: all or best)</strong></li>
                                                                                                         <li style="line-height:1.6;">🟩 <code style="color:#218739;">orient_ref.pkl</code></li>
                                                                                                         <li style="line-height:1.6;">🟩 <code style="color:#218739;">projections.npz</code></li>
                                                                                                       </ul>

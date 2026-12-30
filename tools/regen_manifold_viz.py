@@ -4,15 +4,17 @@ Reads each eval's projections.npz under <trial_dir>/eval/all/ and regenerates th
 CURRENT config/harness/manifold_viz.yaml (so edits to colors/bg-color/gif.frame-dur/orient.ema-tau,
 to the plot-2panel/plot-7panel/plot-6panel group toggles and to the stills gate (all/marked: which evals get
 per-eval stills) take effect; the cached PCA/t-SNE/UMAP coords are reused, so tsne.* / umap.* cannot change
-here -- a refit needs the raw embeddings (embs.npz), gone under store-cache: false, plus deleting the coords).
+here -- a refit needs the raw embeddings (embs.npz), kept for every eval only under store-cache: all, plus deleting
+the coords).
 
 This is also where UMAP is FIT (from each eval's cached embs.npz) on the first pass, since it has no
 sharded GPU implementation and this process is CPU-only; PCA and t-SNE are computed in the training
 loop. The fits are skipped once their coords are cached.
 
-And it is where `manifold-viz.store-cache: false` takes effect: a FULL render's last step deletes each
-eval's embs.npz (a partial render -- evo_only/no_evo -- leaves them for the half it skipped). The fitted
-projections stay, so such a trial can still be RE-RENDERED here -- only refit is off the table.
+And it is where `manifold-viz.store-cache` takes effect: a FULL render's last step deletes each eval's embs.npz
+(null), or each eval's but the trial's own-best eval's (best) -- a partial render (evo_only/no_evo) leaves them
+for the half it skipped. The fitted projections stay, so such a trial can still be RE-RENDERED here -- only refit
+is off the table.
 
 A test trial (test.py's, under _phase/test/) has one eval, its eval/sel/, cached under eval/sel/viz/cache/: its UMAP
 is fit and its stills drawn there (render_test_trial) -- no evolving GIFs, a single eval having
@@ -64,7 +66,7 @@ def _viz_context(dpath_trial):
 
 def trial_viz_cached(dpath_trial):
     """Whether a test trial ran: test.py caches every trial's projections under eval/sel/viz/cache/ (before its score
-    files, so a scored trial's cache is complete). The projections outlive a store-cache: false render (only the
+    files, so a scored trial's cache is complete). The projections outlive a store-cache: null render (only the
     embeddings are dropped), so a rendered trial stays re-renderable here; only one that never ran is skipped."""
     return (dpath_viz_cache(dpath_trial / "eval" / "sel") / "projections.npz").exists()
 
@@ -95,9 +97,10 @@ def render_test_trial(dpath_trial, cfg_manifold_viz=None):
     update_test_best_coord(dpath_trial.parents[5].name, dpath_trial.parents[3].name)
 
     # delete-after-use, as in render_trial: the UMAP is fit, so the lone eval's raw embeddings have no
-    # consumer left (a test trial has no partial-render modes); the projections stay re-renderable
+    # consumer left (a test trial has no partial-render modes); the projections stay re-renderable. Only under
+    # store-cache null: the lone eval is the trial's best, so best keeps its embeddings as all does
     fpath_embs = dpath_viz_cache(dpath_eval) / "embs.npz"
-    if not cfg_manifold_viz["store-cache"] and fpath_embs.exists():
+    if cfg_manifold_viz["store-cache"] is None and fpath_embs.exists():
         fpath_embs.unlink()
 
 def render_trial(dpath_trial, evo_only=False, skip_evo=False, cfg_manifold_viz=None):
@@ -149,14 +152,18 @@ def render_trial(dpath_trial, evo_only=False, skip_evo=False, cfg_manifold_viz=N
     update_best_coord(dpath_trial.parents[5].name, dpath_arm.name)
 
     # delete-after-use: this render's UMAP fits are the raw embeddings' last consumer, so a study that
-    # doesn't keep them (store_cache false) drops each eval's embs.npz here -- only after a FULL render, since
-    # a partial one (evo_only / no_evo) still needs them for the half it skipped. The fitted projections
-    # (+ orientation refs) stay, so any eval's stills can still be re-rendered (a moved selection's on-demand
-    # draw, a hand regen) -- only refits under new tsne.*/umap.* params are off the table.
-    if not (evo_only or skip_evo) and not cfg_manifold_viz["store-cache"]:
+    # doesn't keep them all drops embs.npz here -- each eval's (store_cache null), or each eval's but the trial's
+    # own-best eval's (best: the chkpt.best just read; with none recorded yet -- a hand render mid-trial -- nothing
+    # is dropped) -- only after a FULL render, since a partial one (evo_only / no_evo) still needs them for the half
+    # it skipped. The fitted projections (+ orientation refs) stay, so any eval's stills can still be re-rendered
+    # (a moved selection's on-demand draw, a hand regen) -- only refits under new tsne.*/umap.* params are off the
+    # table.
+    store_cache = cfg_manifold_viz["store-cache"]
+    if not (evo_only or skip_evo) and (store_cache is None or (store_cache == "best" and chkpt["best"] is not None)):
+        kept = None if store_cache is None else str(chkpt["best"])  # the eval dir whose embs.npz stays
         for d in dpath_evals.iterdir():
             fpath_embs = dpath_viz_cache(d) / "embs.npz"
-            if fpath_embs.exists():
+            if d.name != kept and fpath_embs.exists():
                 fpath_embs.unlink()
 
     # a FULL render is this trial's post-trial render done: no runner owes it one any more (a runner whose render

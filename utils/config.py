@@ -1092,13 +1092,13 @@ DATASET2MARKER_SIZE = {
 @dataclass
 class ManifoldVizConfig:
     """manifold_viz.yaml contents -- the whole manifold-viz subsystem: which trials run it (the
-    n-seeds/n-seeds-offset seed window), whether the raw per-eval embeddings outlive the post-trial render
+    n-seeds/n-seeds-offset seed window), which evals' raw embeddings outlive the post-trial render
     (store_cache), which panel groups are emitted and for which evals (stills), the per-method params, and
     colors."""
 
     n_seeds: int
     n_seeds_offset: int
-    store_cache: bool
+    store_cache: str | None  # {all, best, None}
     gif: dict
     bg_color: str | None
     plot_2panel: bool
@@ -1120,6 +1120,9 @@ class ManifoldVizConfig:
 
         if self.n_seeds_offset < 0:
             raise ValueError(f"n-seeds-offset must be >= 0, got {self.n_seeds_offset}")
+
+        if self.store_cache not in ("all", "best", None):
+            raise ValueError(f"store-cache must be 'all', 'best' or null, got {self.store_cache!r}")
 
         if self.stills not in ("all", "marked"):
             raise ValueError(f"stills must be 'all' or 'marked', got {self.stills!r}")

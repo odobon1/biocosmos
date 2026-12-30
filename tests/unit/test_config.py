@@ -155,7 +155,7 @@ def make_manifold_viz_config_dummy(**overrides):
     config = {
         "n-seeds": 1,
         "n-seeds-offset": 0,
-        "store-cache": True,
+        "store-cache": "all",
         "gif": {"frame-dur": {"short": 1500, "long": 3000}},
         "bg-color": None,
         "plot-2panel": True,
@@ -177,6 +177,13 @@ def test_manifold_viz_config_rejects_negative_n_seeds() -> None:
 def test_manifold_viz_config_rejects_negative_n_seeds_offset() -> None:
     with pytest.raises(ValueError, match="n-seeds-offset must be >= 0"):
         ManifoldVizConfig(**field_kwargs(make_manifold_viz_config_dummy(n_seeds_offset=-1)))
+
+
+def test_manifold_viz_config_rejects_invalid_store_cache() -> None:
+    with pytest.raises(ValueError, match="store-cache must be 'all', 'best' or null"):
+        ManifoldVizConfig(**field_kwargs(make_manifold_viz_config_dummy(store_cache="marked")))
+    for store_cache in ("all", "best", None):
+        ManifoldVizConfig(**field_kwargs(make_manifold_viz_config_dummy(store_cache=store_cache)))
 
 
 def test_manifold_viz_config_rejects_invalid_stills() -> None:

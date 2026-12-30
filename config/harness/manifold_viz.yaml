@@ -21,13 +21,15 @@ n-seeds: 1  # [int] >= 0; How many seeds the window spans; (0) Disables the whol
 n-seeds-offset: 0  # [int] >= 0; Where the window starts; (0) The first seed of every arm/coord/dataset group;
 # (1) Skip the first, viz the second; etc.
 
-store-cache: false  # {true, false}; (true) Keep each viz trial's raw per-eval embeddings (eval/all/EVAL_IDX/viz/cache/
-# embs.npz -- the bulk of a viz trial's footprint), the input a REFIT under new tsne.*/umap.* params
-# (tools.regen_manifold_viz) reads; (false) The post-trial render worker deletes each eval's embs.npz as the last
-# step of a trial's FULL render, once the UMAP fits have consumed it (a partial hand render -- evo_only/no_evo --
+store-cache: null  # {all, best, null}; Which of a viz trial's raw per-eval embeddings (eval/all/EVAL_IDX/viz/cache/
+# embs.npz -- the bulk of a viz trial's footprint) are kept: (all) Every eval's, the input a REFIT under new
+# tsne.*/umap.* params (tools.regen_manifold_viz) reads; (best) Only those of the trial's own-best eval
+# (trial_metadata.json's chkpt.best); (null) None. The post-trial render worker deletes the rest as the last
+# step of a trial's FULL render, once the UMAP fits have consumed them (a partial hand render -- evo_only/no_evo --
 # never deletes). The rest of the cache (projections.npz, orient_ref.pkl -- the fitted 2D coords) is kept either way,
-# so stills and GIFs can always be RE-RENDERED under edited render settings; only refits need the embeddings. Test
-# trials' eval/sel/viz/cache/ follows the same rule after their stills render
+# so stills and GIFs can always be RE-RENDERED under edited render settings; only refits need the embeddings. A test
+# trial's one eval (eval/sel/viz/cache/) keeps its embeddings under all and best and loses them under null, after its
+# stills render
 
 tsne:
   perplexity: 30

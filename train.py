@@ -902,7 +902,10 @@ def run_training(cfg):
         cleanup_ddp()
         return
 
-    modelw.crit = Criterion.build(cfg.loss, cfg.loss["loss1"], cfg.loss["loss2"], cfg.dataset, cfg.split["split"], cfg.split["train-pt"], device, cfg.general["batch-size"])
+    modelw.crit = Criterion.build(
+        cfg.loss, cfg.loss["loss1"], cfg.loss["loss2"], cfg.dataset, cfg.split["split"], cfg.split["train-pt"],
+        device, cfg.general["batch-size"], cfg_fosa=cfg.fosa,
+    )
 
     resume_state = None
     trial_state = None

@@ -245,9 +245,9 @@ class PrintLog:
 
         def branch_grad_l2_norm(branches) -> float:
             # aggregate over the branch tuple ([img-row, txt-col] each): norm of the
-            # elementwise-summed branch grads. One branch non-bifurcated (== its grad norm); for
-            # bif-bce the two un-halved branches each carry the full incoming grad, so the
-            # aggregate reads 2x the non-bifurcated norm -- consistent with the 2x loss reading.
+            # elementwise-summed branch grads. FOSA contributes two or four active logits.
+            # For bif-bce the two un-halved branches each carry the full incoming grad, so
+            # the aggregate reads 2x the non-bifurcated norm, consistent with the 2x loss.
             grads = [b.grad.float() for b in branches if b.grad is not None]
             if not grads:
                 return float("nan")
@@ -462,7 +462,7 @@ class PrintLog:
             "",
         ])
 
-        lines.extend(PrintLog._format_loss_block(cfg_train.loss, cfg_train.loss["loss1"], cfg_train.loss["loss2"]))  # loss block
+        lines.extend(PrintLog._format_loss_block(cfg_train.loss, cfg_train.fosa))  # loss block
 
         lines.extend(PrintLog._format_aug_block(cfg_train.aug_cfg))  # image augmentation block
 
@@ -526,12 +526,12 @@ class PrintLog:
         return lines_hw
 
     @staticmethod
-    def _format_loss_block(cfg_loss: dict, cfg_loss1: dict, cfg_loss2: dict) -> list[str]:
+    def _format_loss_block(cfg_loss: dict, cfg_fosa: dict) -> list[str]:
 
         lines = ["=== Loss ==="]
         # the live target specs with their blend weights (utils.loss.targ_specs)
         lambda_ = cfg_loss["blend"]["lambda"]
-        targs = [(w, cfg_targ["targ"]) for w, cfg_targ in ((1.0 - lambda_, cfg_loss1), (lambda_, cfg_loss2)) if w != 0.0]
+        targs = [(w, cfg_targ["targ"]) for w, cfg_targ in ((1.0 - lambda_, cfg_loss["loss1"]), (lambda_, cfg_loss["loss2"])) if w != 0.0]
         info = [
             ("Crit", cfg_loss["crit"]),
             ("Sim", cfg_loss["sim"]),
@@ -540,6 +540,15 @@ class PrintLog:
             *((("Shared Logit Scalars", cfg_loss["logits"]["scalars"]["shared"]),) if len(targs) > 1 and cfg_loss["blend"]["type"] == "loss" else ()),
             ("Unitless", cfg_loss["unitless"]),
         ]
+        if cfg_loss["bce"]["fosa"]:
+            info.extend([
+                ("FOSA sim type", cfg_fosa["sim-type"]),
+                ("FOSA loss weighting", cfg_fosa["loss-weighting"]),
+                ("FOSA orth", cfg_fosa["orth"]),
+                ("FOSA sharpness", cfg_fosa["sharpness"]),
+                ("FOSA root offset", cfg_fosa["offset-root"]),
+                ("FOSA tip offset", cfg_fosa["offset-tips"]),
+            ])
         lines.append(PrintLog._dash_aligned_lines(info))
 
         gamma, beta = cfg_loss["wting"]["cls-imb"]["inv-freq-gamma"], cfg_loss["wting"]["cls-imb"]["class-bal-beta"]

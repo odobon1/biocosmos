@@ -26,7 +26,7 @@ def _cfg(crit, lambda_=0.0, inv_freq_gamma=0.0, focal_gamma=0.0, dsmr=False, neu
     return {
         "crit": crit, "sim": "cos", "blend": {"lambda": lambda_, "type": "targ"}, "unitless": False,
         "xnce": {"block-res": None},
-        "bce": {"targ-mass-neut": neut},
+        "bce": {"fosa": False, "targ-mass-neut": neut},
         "wting": {
             "cls-imb": {"inv-freq-gamma": inv_freq_gamma, "class-bal-beta": 0.0, "norm": False},
             **({"focal-gamma": focal_gamma} if focal_gamma > 0.0 else {}),  # config load prunes the key when gamma = 0.0

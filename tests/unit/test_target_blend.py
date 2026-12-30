@@ -25,7 +25,7 @@ def _cfg(crit, lambda_, focal_gamma=0.0, blend_type="targ", unitless=False, dsmr
     return {
         "crit": crit, "sim": "cos", "blend": {"lambda": lambda_, "type": blend_type}, "unitless": unitless,
         "xnce": {"block-res": None if block_res is None else f"{block_res}-res"},
-        "bce": {"targ-mass-neut": neut},
+        "bce": {"fosa": False, "targ-mass-neut": neut},
         "wting": {
             "cls-imb": {"inv-freq-gamma": 0.5, "class-bal-beta": 0.0, "norm": False},
             **({"focal-gamma": focal_gamma} if focal_gamma > 0.0 else {}),

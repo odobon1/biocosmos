@@ -270,6 +270,7 @@ class TrainConfig:
     opt: dict  # optimizer.yaml
     lr: dict  # lr_schedule.yaml
     loss: dict
+    fosa: dict  # fosa.yaml, active under loss.bce.fosa
     ht: dict  # htargs.yaml
 
     reporting: dict  # reporting.yaml contents (get_config_train reads it live when not supplied)
@@ -461,6 +462,10 @@ class TrainConfig:
         if self.loss["logits"]["bce"]["center"] not in (None, "sim", "grad-proj", "grad-proj2"):
             raise ValueError(f"Unknown loss.logits.bce.center: '{self.loss['logits']['bce']['center']}', must be one of {{null, sim, grad-proj, grad-proj2}}")
 
+        fosa_on = self.loss["bce"]["fosa"]
+        if not isinstance(fosa_on, bool):
+            raise ValueError(f"loss.bce.fosa must be a bool, got {fosa_on!r}")
+
         bias_init = self.loss["logits"]["scalars"]["bce"]["bias"]["init"]
         if bias_init == "pos-prevalence":
             if self.loss["crit"] not in ("bce", "bif-bce"):
@@ -476,6 +481,35 @@ class TrainConfig:
                 f"({cls_imb['class-bal-beta']}) are both non-zero: the class-imbalance methods are mutually exclusive, "
                 "set the other's param to 0.0"
             )
+
+        if fosa_on:
+            fosa = self.fosa
+            if _resolve_model_family(self.model["arch"]["model-type"]) != "siglip" or self.loss["crit"] != "bce" or self.loss["sim"] != "cos":
+                raise ValueError("loss.bce.fosa requires a SigLIP model, loss.crit: bce and loss.sim: cos")
+            if len(live_targs) != 1:
+                raise ValueError("loss.bce.fosa requires one live target (loss.blend.lambda: 0 or 1)")
+            if cls_imb_on(self.loss) or self.loss["wting"]["focal-gamma"] != 0.0 or self.loss["wting"]["bce"]["dsmr"]:
+                raise ValueError("loss.bce.fosa does not support class-imbalance, focal or DSMR weighting")
+            if self.loss["unitless"] or self.loss["logits"]["bce"]["center"] is not None:
+                raise ValueError("loss.bce.fosa requires loss.unitless: false and loss.logits.bce.center: null")
+            if bias_init == "pos-prevalence":
+                raise ValueError("loss.bce.fosa uses memberships as mask positions, so bias.init: pos-prevalence does not apply")
+            if fosa["sim-type"] not in ("dot", "cos", "wtd-cos", "mass-scaled", "rms-scaled"):
+                raise ValueError(f"Unknown fosa.sim-type: {fosa['sim-type']!r}, must be one of "
+                                 "{dot, cos, wtd-cos, mass-scaled, rms-scaled}")
+            if fosa["loss-weighting"] not in (None, "mass", "rms"):
+                raise ValueError(f"Unknown fosa.loss-weighting: {fosa['loss-weighting']!r}, must be one of {{null, mass, rms}}")
+            if not isinstance(fosa["orth"], bool):
+                raise ValueError(f"fosa.orth must be a bool, got {fosa['orth']!r}")
+            for key in ("sharpness", "offset-root", "offset-tips"):
+                value = fosa[key]
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                    raise ValueError(f"fosa.{key} must be a finite number, got {value!r}")
+            if fosa["sharpness"] <= 0:
+                raise ValueError("fosa.sharpness must be positive")
+            root, tips = fosa["offset-root"], fosa["offset-tips"]
+            if root + tips >= 1:
+                raise ValueError("fosa.offset-root and offset-tips must sum to less than 1")
 
         block_resid = self.loss["xnce"]["block-res"]
         if block_resid not in (None, "alpha-res", "alpha-ires", "alpha-ures", "full-res", "full-ures"):
@@ -532,11 +566,19 @@ class TrainConfig:
         self.n_cpus = slurm_alloc["n_cpus"]
         self.ram = slurm_alloc["ram"]
 
-        # the tiled loss's row-block height for this trial's criterion (hardware.loss-chunk-size.{bce, xnce}; bce
-        # covers the BCE family, bce / bif-bce); None -> the full BxB path
-        crit_family = "xnce" if self.loss["crit"] == "xnce" else "bce"
+        # FOSA uses its own square tile size. Other losses keep their row-block heights.
+        # None selects the full BxB path for the active family.
+        if fosa_on:
+            crit_family = "fosa"
+        else:
+            crit_family = "xnce" if self.loss["crit"] == "xnce" else "bce"
         self.loss_chunk_size = self.hw.loss_chunk_size[crit_family]
         if self.loss_chunk_size is not None:
+            if crit_family == "fosa" and self.loss_chunk_size >= batch_size:
+                raise ValueError(
+                    f"hardware.loss-chunk-size.fosa ({self.loss_chunk_size}) must be smaller than "
+                    f"general.batch-size ({batch_size}) for square tiling. Use null for dense FOSA."
+                )
             # center: sim needs the full-batch sim mean IN-GRAPH per tile; the tiled path recovers it
             # exactly only through the cos-sim mean factorization mean(sim) = mean(img) . mean(txt)
             # (see utils/loss.py) -- geo sims have no such closed form. BCE family only: InfoNCE never
@@ -595,7 +637,7 @@ def targ_dependent_loss(loss: dict) -> bool:
 
 def inert_params(cfg: TrainConfig) -> dict[str, str]:
     """The params the effective config never reads -- the 'Inert iff' annotations of config/train/'s
-    model.yaml, optimizer.yaml, loss.yaml and htargs.yaml -- as {dot-path prefix: the setting that makes it so};
+    model.yaml, optimizer.yaml, loss.yaml, fosa.yaml and htargs.yaml -- as {dot-path prefix: the setting that makes it so};
     a prefix covers its whole subtree. A prefix two rules render inert keeps the first-listed reason."""
     is_siglip = "siglip" in cfg.model["arch"]["model-type"].lower()
     lambda_ = cfg.loss["blend"]["lambda"]
@@ -621,8 +663,12 @@ def inert_params(cfg: TrainConfig) -> dict[str, str]:
         ("loss.logits.scalars.shared", lambda_ in (0.0, 1.0), f"loss.blend.lambda is {lambda_} (a lone target)"),
         ("loss.logits.scalars.shared", cfg.loss["blend"]["type"] == "targ", "loss.blend.type is targ (one loss on one set of logits)"),
         ("loss.xnce", crit != "xnce", f"loss.crit is {crit}"),
-        ("loss.bce", crit != "bif-bce", f"loss.crit is {crit}"),
-        ("loss.bce", all(targ == "sp" for targ in live_targs), "every live target is sp (row mass already 1)"),
+        ("loss.bce", crit == "xnce", "loss.crit is xnce"),
+        ("loss.bce.fosa", crit != "bce", f"loss.crit is {crit}"),
+        ("loss.bce.fosa", not is_siglip, "model.arch.model-type is a CLIP model"),
+        ("fosa", not cfg.loss["bce"]["fosa"], "loss.bce.fosa is false"),
+        ("loss.bce.targ-mass-neut", crit != "bif-bce", f"loss.crit is {crit}"),
+        ("loss.bce.targ-mass-neut", all(targ == "sp" for targ in live_targs), "every live target is sp (row mass already 1)"),
         ("loss.wting.bce", crit == "xnce", "loss.crit is xnce"),
         ("loss.wting.cls-imb.norm", not cls_imb_on(cfg.loss),
          "loss.wting.cls-imb.inv-freq-gamma and loss.wting.cls-imb.class-bal-beta are both 0.0"),
@@ -880,7 +926,7 @@ def load_train_config_dict() -> dict:
     dot-path override addresses: every file lands whole under its cfg key (its config/harness/aliases.yaml
     config.file alias, else its stem) -- general.yaml under `general`, split.yaml
     under `split`, model.yaml under `model`, operational.yaml under `operational`, optimizer.yaml and
-    lr_schedule.yaml under their aliases `opt` and `lr`, loss.yaml under `loss` (its per-target `loss1` /
+    lr_schedule.yaml under their aliases `opt` and `lr`, fosa.yaml under `fosa`, loss.yaml under `loss` (its per-target `loss1` /
     `loss2` blocks included, so they are addressed as loss.loss1.* / loss.loss2.*)."""
     def _load(fpath):
         with open(fpath) as f:
@@ -890,7 +936,7 @@ def load_train_config_dict() -> dict:
     return {cfg_key(fpath.stem): _load(fpath)
             for fpath in (dpath / "general.yaml", dpath_harness / "split.yaml", dpath / "model.yaml",
                           dpath_harness / "operational.yaml", dpath / "optimizer.yaml", dpath / "lr_schedule.yaml",
-                          dpath / "loss.yaml")}
+                          dpath / "loss.yaml", dpath / "fosa.yaml")}
 
 def load_reporting_config_dict() -> dict:
     with open(paths["config"] / "harness" / "reporting.yaml") as f:
@@ -998,7 +1044,7 @@ class HardwareConfig:
 
     mixed_prec: bool  # bf16 autocast mixed precision for training and validation (bf16 needs no GradScaler)
     act_chkpt: bool
-    loss_chunk_size: dict  # {bce, xnce: int | None}; row-block height for the global-batch (BxB) loss per criterion family (bce: bce / bif-bce), row-band-sharded across ranks; None -> full BxB (no tiling/sharding). TrainConfig.loss_chunk_size is the trial's criterion's. See config/harness/hardware.yaml.
+    loss_chunk_size: dict  # bce / xnce row height or fosa square side length. None selects dense loss.
     cudnn_benchmark: bool  # torch.backends.cudnn.benchmark
     prefetch_factor: int
     max_n_workers_gpu: int | None
@@ -1014,9 +1060,9 @@ class HardwareConfig:
     pace: dict  # PACE ICE's section: likewise
 
     def __post_init__(self):
-        for crit_family in ("bce", "xnce"):
+        for crit_family in ("bce", "xnce", "fosa"):
             c = self.loss_chunk_size[crit_family]
-            if c is not None and not (isinstance(c, int) and c > 0 and (c & (c - 1)) == 0):
+            if c is not None and not (type(c) is int and c > 0 and (c & (c - 1)) == 0):
                 raise ValueError(f"hardware.loss-chunk-size.{crit_family} must be null or a positive power of 2; got {c!r}")
 
 

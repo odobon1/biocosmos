@@ -24,7 +24,7 @@ def _cfg(crit):
     return {
         "crit": crit, "sim": "cos", "blend": {"lambda": 0.0, "type": "targ"}, "unitless": False,
         "xnce": {"block-res": None},
-        "bce": {"targ-mass-neut": False},
+        "bce": {"fosa": False, "targ-mass-neut": False},
         "wting": {
             "cls-imb": {"inv-freq-gamma": 0.0, "class-bal-beta": 0.0, "norm": False},
             "bce": {"dsmr": False},

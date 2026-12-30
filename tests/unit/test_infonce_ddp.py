@@ -57,6 +57,7 @@ def cfg_infonce(lambda_=0.0, blend_type="targ", block=None, type_res="res", unit
     """The loss-level config (loss.yaml, as InfoNCECriterion reads it); block-res
     forbids class-imbalance and focal weighting (utils.config), so those sit at their off values."""
     return {
+        "bce": {"fosa": False, "targ-mass-neut": False},
         "crit": "xnce", "sim": "cos",
         "blend": {"lambda": lambda_, "type": blend_type},
         "unitless": unitless,

@@ -8,7 +8,7 @@ import math
 from utils.rank_encs import compute_rank_dists, compute_rank_dists_chunked, compute_rank_encs, shuffle_rank_encs
 from utils.phylo import PhyloVCV
 from utils.imb import build_wting, compute_cls_imb_wts, _pair_prob_freqs, _compute_wts
-from utils.head import compute_sim
+from utils.head import compute_fosa_sims, compute_sim
 from utils.utils import load_split
 
 import pdb
@@ -174,8 +174,9 @@ class Criterion(abc.ABC):
     dlogscale_correction = None  # this forward's block-res correction to logit_scale's gradient, or None
     block_stats = None  # this forward's block-res batch record (the correction(s) applied, per-term coverage), or None
 
-    def __init__(self, cfg_loss, cfg_loss1, cfg_loss2, dataset, split, train_pt, device, batch_size):
+    def __init__(self, cfg_loss, cfg_loss1, cfg_loss2, dataset, split, train_pt, device, batch_size, *, cfg_fosa):
         self.cfg = cfg_loss
+        self.fosa = cfg_fosa
         self.targ_specs = targ_specs(cfg_loss["blend"]["lambda"], cfg_loss1, cfg_loss2)
         self.device = device
         self.batch_size = batch_size
@@ -183,14 +184,14 @@ class Criterion(abc.ABC):
         self.counts = counts.to(device)
 
     @staticmethod
-    def build(cfg_loss, cfg_loss1, cfg_loss2, dataset, split, train_pt, device, batch_size):
+    def build(cfg_loss, cfg_loss1, cfg_loss2, dataset, split, train_pt, device, batch_size, *, cfg_fosa):
         crit_cls = {
             "xnce": InfoNCECriterion,
             "bce":     BCECriterion,
             "bif-bce": BifurcatedBCECriterion,
         }[cfg_loss["crit"]]
 
-        return crit_cls(cfg_loss, cfg_loss1, cfg_loss2, dataset, split, train_pt, device, batch_size)
+        return crit_cls(cfg_loss, cfg_loss1, cfg_loss2, dataset, split, train_pt, device, batch_size, cfg_fosa=cfg_fosa)
 
     def _targets(self, batch_size, class_encs_b, targ_data_b):
         """The live target specs' matrices Q_k, in targ_specs order; pt[B, B] each."""
@@ -822,6 +823,40 @@ class InfoNCECriterion(Criterion):
             Y64 = sum(c * Y_k for c, (_, Y_k) in zip(coeffs, terms64)) / sum(coeffs)
 
         return loss, loss_raw, Q, Y64
+
+def fosa_block(img, txt, Q, crit, compute_logits, *, scores_only=False):
+    """One dense or tiled FOSA block. Q positions the masks. Only active branches enter BCE.
+
+    Return the raw dots for diagnostics, including for cosine and scaled logits. All
+    normalization and weighting is inside the loss graph in training.
+    """
+    sims, divisors, weights = compute_fosa_sims(img, txt, Q, crit.fosa)
+    if scores_only:
+        # Evaluation needs only partial derivatives with respect to the active raw dots.
+        sims = tuple(s.detach().requires_grad_() for s in sims)
+    inputs = sims if divisors is None else tuple(s / n for s, n in zip(sims, divisors, strict=True))
+    clamp = crit.cfg["logits"]["scalars"]["scale"]["clamp"]
+    logits = tuple(compute_logits(s, clamp, None) for s in inputs)
+    labels = (1.0, 0.0, 0.5, 0.5) if crit.fosa["orth"] else (1.0, 0.0)
+    terms = tuple(
+        F.binary_cross_entropy_with_logits(z, torch.full_like(z, target), reduction="none")
+        for z, target in zip(logits, labels, strict=True)
+    )
+    if weights is not None:
+        # Keep each selected weight, including when the two cross terms are absent.
+        terms = tuple(w * term for w, term in zip(weights, terms, strict=True))
+    return sum(terms), logits, sims
+
+
+def fosa_full_batch(img, txt, class_encs_b, targ_data_b, crit, compute_logits, train):
+    """Dense FOSA with one live target and the same per-anchor reduction as BCECriterion."""
+    B = class_encs_b.size(0)
+    (Q,) = crit._targets(B, class_encs_b, targ_data_b)
+    loss_2d, logits, sims = fosa_block(img, txt, Q, crit, compute_logits)
+    loss = loss_2d.sum() / B
+    loss_raw = loss.detach()
+    return (loss if train else loss_raw), loss_raw, logits, sims, Q, Q
+
 
 class BCECriterion(Criterion):
     """
@@ -1884,7 +1919,9 @@ class _SimTargStatsAccum:
             self.maxs[field] = torch.maximum(self.maxs[field], vals.max())
             self.sums[field] += vals.double().sum()
             stride = max(1, vals.numel() // 4096)  # bound the median subsample per tile
-            self.samps[field].append(vals[::stride])
+            # A strided view would keep the full tile (or its whole target row block)
+            # alive until the end of the batch in FOSA and the other tiled losses.
+            self.samps[field].append(vals[::stride].clone())
         for field, (lo, hi) in self.hist_fields.items():
             # clamped: histc drops what falls outside its range, and a cosine can round an ulp past +-1
             self.hists[field] += torch.histc(tiles[field].clamp(lo, hi), bins=self.hist_bins, min=lo, max=hi).double()

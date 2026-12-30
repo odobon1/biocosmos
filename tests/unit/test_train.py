@@ -20,6 +20,7 @@ from models import CLIP_MODELS, SIGLIP_MODELS
 from train import TrainPipeline, _deliver_base_model, kill_chkpt, pass_epoch_span, examps_stop
 from tests.unit.test_chunked_loss_ddp import _free_port
 from utils import chkpt, stop
+from utils.log import PrintLog
 from utils.timing import TimeTracker
 from utils.train import ENV_SESSION, ArtifactManager, TrialData, copy_viz, format_mem, merge_mem
 from utils.utils import save_json, save_pickle, load_pickle
@@ -32,7 +33,7 @@ def _full_loss_cfg(crit="bce", lambda_=0.0):
         "blend": {"lambda": lambda_, "type": "targ"},
         "unitless": False,
         "xnce": {"block-res": None},
-        "bce": {"targ-mass-neut": False},
+        "bce": {"fosa": False, "targ-mass-neut": False},
         "wting": {
             "cls-imb": {"inv-freq-gamma": 0.5, "class-bal-beta": 0.0, "norm": True},
             "focal-gamma": 2.0,
@@ -40,7 +41,7 @@ def _full_loss_cfg(crit="bce", lambda_=0.0):
         },
         "logits": {
             "scalars": {
-                "shared": True,
+                "shared": True, "lr-factor": 1.0,
                 "scale": {"init": None, "freeze": False, "clamp": False},
                 "bce": {"bias": {"init": None, "freeze": False}},
             },
@@ -76,9 +77,13 @@ class _FakeCoordCfg:
         "dropout": {"patch-dropout": 0.0, "siglip": {"proj-head": 0.0, "stoch-depth": None}},
     })
     loss: dict = field(default_factory=_full_loss_cfg)
+    fosa: dict = field(default_factory=lambda: {
+        "sharpness": 17.5, "offset-root": 0.1, "offset-tips": 0.2,
+        "sim-type": "rms-scaled", "loss-weighting": "rms", "orth": True,
+    })
     opt: dict = field(default_factory=lambda: {"wd": 0.0, "wd-excl": {"text-vocab": True, "siglip": {"pooling-query": True}}})
     lr: dict = field(default_factory=lambda: {"warmup": 0.04})
-    hw: dict = field(default_factory=dict)
+    hw: dict = field(default_factory=lambda: {"loss_chunk_size": {"bce": 128, "xnce": None, "fosa": None}})
     live: dict = field(default_factory=dict)
 
     def __post_init__(self):
@@ -137,10 +142,12 @@ def test_save_metadata_coord_holds_a_coord_to_its_params_less_the_live_ones(tmp_
     # study's live params (TrainConfig.live) are the exception -- re-read between trials, they may read differently
     # by the next one: the file keeps them as the coord's first trial had them
     monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
-    cfg = _FakeCoordCfg(live={"lr": {"warmup": 0.04}, "hw": {"n-workers": 2}}, hw={"n_workers": 2, "mixed_prec": True})
+    cfg = _FakeCoordCfg(live={"lr": {"warmup": 0.04}, "hw": {"n-workers": 2}})
+    cfg.hw.update({"n_workers": 2, "mixed_prec": True})
     ArtifactManager.save_metadata_coord(cfg)
     config = json.loads((tmp_path / "config.json").read_text())
-    assert (config["lr"]["warmup"], config["hw"]) == (0.04, {"n-workers": 2, "mixed-prec": True}) and "live" not in config
+    assert config["lr"]["warmup"] == 0.04 and "live" not in config
+    assert config["hw"] == {"n-workers": 2, "mixed-prec": True, "loss-chunk-size": {"bce": 128, "xnce": None}}
 
     cfg.lr["warmup"], cfg.hw["n_workers"] = 0.5, 8  # the live params, re-read
     ArtifactManager.save_metadata_coord(cfg)
@@ -149,6 +156,50 @@ def test_save_metadata_coord_holds_a_coord_to_its_params_less_the_live_ones(tmp_
     cfg.hw["mixed_prec"] = False  # a frozen one
     with pytest.raises(AssertionError, match="Coord params changed!"):
         ArtifactManager.save_metadata_coord(cfg)
+
+
+@pytest.mark.parametrize("enabled,orth", [(False, True), (True, False), (True, True)])
+@pytest.mark.parametrize("tile_size", [None, 16])
+def test_save_metadata_coord_fosa(tmp_path, monkeypatch, enabled, orth, tile_size):
+    monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
+    cfg = _FakeCoordCfg()
+    cfg.hw["loss_chunk_size"]["fosa"] = tile_size
+    cfg.loss["bce"]["fosa"] = enabled
+    cfg.fosa["orth"] = orth
+    cfg.loss["wting"]["cls-imb"]["inv-freq-gamma"] = 0.0
+    del cfg.loss["wting"]["focal-gamma"]
+    cfg.loss["wting"]["bce"]["dsmr"] = False
+    ArtifactManager.save_metadata_coord(cfg)
+    config = json.loads((tmp_path / "config.json").read_text())
+    assert config["loss"]["bce"] == {"fosa": enabled}
+    if enabled:
+        assert config["fosa"] == cfg.fosa
+    else:
+        assert "fosa" not in config
+    assert config["hw"]["loss-chunk-size"] == ({"fosa": tile_size} if enabled else {"bce": 128, "xnce": None})
+
+
+@pytest.mark.parametrize("model,crit,targ", [("clip-vitb16", "bce", "mp"), ("siglip-vitb16", "bif-bce", "sp")])
+def test_save_metadata_coord_drops_inert_bce_toggles(tmp_path, monkeypatch, model, crit, targ):
+    monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path)
+    cfg = _FakeCoordCfg()
+    cfg.model["arch"]["model-type"] = model
+    cfg.loss["crit"] = crit
+    cfg.loss["loss1"]["targ"] = targ
+    ArtifactManager.save_metadata_coord(cfg)
+    config = json.loads((tmp_path / "config.json").read_text())
+    assert "bce" not in config["loss"] and "fosa" not in config
+
+
+def test_fosa_log_identifies_active_settings_only():
+    cfg = _FakeCoordCfg()
+    assert "FOSA" not in "\n".join(PrintLog._format_loss_block(cfg.loss, cfg.fosa))
+    cfg.loss["bce"]["fosa"] = True
+    cfg.fosa.update({"sim-type": "mass-scaled", "loss-weighting": "rms", "orth": False})
+    text = "\n".join(PrintLog._format_loss_block(cfg.loss, cfg.fosa))
+    for label, key in (("sim type", "sim-type"), ("loss weighting", "loss-weighting"), ("sharpness", "sharpness"),
+                       ("root offset", "offset-root"), ("tip offset", "offset-tips"), ("orth", "orth")):
+        assert any(line.startswith(f"FOSA {label}") and line.endswith(str(cfg.fosa[key])) for line in text.splitlines())
 
 
 def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
@@ -167,7 +218,7 @@ def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
     assert "type" not in config["loss"]["blend"] and config["loss"]["unitless"] is False  # a lone target: nothing to blend
     assert "shared" not in config["loss"]["logits"]["scalars"]  # ... and no second term to give its own logit scalars
     assert config["loss"]["loss1"] == {"targ": "mp"}  # the InfoNCE-only tsm sub-block pruned under a BCE crit
-    assert "bce" not in config["loss"]  # targ-mass-neut is bif-bce-only
+    assert config["loss"]["bce"] == {"fosa": False}  # targ-mass-neut is bif-bce-only
     assert config["loss"]["wting"]["cls-imb"] == {"inv-freq-gamma": 0.5, "norm": True}  # class-bal off (beta 0.0)
     assert "freeze" in config["loss"]["logits"]["scalars"]["bce"]["bias"]  # SigLIP logit_bias is a real Parameter
     assert config["opt"] == {"wd": 0.0}  # no weight decay: nothing for wd-excl to keep out of it
@@ -195,7 +246,7 @@ def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
     assert config["model"]["arch"]["clip"] == {"non-causal": True}
     assert config["loss"]["loss1"]["xnce"] == {"tsm": {"type": "linear", "sm-scale": "pinned"}}  # xnce + mp: block live
     wting = config["loss"]["wting"]
-    assert "bce" not in wting  # BCE-only
+    assert "bce" not in wting and "bce" not in config["loss"]  # BCE-only
     assert wting["cls-imb"] == {"class-bal-beta": 0.9999, "norm": False}  # inv-freq off (gamma 0.0)
     assert "bce" not in config["loss"]["logits"]["scalars"]  # InfoNCE carries no logit bias, whichever the family
     assert config["opt"]["wd-excl"] == {"text-vocab": True}  # a CLIP model has no pooling query

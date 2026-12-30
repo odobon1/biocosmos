@@ -1,0 +1,15 @@
+# FROZEN at campaign launch, into artifacts/CAMP/camp_baseline_config.json --
+# edits never reach an existing campaign; every trial of it, original or added later, reads this snapshot.
+# Except the params config/harness/live.yaml lists: those a campaign re-reads from here before every trial.
+
+# Fuzzy ordered subspace allocation. Enable with loss.bce.fosa for SigLIP.
+# Each pair's membership Q sets the mask center at offset-root + Q * (1 - offset-root - offset-tips).
+# Inert iff (loss.bce.fosa: false)
+sharpness: 20.0  # Positive sigmoid slope multiplier
+offset-root: 0.0  # Either offset may be negative, which puts mask centers outside the embedding. Their sum must be below 1
+offset-tips: 0.0
+
+sim-type: mass-scaled  # {dot, cos, wtd-cos, mass-scaled, rms-scaled}
+loss-weighting: mass  # {null, mass, rms}
+orth: true  # {true, false}
+# false omits both cross terms without changing the other weights. The cos and wtd-cos variants then coincide.

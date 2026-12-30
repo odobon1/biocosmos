@@ -103,7 +103,7 @@ class TrialData:
             # sim_hist / targ_hist / p_hist: per batch, the similarities binned over [-1, 1] and the blended
             # targets and predicted pair probabilities binned over [0, 1] (a list of bin fractions, not a
             # scalar) -- the curve strips render them as heatmap columns. p_hist is recorded only for a
-            # BCE-family loss (sim_targ_batch_stats), so an excluded series stays empty.
+            # single-probability BCE-family loss (FOSA has no single pair probability).
             "sim_hist": [],
             "targ_hist": [],
             "p_hist": [],
@@ -545,6 +545,14 @@ class ArtifactManager:
             crit = loss["crit"]
             is_bce_family = crit in ("bce", "bif-bce")  # sigmoid-BCE losses; wting.bce applies
 
+            # FOSA has its own square tile size (null for dense), independent of the BCE and InfoNCE row sizes.
+            chunks = metadata["hw"]["loss-chunk-size"]
+            if loss["bce"]["fosa"]:
+                metadata["hw"]["loss-chunk-size"] = {"fosa": chunks["fosa"]}
+            else:
+                del metadata["fosa"]
+                del chunks["fosa"]
+
             # blend.type: a lone target has nothing to blend, and on shared logit scalars without a loss
             # factor that reads the target (unitless, focal, DSMR, targ-mass-neut, block-res) the loss
             # is affine in it -- a loss blend is then the target blend's loss, value and gradients. Taken
@@ -572,8 +580,13 @@ class ArtifactManager:
             if is_bce_family:
                 del loss["xnce"]
 
-            # bce sub-block (targ-mass-neut): read only by the bifurcated variant
-            if crit != "bif-bce":
+            # Only SigLIP's ordinary BCE can select FOSA. Bifurcated BCE reads targ-mass-neut
+            # when a live target can have non-unit row mass.
+            if crit != "bce" or not is_siglip:
+                del loss["bce"]["fosa"]
+            if crit != "bif-bce" or all(loss[k]["targ"] == "sp" for k in ("loss1", "loss2") if k in loss):
+                del loss["bce"]["targ-mass-neut"]
+            if not loss["bce"]:
                 del loss["bce"]
 
             # weighting: drop params the loss type never reads (the bce sub-block is BCE-only -- absent

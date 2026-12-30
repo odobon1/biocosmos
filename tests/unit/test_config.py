@@ -15,8 +15,9 @@ def _loss_cfg(lambda_=0.0, **overrides):
     cfg = {
         "crit": "bce", "sim": "cos", "blend": {"lambda": lambda_, "type": "targ"}, "unitless": False,
         "xnce": {"block-res": None},
+        "bce": {"fosa": False},
         "wting": {"cls-imb": {"inv-freq-gamma": 0.0, "class-bal-beta": 0.0}, "focal-gamma": 0.0},
-        "logits": {"scalars": {"shared": True, "lr-factor": 1.0, "scale": {"init": None}, "bce": {"bias": {"init": None}}}, "bce": {"center": None}},
+        "logits": {"scalars": {"shared": True, "lr-factor": 1.0, "scale": {"init": None}, "bce": {"bias": {"init": None, "freeze": False}}}, "bce": {"center": None}},
     }
     cfg.update(overrides)
     return cfg
@@ -47,6 +48,7 @@ def make_train_config_dummy(**overrides):
             "freeze": {"text": False, "image": True},
         },
         "loss": _loss_cfg(),
+        "fosa": {"sharpness": 20.0, "offset-root": 0.0, "offset-tips": 0.0, "sim-type": "dot", "loss-weighting": None, "orth": True},
         "lr": {"init": 1.0e-5, "decay-factor": 1.0e-3, "warmup": 0.02},
         "opt": {
             "wd": 0.0,
@@ -58,7 +60,7 @@ def make_train_config_dummy(**overrides):
         "hw": {
             "mixed-prec": True,
             "act-chkpt": False,
-            "loss-chunk-size": {"bce": None, "xnce": None},
+            "loss-chunk-size": {"bce": None, "xnce": None, "fosa": None},
             "cudnn-benchmark": False,
             "prefetch-factor": 4,
             "max-n-workers-gpu": None,
@@ -385,7 +387,7 @@ def test_train_config_reads_hw_from_cfg_dict(monkeypatch: pytest.MonkeyPatch) ->
     cfg = TrainConfig(**field_kwargs(make_train_config_dummy(hw={
         "mixed-prec": False,
         "act-chkpt": True,
-        "loss-chunk-size": {"bce": None, "xnce": None},
+        "loss-chunk-size": {"bce": None, "xnce": None, "fosa": None},
         "cudnn-benchmark": True,
         "prefetch-factor": 8,
         "max-n-workers-gpu": 3,
@@ -807,7 +809,7 @@ def test_train_config_loss_chunk_size_is_the_criterions_own(monkeypatch: pytest.
         cfg_dict = make_train_config_dummy()  # batch_size 8
         cfg_dict["loss"]["crit"] = crit
         cfg_dict["loss"]["loss1"]["targ"] = "mp"
-        cfg_dict["hw"]["loss-chunk-size"] = {"bce": 8, "xnce": 4}
+        cfg_dict["hw"]["loss-chunk-size"] = {"bce": 8, "xnce": 4, "fosa": 16}
         assert TrainConfig(**field_kwargs(cfg_dict)).loss_chunk_size == chunk
 
     # ... its validations included: an entry the batch size could not band-shard over is no error under the other family
@@ -815,7 +817,7 @@ def test_train_config_loss_chunk_size_is_the_criterions_own(monkeypatch: pytest.
         cfg_dict = make_train_config_dummy()  # batch_size 8: 8 % 16 != 0
         cfg_dict["loss"]["crit"] = crit
         cfg_dict["loss"]["loss1"]["targ"] = "mp"
-        cfg_dict["hw"]["loss-chunk-size"] = chunks
+        cfg_dict["hw"]["loss-chunk-size"] = {**chunks, "fosa": 16}
         assert TrainConfig(**field_kwargs(cfg_dict)).loss_chunk_size is None
 
 
@@ -850,9 +852,18 @@ def test_train_config_rejects_unknown_center(monkeypatch: pytest.MonkeyPatch) ->
         TrainConfig(**field_kwargs(cfg_dict))
 
 
-def test_train_config_accepts_pos_prevalence_bias_init(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def stub_config_inputs(monkeypatch):
     patch_hw(monkeypatch)
 
+    class Split:
+        def get_data(self, partition):
+            return range(32)
+
+    monkeypatch.setattr(config, "load_split", lambda dataset, split: Split())
+
+
+def test_train_config_accepts_pos_prevalence_bias_init(stub_config_inputs) -> None:
     for crit in ("bce", "bif-bce"):
         cfg_dict = make_train_config_dummy()
         cfg_dict["loss"]["crit"] = crit
@@ -862,10 +873,8 @@ def test_train_config_accepts_pos_prevalence_bias_init(monkeypatch: pytest.Monke
         assert cfg.loss["logits"]["scalars"]["bce"]["bias"]["init"] == "pos-prevalence"
 
 
-def test_train_config_rejects_pos_prevalence_bias_init_with_infonce(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_train_config_rejects_pos_prevalence_bias_init_with_infonce(stub_config_inputs) -> None:
     # the prevalence is defined by the BCE-family criterion's weighting; the bias is inert under InfoNCE anyway
-    patch_hw(monkeypatch)
-
     cfg_dict = make_train_config_dummy()
     cfg_dict["loss"]["crit"] = "xnce"
     cfg_dict["loss"]["logits"]["scalars"]["bce"]["bias"]["init"] = "pos-prevalence"
@@ -873,9 +882,7 @@ def test_train_config_rejects_pos_prevalence_bias_init_with_infonce(monkeypatch:
         TrainConfig(**field_kwargs(cfg_dict))
 
 
-def test_train_config_rejects_unknown_bias_init(monkeypatch: pytest.MonkeyPatch) -> None:
-    patch_hw(monkeypatch)
-
+def test_train_config_rejects_unknown_bias_init(stub_config_inputs) -> None:
     cfg_dict = make_train_config_dummy()
     cfg_dict["loss"]["logits"]["scalars"]["bce"]["bias"]["init"] = "pos_prevalance"
     with pytest.raises(ValueError, match="Unknown loss.logits.scalars.bce.bias.init"):
@@ -1023,7 +1030,7 @@ def test_train_config_rejects_sim_center_with_geo_under_chunking(monkeypatch: py
     patch_hw(monkeypatch)
 
     cfg_dict = make_train_config_dummy(loss=_loss_cfg(  # batch_size 8
-        sim="geo", logits={"scalars": {"shared": True, "lr-factor": 1.0, "scale": {"init": None}, "bce": {"bias": {"init": None}}}, "bce": {"center": "sim"}}))
+        sim="geo", logits={"scalars": {"shared": True, "lr-factor": 1.0, "scale": {"init": None}, "bce": {"bias": {"init": None, "freeze": False}}}, "bce": {"center": "sim"}}))
     cfg_dict["hw"]["loss-chunk-size"]["bce"] = 8
 
     with pytest.raises(ValueError, match="center: sim requires loss.sim: cos"):
@@ -1035,7 +1042,7 @@ def test_train_config_rejects_sim_center_with_geo_under_chunking_bif(monkeypatch
     patch_hw(monkeypatch)
 
     cfg_dict = make_train_config_dummy(loss=_loss_cfg(  # batch_size 8
-        crit="bif-bce", sim="geo", logits={"scalars": {"shared": True, "lr-factor": 1.0, "scale": {"init": None}, "bce": {"bias": {"init": None}}}, "bce": {"center": "sim"}}))
+        crit="bif-bce", sim="geo", logits={"scalars": {"shared": True, "lr-factor": 1.0, "scale": {"init": None}, "bce": {"bias": {"init": None, "freeze": False}}}, "bce": {"center": "sim"}}))
     cfg_dict["hw"]["loss-chunk-size"]["bce"] = 8
 
     with pytest.raises(ValueError, match="center: sim requires loss.sim: cos"):
@@ -1047,7 +1054,7 @@ def test_train_config_accepts_sim_center_with_geo_under_infonce_chunking(monkeyp
     patch_hw(monkeypatch)
 
     cfg_dict = make_train_config_dummy(loss=_loss_cfg(  # batch_size 8
-        crit="xnce", sim="geo", logits={"scalars": {"shared": True, "lr-factor": 1.0, "scale": {"init": None}, "bce": {"bias": {"init": None}}}, "bce": {"center": "sim"}}))
+        crit="xnce", sim="geo", logits={"scalars": {"shared": True, "lr-factor": 1.0, "scale": {"init": None}, "bce": {"bias": {"init": None, "freeze": False}}}, "bce": {"center": "sim"}}))
     cfg_dict["loss"]["loss1"]["targ"] = "mp"
     cfg_dict["hw"]["loss-chunk-size"]["xnce"] = 8
 
@@ -1059,7 +1066,7 @@ def _full_loss_cfg(crit="bce", inv_freq_gamma=0.0, class_bal_beta=0.0, lambda_=0
     return {
         "crit": crit, "sim": "cos", "blend": {"lambda": lambda_, "type": "targ"}, "unitless": unitless,
         "xnce": {"block-res": None},
-        "bce": {"targ-mass-neut": False},
+        "bce": {"fosa": False, "targ-mass-neut": False},
         "wting": {
             "cls-imb": {"inv-freq-gamma": inv_freq_gamma, "class-bal-beta": class_bal_beta, "norm": False},
             "focal-gamma": 0.0,
@@ -1073,6 +1080,121 @@ def _full_loss_cfg(crit="bce", inv_freq_gamma=0.0, class_bal_beta=0.0, lambda_=0
 
 def _full_targ_cfg(targ="mp", tsm_type="softmax"):
     return {"targ": targ, "xnce": {"tsm": {"type": tsm_type, "sm-scale": "pinned"}}}
+
+
+@pytest.fixture
+def fosa_cfg(stub_config_inputs):
+    cfg = make_train_config_dummy(loss=_full_loss_cfg(), loss1=_full_targ_cfg("phylo"), loss2=_full_targ_cfg("mp"))
+    cfg["model"]["arch"]["model-type"] = "siglip-vitb16"
+    cfg["loss"]["bce"]["fosa"] = True
+    return cfg
+
+
+@pytest.mark.parametrize("size, lambda_, bias", [(None, 0.0, None), (4, 1.0, 0.0), (2, 0.0, -1.0)])
+def test_fosa_dense_or_tiled_with_one_target(fosa_cfg, size, lambda_, bias):
+    # Ordinary BCE's row size is deliberately too large for this batch. FOSA ignores it.
+    fosa_cfg["hw"]["loss-chunk-size"].update(bce=16, fosa=size)
+    fosa_cfg["loss"]["blend"]["lambda"] = lambda_
+    fosa_cfg["loss"]["logits"]["scalars"]["bce"]["bias"] = {"init": bias, "freeze": bias == 0.0}
+    fosa_cfg["_overrides"] = {"fosa.offset-root": 0.2, "fosa.sharpness": 16}
+    cfg = get_config_train(fosa_cfg)
+    assert cfg.loss_chunk_size == cfg.hw.loss_chunk_size["fosa"] == size
+    assert cfg.loss["bce"]["fosa"] is True
+    assert cfg.fosa == {"offset-root": 0.2, "offset-tips": 0.0, "sharpness": 16, "sim-type": "dot", "loss-weighting": None, "orth": True}
+    assert cfg.loss["logits"]["scalars"]["bce"]["bias"] == {"init": bias, "freeze": bias == 0.0}
+
+
+@pytest.mark.parametrize("sim", ["dot", "cos", "wtd-cos", "mass-scaled", "rms-scaled"])
+@pytest.mark.parametrize("weighting", [None, "mass", "rms"])
+@pytest.mark.parametrize("orth", [True, False])
+def test_fosa_scoring_options_are_independent_overrides(fosa_cfg, sim, weighting, orth):
+    fosa_cfg["loss"]["bce"]["fosa"] = False
+    fosa_cfg["_overrides"] = {"loss.bce.fosa": True, "fosa.sim-type": sim, "fosa.loss-weighting": weighting,
+                              "fosa.orth": orth, "loss.loss1.targ": "sp"}
+    cfg = get_config_train(fosa_cfg)
+    assert cfg.fosa["sim-type"] == sim and cfg.fosa["loss-weighting"] == weighting
+    assert cfg.fosa["orth"] is orth
+    assert "loss.bce.targ-mass-neut" in inert_params(cfg)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("init", [None, 0.0, -1.0])
+@pytest.mark.parametrize("freeze", [False, True])
+def test_fosa_toggle_preserves_bce_bias_settings(fosa_cfg, enabled, init, freeze):
+    fosa_cfg["loss"]["logits"]["scalars"]["bce"]["bias"] = {"init": init, "freeze": freeze}
+    fosa_cfg["_overrides"] = {"loss.bce.fosa": enabled}
+    cfg = get_config_train(fosa_cfg)
+    assert cfg.loss["logits"]["scalars"]["bce"]["bias"] == {"init": init, "freeze": freeze}
+
+
+@pytest.mark.parametrize("key, value, expected", [
+    ("init", 0.0, {"init": 0.0, "freeze": False}),
+    ("freeze", True, {"init": None, "freeze": True}),
+])
+def test_fosa_bias_overrides_are_independent(fosa_cfg, key, value, expected):
+    fosa_cfg["_overrides"] = {f"loss.logits.scalars.bce.bias.{key}": value}
+    cfg = get_config_train(fosa_cfg)
+    assert cfg.loss["logits"]["scalars"]["bce"]["bias"] == expected
+
+
+@pytest.mark.parametrize("orth", [True, False])
+def test_fosa_rejects_pos_prevalence_bias_init(fosa_cfg, orth):
+    fosa_cfg["_overrides"] = {"fosa.orth": orth, "loss.logits.scalars.bce.bias.init": "pos-prevalence"}
+    with pytest.raises(ValueError, match=r"loss\.bce\.fosa.*pos-prevalence"):
+        get_config_train(fosa_cfg)
+
+
+@pytest.mark.parametrize("key, value", [
+    ("model.arch.model-type", "clip-vitb16"), ("loss.crit", "bif-bce"), ("loss.crit", "xnce"), ("loss.sim", "geo"),
+    ("loss.blend.lambda", 0.4), ("loss.unitless", True), ("loss.logits.bce.center", "sim"),
+    ("loss.wting.cls-imb.inv-freq-gamma", 0.5),
+    ("loss.wting.cls-imb.class-bal-beta", 0.9), ("loss.wting.focal-gamma", 2.0), ("loss.wting.bce.dsmr", True),
+    ("fosa.sim-type", "geo"), ("fosa.sim-type", None), ("fosa.sim-type", False),
+    ("fosa.loss-weighting", "null"), ("fosa.loss-weighting", "weighted"), ("fosa.loss-weighting", True),
+    ("fosa.orth", 0), ("fosa.orth", 1), ("fosa.orth", "false"), ("fosa.orth", None),
+    ("loss.bce.fosa", 1), ("fosa.sharpness", 0), ("fosa.sharpness", float("inf")),
+    ("fosa.offset-tips", True), ("fosa.offset-tips", float("nan")),
+])
+def test_fosa_rejects_invalid_settings(fosa_cfg, key, value):
+    with pytest.raises(ValueError, match="fosa"):
+        TrainConfig(**field_kwargs(apply_overrides(fosa_cfg, {key: value})))
+
+
+@pytest.mark.parametrize("size", [0, -2, True, 1.5, 3, "4", 8, 16])
+def test_fosa_rejects_invalid_tile_size(fosa_cfg, size):
+    fosa_cfg["hw"]["loss-chunk-size"]["fosa"] = size
+    with pytest.raises(ValueError, match="loss-chunk-size.fosa"):
+        TrainConfig(**field_kwargs(fosa_cfg))
+
+
+def test_fosa_requires_whole_tiles_per_rank(fosa_cfg, monkeypatch):
+    monkeypatch.setattr("utils.config.compute_dataloader_workers_prefetch",
+                        lambda **kw: (2, 2, {"n_gpus": 2, "n_cpus": 4, "ram": 32}))
+    fosa_cfg["general"]["batch-size"] = 12
+    fosa_cfg["hw"]["loss-chunk-size"]["fosa"] = 4
+    with pytest.raises(ValueError, match="world_size .* x hardware.loss-chunk-size.fosa"):
+        TrainConfig(**field_kwargs(fosa_cfg))
+
+
+def test_fosa_offsets_must_leave_a_positive_interval(fosa_cfg):
+    fosa_cfg["fosa"].update({"offset-root": 0.25, "offset-tips": 0.75})
+    with pytest.raises(ValueError, match="sum to less than 1"):
+        TrainConfig(**field_kwargs(fosa_cfg))
+
+
+def test_fosa_accepts_negative_offsets(fosa_cfg):
+    fosa_cfg["fosa"].update({"offset-root": -0.1, "offset-tips": -0.25})
+    cfg = TrainConfig(**field_kwargs(fosa_cfg))
+    assert (cfg.fosa["offset-root"], cfg.fosa["offset-tips"]) == (-0.1, -0.25)
+
+
+def test_fosa_overrides_are_inert_when_disabled(fosa_cfg):
+    fosa_cfg["loss"]["bce"]["fosa"] = False
+    cfg = TrainConfig(**field_kwargs(fosa_cfg))
+    _check_overrides_live(cfg, {"loss.bce.fosa": False})
+    for name in ("sharpness", "offset-root", "offset-tips", "sim-type", "loss-weighting", "orth"):
+        with pytest.raises(ValueError, match="loss.bce.fosa is false"):
+            _check_overrides_live(cfg, {f"fosa.{name}": 0.2})
 
 
 def test_get_config_train_rejects_inert_override(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1131,10 +1253,10 @@ def test_inert_params_clip_lone_bce_loss(monkeypatch: pytest.MonkeyPatch) -> Non
     inert = inert_params(cfg)
     assert {
         "model.arch.siglip", "model.dropout.siglip", "ht", "loss.loss2",
-        "loss.loss1.xnce", "loss.bce",
+        "loss.loss1.xnce", "loss.bce.targ-mass-neut", "loss.bce.fosa", "fosa",
         "loss.wting.cls-imb.norm", "loss.logits.scalars.bce.bias.freeze",  # CLIP's fixed 0.0 bias buffer
     } <= inert.keys()
-    assert inert["loss.bce"] == "loss.crit is bce"
+    assert inert["loss.bce.targ-mass-neut"] == "loss.crit is bce"
     assert "loss.loss1" not in inert
     # live: the family's own block, the toggles themselves, the BCE-path logit params under a BCE crit
     _check_overrides_live(cfg, {
@@ -1205,7 +1327,7 @@ def test_inert_params_targ_mass_neut_under_bif_bce(monkeypatch: pytest.MonkeyPat
     patch_hw(monkeypatch)
     cfg = TrainConfig(**field_kwargs(make_train_config_dummy(loss=_full_loss_cfg(crit="bif-bce"), loss1=_full_targ_cfg(targ), loss2=_full_targ_cfg())))
 
-    assert inert_params(cfg).get("loss.bce") == reason
+    assert inert_params(cfg).get("loss.bce.targ-mass-neut") == reason
 
 
 def test_inert_params_targ_mass_neut_live_when_any_live_target_has_mass(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1213,7 +1335,7 @@ def test_inert_params_targ_mass_neut_live_when_any_live_target_has_mass(monkeypa
     patch_hw(monkeypatch)
     cfg = TrainConfig(**field_kwargs(make_train_config_dummy(loss=_full_loss_cfg(crit="bif-bce", lambda_=0.3), loss1=_full_targ_cfg("sp"), loss2=_full_targ_cfg("mp"))))
 
-    assert "loss.bce" not in inert_params(cfg)
+    assert "loss.bce.targ-mass-neut" not in inert_params(cfg)
 
 
 def test_inert_params_linear_tsm_makes_sm_scale_inert(monkeypatch: pytest.MonkeyPatch) -> None:

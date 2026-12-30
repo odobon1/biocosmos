@@ -1,0 +1,14 @@
+baseline-overrides:
+  - general.batch-size: 512
+  - hw.loss-chunk-size.fosa: null
+  - loss.bce.fosa: true
+  - model.arch.model-type: siglip-vitb16
+  - loss.crit: bce
+  # - general.chain-floor: null
+  - loss.sim: cos
+  - loss.loss1.targ: phylo
+  - loss.blend.lambda: 0.0
+  - ht.kernel: bm
+  - loss.logits.scalars.bce.bias.init: 0.0
+  - loss.logits.scalars.bce.bias.freeze: true
+  - operational.kill-thresh: 0.5

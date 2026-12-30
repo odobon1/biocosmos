@@ -1,0 +1,18 @@
+active: true
+
+datasets: [cub]
+
+n-trials-screen: 1
+n-trials-refine: null
+trainval: false
+
+baseline-overrides:
+  - NEpochs: 2
+  - general.n-chkpts: 2
+  - general.batch-size: 128
+
+ablation-arms:
+  - - {name: FOSA}
+
+hpo-coords:
+  - hw.loss-chunk-size.fosa: [null, 32, 64]

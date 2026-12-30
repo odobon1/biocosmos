@@ -18,12 +18,14 @@ from utils.paths import paths
 from utils.loss import (
     chunked_bce_loss_backward,
     chunked_infonce_loss_backward,
+    fosa_full_batch,
     hard_pair_similarity_margin,
     infonce_batch_stats,
     pos_prevalence,
     sep_logit_scalars,
 )
 from utils.head import compute_sim
+from utils.fosa_chunked import chunked_fosa_loss_backward
 from utils.data import make_image_preprocessor_inference, make_image_preprocessor_train, normalize_imgs_u8
 from utils.config import TrainConfig
 
@@ -190,11 +192,23 @@ def sim_targ_batch_stats(sim: torch.Tensor, targs: torch.Tensor, hpsm_kappas: Li
         stats["p_hist"] = hists[2 * hist_bins:]
     return stats
 
-def stat_logits(logits, cfg_loss):
-    """The logits sim_targ_batch_stats should derive p_hist from: the branch tuple's first entry
-    (identical values across branches) for a BCE-family loss, else None -- sigmoid is only the
-    model's pair probability under the sigmoid-BCE path."""
-    return logits[0] if cfg_loss["crit"] in ("bce", "bif-bce") else None
+@torch.no_grad()
+def _pair_stats(sims, targs, logits, cfg_loss, cfg_curves, img, txt):
+    """Training and eval share one set of similarity and membership diagnostics.
+
+    The two remaining dots with orth disabled do not sum to full cosine. Read it
+    directly for both settings. FOSA has no single pair probability, so omit P.
+    """
+    if cfg_loss["bce"]["fosa"]:
+        with torch.autocast(device_type=img.device.type, enabled=False):
+            sim = img.to(sims[0].dtype) @ txt.to(sims[0].dtype).T
+        stat_logits = None
+    else:
+        sim = sims[0]
+        stat_logits = logits[0] if cfg_loss["crit"] in ("bce", "bif-bce") else None
+    return sim_targ_batch_stats(sim, targs, cfg_curves["hpsm"]["kappas"], cfg_curves["hist-bins"],
+                                logits=stat_logits)
+
 
 def text_tok_counts(tokenizer, toks: torch.Tensor) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
     """Per-text token counts of a tokenized batch (toks: pt[L, T], padded out to the context length T):
@@ -612,7 +626,9 @@ class VLMWrapper(abc.ABC):
         The similarity/logit matrices are returned as branch tuples, every branch [img-row,
         txt-col], so downstream grad logging sums branches elementwise regardless of variant:
 
-        - non-bifurcated crits: 1-tuples (sim,) / (logits,).
+        - FOSA uses one raw dot and logit per active term (++, -- and optionally +-, -+).
+          Both target slots contain Q, the memberships that position the masks.
+        - ordinary non-bifurcated crits: 1-tuples (sim,) / (logits,).
         - bifurcated crits: 2-tuples (i2t, t2i). The i2t branch detaches the text embeddings, the
           t2i branch the image embeddings, so each branch's gradient flows into one tower only;
           the branches rejoin only at the final scalar loss (the criterion consumes the t2i
@@ -635,6 +651,10 @@ class VLMWrapper(abc.ABC):
         """
         model = self._unwrapped_model
         crit = self.crit
+        if crit.cfg["bce"]["fosa"]:
+            # Masks require pair memberships before forming similarities.
+            return fosa_full_batch(embs_img_all, embs_txt_all, class_encs_all, targ_data_all,
+                                   crit, self.compute_logits, train)
         clamp = crit.cfg["logits"]["scalars"]["scale"]["clamp"]
         # loss.logits.bce.* is the sigmoid / BCE path's and declared inert under InfoNCE (utils.config.inert_params),
         # so it is not read there. It is a no-op there in exact arithmetic -- a row softmax is shift-invariant, so
@@ -673,10 +693,11 @@ class VLMWrapper(abc.ABC):
         targs: torch.Tensor,
         y: torch.Tensor,
         logits: Tuple[torch.Tensor, ...],
+        img: torch.Tensor,
+        txt: torch.Tensor,
     ) -> Dict[str, Any]:
         """
-        The batch's stats: sim_targ_batch_stats (sims[0] / logits[0]: branch values are identical, so
-        the first branch carries them) plus, for an InfoNCE loss, the reachable-optimum diagnostics
+        Pair diagnostics (_pair_stats) plus, for an InfoNCE loss, the reachable-optimum diagnostics
         (infonce_batch_stats: the logit-scale gradient and the KL decompositions, and the row-wise
         target-implied scale bounds), which take the raw log-scale parameter and its clamp flag: from
         them the alpha the logits carry (post-clamp, as compute_logits applies it) and, for the
@@ -684,8 +705,7 @@ class VLMWrapper(abc.ABC):
         """
         cfg_loss = self.cfg.loss
         cfg_curves = self.cfg.reporting["learning-curves"]
-        stats = sim_targ_batch_stats(sims[0], targs, cfg_curves["hpsm"]["kappas"], cfg_curves["hist-bins"],
-                                     logits=stat_logits(logits, cfg_loss))
+        stats = _pair_stats(sims, targs, logits, cfg_loss, cfg_curves, img, txt)
         if cfg_loss["crit"] == "xnce":
             logit_scale = self._unwrapped_model.logit_scale
             stats.update(infonce_batch_stats(sims[0], targs, y, logits[0], logit_scale.detach(), cfg_loss["logits"]["scalars"]["scale"]["clamp"]))
@@ -753,7 +773,7 @@ class VLMWrapper(abc.ABC):
             if t.requires_grad:
                 t.retain_grad()
 
-        batch_stats = self._batch_stats(sims, targs, y, logits) if diag["sim-targ-stats"] else None
+        batch_stats = self._batch_stats(sims, targs, y, logits, embs_img_b, embs_txt_b) if diag["sim-targ-stats"] else None
         return loss, loss_raw, embs_img_b, embs_txt_b, logits, class_encs_b, batch_stats, sims
 
     def _gather_batch(
@@ -845,9 +865,9 @@ class VLMWrapper(abc.ABC):
         - loss ----------- Scalar loss (or None)
         - embs_img_b ----- Batch of normalized image embeddings; pt[B, D]
         - embs_txt_b ----- Batch of normalized text embeddings; pt[B, D]
-        - logits --------- Branch tuple of [img-row, txt-col] logit matrices ((logits,) non-bifurcated,
-                           (i2t, t2i) bifurcated -- see _loss_full_batch), grads retained for the
-                           logit-grad-norm log; None if loss_flag is False
+        - logits --------- Tuple of [img-row, txt-col] matrices (two or four for FOSA, two for
+                           bifurcated BCE, one otherwise). Gradients are retained for the logit norm when
+                           enabled. None if loss_flag is False.
         - class_encs_b --- Batch of class encodings; pt[B]
         - batch_stats ---- Per-batch sim/target distribution stats (flat dict), or None if loss_flag is False
         - sims ----------- Branch tuple mirroring `logits`, grads retained for the sim-grad-sum strip
@@ -885,7 +905,8 @@ class VLMWrapper(abc.ABC):
         over C x B row-blocks, backpropagating each block into those leaves as it is computed
         (chunked_bce_loss_backward, which all-reduces the loss/stats so every rank returns full-batch
         values; under InfoNCE chunked_infonce_loss_backward, which sweeps each block as one tile per
-        anchor direction). A single representation-gradient backward then pushes the band-partial dL/dembs into
+        anchor direction). FOSA uses C x C tiles, keeping masks local to the current pair block.
+        A single representation-gradient backward then pushes the band-partial dL/dembs into
         the encoder. DDP grad sync is suppressed during these multiple backwards and replaced with one
         manual all-reduce of every parameter's grad, which completes the exact full-batch gradient:
         each rank's param grads -- encoder params via the _AllGather-routed band partials, post-gather
@@ -930,7 +951,12 @@ class VLMWrapper(abc.ABC):
             rank = dist.get_rank() if self.world_size > 1 else 0
             diag_kwargs = dict(sim_grad_sums=diag["sim-grad-sums"], sim_targ_stats=diag["sim-targ-stats"],
                                hpsm_kappas=cfg_curves["hpsm"]["kappas"], hist_bins=cfg_curves["hist-bins"])
-            if self.cfg.loss["crit"] == "xnce":
+            if self.cfg.loss["bce"]["fosa"]:
+                loss, loss_raw, batch_stats, grad_sum_sim = chunked_fosa_loss_backward(
+                    img, txt, class_encs_b, targ_data_b, self.crit, self.compute_logits,
+                    chunk, device, rank, self.world_size, **diag_kwargs,
+                )
+            elif self.cfg.loss["crit"] == "xnce":
                 model = self._unwrapped_model
                 # the log-scale parameter(s) the criterion takes, as _loss_full_batch hands them over
                 logit_scale = (model.logit_scale, model.logit_scale2) if self.crit.sep_scalars else model.logit_scale
@@ -1021,7 +1047,7 @@ class VLMWrapper(abc.ABC):
         Returns:
         - Mean raw eval loss across full chunks, or None if N < chunk_size_loss
         - Per-chunk stats (one dict per full chunk; the dropped partial chunk contributes none), or [] if
-          N < chunk_size_loss: sim_targ_batch_stats' (p_hist included for a BCE-family loss, as the train
+          N < chunk_size_loss: sim_targ_batch_stats' (p_hist for ordinary and bifurcated BCE, as the train
           batches record it) plus grad_sum_sim, the chunk's sum(dL/dsim) -- the train strip's Sum dL/dS
           (TrainPipeline._step_train) read on the chunk: the gradient of the training objective (the
           criterion's weighted loss, train=True, every weight it carries; the raw loss of a BCE-family
@@ -1043,19 +1069,32 @@ class VLMWrapper(abc.ABC):
         cfg_curves = self.cfg.reporting["learning-curves"]
         for i in range(0, N - chunk_size_loss + 1, chunk_size_loss):
             sl = slice(i, i + chunk_size_loss)
+            # The outer chunk is the negative pool. Only tile WITHIN it, locally even when
+            # training spans multiple ranks (the base-eval cache can be read on rank zero alone).
+            if self.cfg.loss["bce"]["fosa"] and self.cfg.loss_chunk_size is not None:
+                _, raw, stats, gsum = chunked_fosa_loss_backward(
+                    embs_img[sl], embs_txt[sl], class_encs[sl], targ_data[sl], self.crit, self.compute_logits,
+                    self.cfg.loss_chunk_size, embs_img.device, 0, 1,
+                    hpsm_kappas=cfg_curves["hpsm"]["kappas"], hist_bins=cfg_curves["hist-bins"], eval_only=True,
+                )
+                stats["grad_sum_sim"] = gsum
+                chunk_stats.append(stats)
+                loss_total += raw.item()
+                continue
             # the chunk's embeddings become leaves so its sims sit in a graph (the caller runs under no_grad), the
             # criterion builds the training objective (train=True) over them, and autograd.grad reads the sims'
             # gradient alone: nothing lands in the model's logit scalars' .grad
             with torch.enable_grad():
                 img = embs_img[sl].detach().requires_grad_(True)
                 txt = embs_txt[sl].detach().requires_grad_(True)
-                loss, loss_raw, logits, sims, targs, _ = self._loss_full_batch(img, txt, class_encs[sl], targ_data[sl], True)
+                loss, loss_raw, logits, sims, targs, y = self._loss_full_batch(img, txt, class_encs[sl], targ_data[sl], True)
                 grads_sim = torch.autograd.grad(loss, sims)
-            stats = sim_targ_batch_stats(sims[0], targs, cfg_curves["hpsm"]["kappas"], cfg_curves["hist-bins"],
-                                         logits=stat_logits(logits, self.cfg.loss))
+            stats = _pair_stats(sims, targs, logits, self.cfg.loss, cfg_curves, img, txt)
             stats["grad_sum_sim"] = sum(g.float().sum().item() for g in grads_sim)
             chunk_stats.append(stats)
             loss_total += loss_raw.item()
+            # grad stops at the scores. Free their upstream graphs before the next pool.
+            del loss, loss_raw, logits, sims, targs, y, grads_sim
 
         return loss_total / len(chunk_stats), chunk_stats
 

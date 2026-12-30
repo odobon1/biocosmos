@@ -7,17 +7,18 @@ mixed-prec: true  # {true, false}; mixed precision
 
 act-chkpt: true  # {true, false}; activation checkpointing
 
-# row-block height U for the global-batch (BxB) contrastive loss, per criterion family -- a
-# trial reads its own criterion's entry: bce for the BCE family (bce/bif-bce), xnce for
-# InfoNCE. null -> materialize the full BxB matrices. An int U shards the rows across ranks
-# and sweeps each rank's band in U x B blocks -- exact-equivalent, peak VRAM O(U*B).
-# general.batch-size must be a multiple of G x U. bif-bce and xnce sweep two tiles per block (one
+# Per-family size U for the global-batch (B x B) loss. Each entry is null for dense or a
+# positive power of two for chunking. Each rank processes an equal band of rows.
+# Ordinary BCE / bif-bce and InfoNCE use U x B blocks. FOSA reads only the fosa entry
+# and tiles both axes in U x U squares (U < B), limiting each mask to U x U x D.
+# general.batch-size must be a multiple of world_size x U. bif-bce and xnce sweep two tiles per block (one
 # per anchor direction). With reporting.batch-diagnostics.sim-targ-stats on, bce also forms
 # the second direction's sim tile per block (no grad: the T2I hard-pair margins are read off
 # it), and xnce takes one more sweep of the band for its pair-level sim-grad entropies.
 loss-chunk-size:
   bce: 128  # {null, 64, 128}
   xnce: null
+  fosa: 128  # 128 rows x 128 columns. Set to null for dense FOSA.
 
 # cuDNN autotunes conv algorithms per input shape; speedup for fixed-shape
 # batches, trades away algo-choice reproducibility (PyTorch default is false)

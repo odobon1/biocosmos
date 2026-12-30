@@ -64,7 +64,11 @@ xnce:  # Inert iff (loss.crit != xnce)
   # on any residual and on the correction) and summarized per checkpoint on rank 0. Requires (loss.crit: xnce) and
   # no class-imbalance or focal weighting. Compatible with loss.unitless: each term's coefficient scales its
   # correction, in float64
-bce:  # Inert iff (loss.crit != bif-bce)
+bce:  # Inert iff (loss.crit: xnce)
+  fosa: false  # {true, false} Fuzzy ordered subspace allocation. See config/train/fosa.yaml.
+  # Requires SigLIP, crit: bce, sim: cos and one live target (blend.lambda: 0 or 1). Disable
+  # class weighting, focal, DSMR, unitless and logit centering. Q sets the mask inflection point.
+  # Inert iff (loss.crit != bce) or (model.arch.model-type: clip-*, bioclip*)
   targ-mass-neut: false  # {true, false}; (true) Divide each anchor's row-summed loss by its (blended) target
   # (row) mass; anchor-wise, so bif-bce-only (no-op under sp targets, whose row mass is already 1: inert iff every
   # live target is sp)

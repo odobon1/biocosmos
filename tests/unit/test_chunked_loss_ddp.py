@@ -53,7 +53,7 @@ def cfg_loss(lambda_=0.0, cls_imb_norm=False, center=None, crit="bce", neut=Fals
     """The loss-level config (loss.yaml, as the criterion reads it)."""
     return {
         "crit": crit, "sim": "cos", "blend": {"lambda": lambda_, "type": blend_type}, "unitless": unitless,
-        "bce": {"targ-mass-neut": neut},  # read by bif-bce only
+        "bce": {"fosa": False, "targ-mass-neut": neut},
         "wting": {
             "cls-imb": {"inv-freq-gamma": 0.5, "class-bal-beta": 0.0, "norm": cls_imb_norm},
             "focal-gamma": 2.0,

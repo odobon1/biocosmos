@@ -18,6 +18,7 @@ def _loss_cfg(lambda_=0.0, **overrides):
         "bce": {"fosa": False},
         "wting": {"cls-imb": {"inv-freq-gamma": 0.0, "class-bal-beta": 0.0}, "focal-gamma": 0.0},
         "logits": {"scalars": {"shared": True, "lr-factor": 1.0, "scale": {"init": None}, "bce": {"bias": {"init": None, "freeze": False}}}, "bce": {"center": None}},
+        "vicreg": {"lambda": 0.0, "c": 0.5},
     }
     cfg.update(overrides)
     return cfg
@@ -1082,6 +1083,7 @@ def _full_loss_cfg(crit="bce", inv_freq_gamma=0.0, class_bal_beta=0.0, lambda_=0
         "logits": {"scalars": {"shared": True, "lr-factor": 1.0, "scale": {"init": None, "freeze": False, "clamp": False},
                                "bce": {"bias": {"init": None, "freeze": False}}},
                    "bce": {"center": None}},
+        "vicreg": {"lambda": 0.0, "c": 0.5},
     }
 
 
@@ -1428,6 +1430,52 @@ def test_train_config_rejects_both_cls_imb_methods(monkeypatch: pytest.MonkeyPat
         TrainConfig(**field_kwargs(make_train_config_dummy(loss=_full_loss_cfg(**on), **targs)))
     with pytest.raises(ValueError, match="inv-freq-gamma .* and loss.wting.cls-imb.class-bal-beta .* are both non-zero"):
         TrainConfig(**field_kwargs(make_train_config_dummy(loss=_full_loss_cfg(inv_freq_gamma=0.5, class_bal_beta=0.9), **targs)))
+
+
+def _vicreg_cfg(lambda_, c):
+    return make_train_config_dummy(loss={**_full_loss_cfg(), "vicreg": {"lambda": lambda_, "c": c}},
+                                   loss1=_full_targ_cfg("mp"), loss2=_full_targ_cfg())
+
+
+@pytest.mark.parametrize("lambda_", [-0.1, True, "0.5", None, float("inf"), float("nan")])
+def test_train_config_rejects_invalid_vicreg_lambda(monkeypatch: pytest.MonkeyPatch, lambda_) -> None:
+    patch_hw(monkeypatch)
+
+    with pytest.raises(ValueError, match=r"loss\.vicreg\.lambda must be a finite number"):
+        TrainConfig(**field_kwargs(_vicreg_cfg(lambda_, 0.5)))
+
+
+@pytest.mark.parametrize("c", [0.0, -0.5, 1.5, True, "0.5", None, float("nan")])
+def test_train_config_holds_vicreg_c_to_a_fraction_only_under_a_live_penalty(monkeypatch: pytest.MonkeyPatch, c) -> None:
+    # c is a fraction of the isotropic std, read only while the penalty is on (lambda != 0.0)
+    patch_hw(monkeypatch)
+
+    with pytest.raises(ValueError, match=r"loss\.vicreg\.c must be a fraction"):
+        TrainConfig(**field_kwargs(_vicreg_cfg(0.25, c)))
+    TrainConfig(**field_kwargs(_vicreg_cfg(0.0, c)))
+
+
+def test_train_config_accepts_a_vicreg_lambda_past_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    patch_hw(monkeypatch)
+
+    for lambda_, c in ((0.25, 0.5), (3, 1.0), (40.0, 0.01)):
+        cfg = TrainConfig(**field_kwargs(_vicreg_cfg(lambda_, c)))
+        assert cfg.loss["vicreg"] == {"lambda": lambda_, "c": c}
+
+
+def test_inert_params_vicreg_c_needs_the_penalty_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    # lambda 0.0 switches the variance penalty off: its hinge threshold is then never read, the switch itself always is
+    patch_hw(monkeypatch)
+
+    off = TrainConfig(**field_kwargs(_vicreg_cfg(0.0, 0.5)))
+    assert inert_params(off)["loss.vicreg.c"] == "loss.vicreg.lambda is 0.0"
+    _check_overrides_live(off, {"loss.vicreg.lambda": 0.0})
+    with pytest.raises(ValueError, match=r"inert override\(s\).*loss\.vicreg\.c \(loss\.vicreg\.lambda is 0\.0\)"):
+        _check_overrides_live(off, {"loss.vicreg.c": 0.3})
+
+    on = TrainConfig(**field_kwargs(_vicreg_cfg(0.25, 0.5)))
+    assert "loss.vicreg.c" not in inert_params(on)
+    _check_overrides_live(on, {"loss.vicreg.lambda": 0.25, "loss.vicreg.c": 0.3})
 
 
 def test_inert_params_loss1_inert_at_lambda_one(monkeypatch: pytest.MonkeyPatch) -> None:

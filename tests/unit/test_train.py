@@ -47,6 +47,7 @@ def _full_loss_cfg(crit="bce", lambda_=0.0):
             },
             "bce": {"center": None},
         },
+        "vicreg": {"lambda": 0.0, "c": 0.5},
         "loss1": _targ_cfg("mp"),
         "loss2": _targ_cfg("phylo"),
     }
@@ -200,6 +201,27 @@ def test_fosa_log_identifies_active_settings_only():
     for label, key in (("sim type", "sim-type"), ("loss weighting", "loss-weighting"), ("sharpness", "sharpness"),
                        ("root offset", "offset-root"), ("tip offset", "offset-tips"), ("orth", "orth")):
         assert any(line.startswith(f"FOSA {label}") and line.endswith(str(cfg.fosa[key])) for line in text.splitlines())
+
+
+def test_save_metadata_coord_records_the_variance_penalty_threshold_only_when_on(tmp_path, monkeypatch) -> None:
+    # loss.vicreg.lambda is the switch and always recorded (0.0: the penalty off); c only where the penalty reads it
+    for name, lambda_, expected in (("off", 0.0, {"lambda": 0.0}), ("on", 0.25, {"lambda": 0.25, "c": 0.75})):
+        (tmp_path / name).mkdir()
+        monkeypatch.setattr(ArtifactManager, "dpath_coord", tmp_path / name)
+        cfg = _FakeCoordCfg()
+        cfg.loss["vicreg"] = {"lambda": lambda_, "c": 0.75}
+        ArtifactManager.save_metadata_coord(cfg)
+        assert json.loads((tmp_path / name / "config.json").read_text())["loss"]["vicreg"] == expected
+
+
+def test_variance_penalty_log_identifies_a_live_penalty_only():
+    cfg = _FakeCoordCfg()
+    assert "Variance Penalty" not in "\n".join(PrintLog._format_loss_block(cfg.loss, cfg.fosa))
+    cfg.loss["vicreg"] = {"lambda": 0.25, "c": 0.75}
+    lines = "\n".join(PrintLog._format_loss_block(cfg.loss, cfg.fosa)).splitlines()
+    block = lines[lines.index("Variance Penalty") + 1:][:2]
+    assert block[0].startswith("- lambda") and block[0].endswith(" 0.25")
+    assert block[1].startswith("- c") and block[1].endswith(" 0.75")
 
 
 def test_save_metadata_coord_prunes_inert_params(tmp_path, monkeypatch) -> None:
@@ -672,13 +694,32 @@ def test_record_train_batch_curves_the_targ_hist_and_drops_the_targ_point_stats(
     assert pipe._block_tally == {"batches": 0, "batches_skipped": 0, "coverage": {}}  # no blocking: nothing tallied
 
 
-def _record_pipe(recorded, block_stats):
-    # a pipeline stub for _record_train_batch: the criterion's block-res record and the tally it feeds
+def _record_pipe(recorded, block_stats, var_penalty=None):
+    # a pipeline stub for _record_train_batch: the criterion's block-res record and the tally it feeds, and the
+    # wrapper's variance-penalty reading
     return SimpleNamespace(
         n_examps_seen=64, data=SimpleNamespace(update_train_batch=lambda n_examps_seen, **series: recorded.update(series)),
-        modelw=SimpleNamespace(crit=SimpleNamespace(block_stats=block_stats)),
+        modelw=SimpleNamespace(crit=SimpleNamespace(block_stats=block_stats), var_penalty=var_penalty),
         _block_tally={"batches": 0, "batches_skipped": 0, "coverage": {}},
     )
+
+
+def test_record_train_batch_curves_the_variance_penalty_only_while_it_is_on(tmp_path) -> None:
+    # the wrapper's reading of the batch's variance penalty (VLMWrapper.var_penalty, its [image, text] terms: None
+    # while loss.vicreg is off) reaches its own curve series, a pair per batch beside the loss' point -- and none
+    # while off, the series then staying empty, which is what leaves optim.png without the panel
+    pipe = _record_pipe({}, block_stats=None)
+    pipe.data = TrialData(tmp_path)
+    TrainPipeline._record_train_batch(pipe, 1e-4, 0.5, 0.6, None, None, None, None, {})
+    assert pipe.data.data_epoch["var_penalty"] == []
+    assert pipe.data.data_epoch["loss_train"] == [0.5]
+
+    pipe = _record_pipe({}, block_stats=None, var_penalty=torch.tensor([0.25, 0.5]))
+    pipe.data = TrialData(tmp_path)
+    for _ in range(2):
+        TrainPipeline._record_train_batch(pipe, 1e-4, 0.5, 0.6, None, None, None, None, {})
+    assert pipe.data.data_epoch["var_penalty"] == [[0.25, 0.5], [0.25, 0.5]]
+    assert pipe.data.data_epoch["loss_train"] == [0.5, 0.5]
 
 
 def test_record_train_batch_records_the_block_res_record_without_the_diagnostics(capsys) -> None:

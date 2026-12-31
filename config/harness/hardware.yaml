@@ -100,7 +100,7 @@ hpg:
 pace:
   allow-mixed-gpus: true
   job-chain:
-    max-jobs: 7  # target for the chain's pending + running jobs: those it submitted and the one it was started in (soft: it can overshoot by a spawn). Lowered under a running chain, the jobs over it are not replaced as their allocations end (none is cancelled). Your other jobs (a dev session, say) don't count toward it -- but they do toward the QoS's cap of 50 jobs in total, so stay well below that
+    max-jobs: 11  # target for the chain's pending + running jobs: those it submitted and the one it was started in (soft: it can overshoot by a spawn). Lowered under a running chain, the jobs over it are not replaced as their allocations end (none is cancelled). Your other jobs (a dev session, say) don't count toward it -- but they do toward the QoS's cap of 50 jobs in total, so stay well below that
     spawn-size: 2  # most jobs one worker submits per 5-minute check
     # what each job the chain submits asks Slurm for (the one you start by hand runs in whatever allocation you start it in)
     slurm:

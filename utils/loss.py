@@ -148,6 +148,30 @@ def sep_logit_scalars(cfg_loss):
     """
     return not cfg_loss["logits"]["scalars"]["shared"] and cfg_loss["blend"]["type"] == "loss" and 0.0 < cfg_loss["blend"]["lambda"] < 1.0
 
+def variance_penalty(embs_img, embs_txt, cfg_vicreg, eps=1e-8):
+    """
+    The VICReg-style variance penalty (loss.vicreg), as the term a training loss takes on top of its criterion's:
+
+        lambda * B * (L_var(img) + L_var(txt)) / 2,   L_var = mean_k max(0, c - sqrt(D * V_k + eps))
+
+    over the global batch's full unit-length embeddings pt[B, D], each modality on its own: V_k is dimension k's
+    variance over the batch (biased: the mean squared deviation from the batch mean), so sqrt(D * V_k) is its
+    standard deviation in units of the isotropic one, 1 / sqrt(D), and c the fraction of that below which the
+    dimension is penalized. It reads the embeddings alone -- no sims, logits or targets -- so it goes with any
+    criterion and carries no gradient to the logit scalars.
+
+    Returned as its two modality terms pt[2], the image's then the text's -- lambda * B * L_var / 2 apiece, the
+    penalty their sum -- so what each tower pays can be told apart (the Var. Penalty curve panel).
+
+    In float32 whatever the embeddings came in as, as the head runs (VLMWrapper.compute_logits).
+    """
+    def hinge(embs):
+        embs = embs.float()
+        std = torch.sqrt(embs.size(1) * embs.var(dim=0, correction=0) + eps)  # pt[D], in units of the isotropic std
+        return F.relu(cfg_vicreg["c"] - std).mean()
+
+    return cfg_vicreg["lambda"] * embs_img.size(0) * 0.5 * torch.stack([hinge(embs_img), hinge(embs_txt)])
+
 class Criterion(abc.ABC):
     """
     A loss over the blended target distribution Y = sum_k w_k Y_k -- w = (1 - lambda, lambda) over the primary /

@@ -2934,7 +2934,7 @@ def test_optim_figure_stacks_the_loss_grad_and_step_norms_over_lr(tmp_path, monk
     # optim.png: the loss and LR panels always, the whole-model gradient norm and ||delta theta|| between them
     # where their batch-diagnostics components recorded a series
     n = 4
-    keys = ["grad_norm_model", "delta_norm_model", "loss_train", "loss_raw_train", "lr"]
+    keys = ["var_penalty", "grad_norm_model", "delta_norm_model", "loss_train", "loss_raw_train", "lr"]
     data_epoch = {**{key: [] for key in keys}, "loss_train": [1.0] * n, "lr": [1e-4] * n}
     seen = {}
 
@@ -2951,6 +2951,35 @@ def test_optim_figure_stacks_the_loss_grad_and_step_norms_over_lr(tmp_path, monk
     data_epoch["delta_norm_model"] = [0.1] * n
     plot()
     assert seen["panels"] == [r"$\mathcal{L}$", r"$\|\nabla_{\theta}\mathcal{L}\|$", r"$\|\Delta\theta\|$", "η"]
+
+
+def test_optim_figure_draws_a_recorded_variance_penalty_under_the_loss_zero_batches_included(tmp_path, monkeypatch) -> None:
+    # optim.png under loss.vicreg: the penalty's series (recorded only while the penalty is on: per batch, its
+    # [image, text] modality terms) gets its own panel directly under the loss panel carrying it -- a line for each
+    # modality's term and one for their sum, the penalty itself. The penalty is a hinge, at exactly zero once every
+    # dimension clears its threshold -- and those batches are drawn like any other, zero inside the panel's view
+    n = 4
+    keys = ["var_penalty", "grad_norm_model", "delta_norm_model", "loss_train", "loss_raw_train", "lr"]
+    data_epoch = {**{key: [] for key in keys}, "loss_train": [1.0] * n, "lr": [1e-4] * n, "grad_norm_model": [0.5] * n,
+                  "var_penalty": [[0.25, 0.5], [0.0, 0.125], [0.0, 0.0], [0.0, 0.0]]}
+    seen = {}
+
+    def finish(fig, axes, axes_hist, legend_handles, *args, **kwargs):
+        seen["axes"] = {ax.get_ylabel(): ax for ax in axes}
+        seen["legends"] = {ax.get_ylabel(): [handle.get_label() for handle in handles] for ax, handles in legend_handles.items()}
+        plt.close(fig)
+
+    monkeypatch.setattr(report, "_finish_curves", finish)
+    report.plot_optim_curves(data_epoch, {}, list(range(n)), [], tmp_path, False, 10, 8, 8, 1.0, 8.0, 1.0, 1.0, 150,
+                             plot_title="t", output_filename="x.png")
+
+    assert list(seen["axes"]) == [r"$\mathcal{L}$", "Var. Penalty", r"$\|\nabla_{\theta}\mathcal{L}\|$", "η"]
+    ax = seen["axes"]["Var. Penalty"]
+    curves = {line.get_label(): list(line.get_ydata()) for line in ax.get_lines() if len(line.get_ydata()) == n}
+    assert curves == {"Total": [0.75, 0.125, 0.0, 0.0], "Image": [0.25, 0.0, 0.0, 0.0], "Text": [0.5, 0.125, 0.0, 0.0]}
+    assert seen["legends"]["Var. Penalty"] == ["Total", "Image", "Text"]
+    low, high = ax.get_ylim()
+    assert low <= 0.0 < 0.75 <= high
 
 
 def test_sim_targ_figure_closes_on_the_s_q_panels_and_skips_an_unrecorded_trial(tmp_path, monkeypatch) -> None:

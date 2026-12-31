@@ -2186,7 +2186,8 @@ def plot_metrics(
     # to sim_targ_val_{id,ood,comb}.png and their per-dim embedding energies / variances to emb_energy.png /
     # emb_var.png (a trial with no eval data -- the trainval phase -- gets none of these),
     # and the rest, the same for every regime,
-    # to optim.png (loss, model gradient and step norms, LR), sim_targ_train.png (the train batches' similarity /
+    # to optim.png (loss, its variance penalty under loss.vicreg, model gradient and step norms, LR),
+    # sim_targ_train.png (the train batches' similarity /
     # target diagnostics: the sim-grad sums, hard-pair margins and S / P / Q panels), scale.png / logscale.png (the logit scale, as
     # the alpha the logits carry / as the log alpha parameter the model learns, over its InfoNCE
     # gradient decomposition), KL.png (the InfoNCE KL decomposition), sim_grad_entropy.png (the InfoNCE
@@ -2497,15 +2498,16 @@ def plot_optim_curves(
     output_filename,
 ):
     # the optimizer's own view of the run, batch by batch: the loss (the evals' raw val losses overlaid), the
-    # whole-model gradient it was handed, the step it took and the step size. A reporting.batch-diagnostics
-    # component that was off never recorded its series, and its panel is omitted outright: model grad norm,
-    # ||delta theta||
+    # variance penalty it carries (loss.vicreg), the whole-model gradient it was handed, the step it took and the
+    # step size. A reporting.batch-diagnostics component that was off never recorded its series, and its panel is
+    # omitted outright: model grad norm, ||delta theta|| -- as is the variance penalty's while the penalty is off
+    has_var_penalty = len(data_epoch["var_penalty"]) == len(x_train)
     has_grad_norm = len(data_epoch["grad_norm_model"]) == len(x_train)
     has_delta_norm = len(data_epoch["delta_norm_model"]) == len(x_train)
 
     # every panel is the loss panel's height, one grid row each: the loss and LR panels, which are
     # always drawn, plus the optional ones between them
-    n_panels = 2 + has_grad_norm + has_delta_norm
+    n_panels = 2 + has_var_penalty + has_grad_norm + has_delta_norm
     fig = plt.figure(figsize=(fig_width, height_fixed + n_panels * height_panel))
     gs = gridspec.GridSpec(n_panels, 1, hspace=0)
     legend_handles = {}  # panel -> its legend's handles, boxed outside the panel once the layout is settled
@@ -2527,6 +2529,26 @@ def plot_optim_curves(
     ax0.tick_params(labelbottom=False, labelsize=fontsize_ticks)
 
     axes = [ax0]
+
+    if has_var_penalty:
+        # the term the Train loss above carries on top of its criterion's, lambda and the batch size included
+        # (utils.loss.variance_penalty), and the image and text modalities' terms it is the sum of -- which tower
+        # is paying. Black for the total and Okabe-Ito blue / vermillion for the pair, as the dL/dscale strips
+        # draw a whole and its two shares; the total is the heavier line and sits underneath, so a term carrying
+        # all of it (the other tower's at zero) still shows, in its own colour over the black.
+        # A hinge: exactly zero once every dimension clears its threshold, where a log axis has no place to draw
+        # it -- so this panel is linear over a zero reference line, like the KL ones
+        ax0b = fig.add_subplot(gs[len(axes), 0], sharex=ax0)
+        terms = np.asarray(data_epoch["var_penalty"])  # [batch, (image, text)]
+        ax0b.plot(x_train, terms.sum(axis=1), label="Total", color="black", linewidth=2.2)
+        for idx_term, (term_label, color) in enumerate((("Image", "#0072B2"), ("Text", "#D55E00"))):
+            ax0b.plot(x_train, terms[:, idx_term], label=term_label, color=color, linewidth=1.0)
+        ax0b.axhline(0.0, color="gray", linewidth=0.5)
+        ax0b.set_ylabel("Var. Penalty", fontsize=fontsize_axes)
+        legend_handles[ax0b] = ax0b.get_legend_handles_labels()[0]
+        ax0b.grid(True)
+        ax0b.tick_params(labelbottom=False, labelsize=fontsize_ticks)
+        axes.append(ax0b)
 
     if has_grad_norm:
         ax6 = fig.add_subplot(gs[len(axes), 0], sharex=ax0)

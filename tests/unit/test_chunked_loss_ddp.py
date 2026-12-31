@@ -26,7 +26,9 @@ banded two-branch tiles with row-wise dsmr + targ-mass-neut, and a blend with pe
 constants -- the branch grad-mean all-reduce under sharding), two unitless loss blends (loss.blend.type
 loss + loss.unitless: the per-term dsmr masses and the banded term-magnitude pre-sweep's all-reduce, bce and
 bif-bce + grad-proj), and two loss blends on separate logit scalars (loss.logits.scalars.shared false: the second
-scalar pair's band-partial grads under the manual all-reduce, per-pair grad-proj constants, bce and bif-bce).
+scalar pair's band-partial grads under the manual all-reduce, per-pair grad-proj constants, bce and bif-bce),
+and two variance-penalty steps (loss.vicreg: every rank computes it over the whole gathered batch, and under
+chunking backpropagates its 1 / world_size share into the embedding leaves, bce and bif-bce).
 The 2-rank test requires >= 2 CUDA devices;
 skipped otherwise. An assertion failure in any rank propagates out of mp.spawn and fails the test.
 
@@ -49,7 +51,8 @@ import torch.distributed as dist
 import torch.multiprocessing as mp
 
 
-def cfg_loss(lambda_=0.0, cls_imb_norm=False, center=None, crit="bce", neut=False, blend_type="targ", unitless=False, shared=True):
+def cfg_loss(lambda_=0.0, cls_imb_norm=False, center=None, crit="bce", neut=False, blend_type="targ", unitless=False, shared=True,
+             vicreg=0.0):
     """The loss-level config (loss.yaml, as the criterion reads it)."""
     return {
         "crit": crit, "sim": "cos", "blend": {"lambda": lambda_, "type": blend_type}, "unitless": unitless,
@@ -60,6 +63,7 @@ def cfg_loss(lambda_=0.0, cls_imb_norm=False, center=None, crit="bce", neut=Fals
             "bce": {"dsmr": True},
         },
         "logits": {"scalars": {"shared": shared, "scale": {"clamp": False}, "bce": {"bias": {}}}, "bce": {"center": center}},
+        "vicreg": {"lambda": vicreg, "c": 1.0},
     }
 
 
@@ -97,6 +101,10 @@ CASES = [
     # separate logit scalars: the second pair's band-partial grads (manual all-reduce) and per-pair grad-proj constants
     ("sep_scalars_gp2", cfg_loss(lambda_=0.3, center="grad-proj2", blend_type="loss", shared=False), "mp", "phylo"),
     ("bif_sep_scalars_unitless", cfg_loss(lambda_=0.3, crit="bif-bce", neut=True, blend_type="loss", unitless=True, shared=False), "mp", "phylo"),
+    # variance penalty: not a pairwise sum, so every rank computes it whole -- under chunking each backpropagates its
+    # 1 / world_size share into the leaves, beside their band's grads (bif-bce: one branch's per leaf)
+    ("vicreg", cfg_loss(vicreg=1.0), "mp", "sp"),
+    ("bif_vicreg", cfg_loss(crit="bif-bce", vicreg=1.0), "mp", "sp"),
 ]
 
 
@@ -163,13 +171,14 @@ def build_harness(model_ddp, crit, world_size, device):
     return h
 
 
-def full_batch_reference(toy, compute_sim, crit, fi, ft, fc, ftd):
+def full_batch_reference(toy, compute_sim, variance_penalty, crit, fi, ft, fc, ftd):
     """Single-process full-batch loss on `toy` -- the ground truth. Returns the normalized embeddings
     (grads retained: their post-backward .grad is the full-batch dL/dembs that the chunked path's
     returned leaves must carry for grad-norm logging) and the sim branch tuple ((sim,) non-bifurcated,
     (i2t, t2i) bifurcated, mirroring _loss_full_batch; grads retained: their post-backward
     branch-summed .grad.sum() is the ground truth for the chunked path's tile-accumulated grad_sum_sim),
-    with the blended target matrix the batch stats read."""
+    with the blended target matrix the batch stats read. The variance penalty (loss.vicreg) is added as the
+    wrapper adds it: utils.loss.variance_penalty over the full batch's embeddings."""
     img = F.normalize(toy.img_enc(fi), dim=1)
     txt = F.normalize(toy.txt_enc(ft), dim=1)
     img.retain_grad()
@@ -211,6 +220,8 @@ def full_batch_reference(toy, compute_sim, crit, fi, ft, fc, ftd):
     else:
         crit_logits, logit_scale = crit_logits[0], toy.logit_scale
     loss, loss_raw, targs, _ = crit(crit_logits, fc, ftd, train=True, logit_scale=logit_scale, sim=sims[0])
+    if crit.cfg["vicreg"]["lambda"] != 0.0:
+        loss = loss + variance_penalty(img, txt, crit.cfg["vicreg"]).sum()
     return loss, loss_raw, img, txt, sims, targs
 
 
@@ -271,7 +282,7 @@ def run(rank, world_size, port):
             # (GT) single-process full-batch ground truth
             fi, ft, fc = full_imgs.to(device), full_txts.to(device), full_cls.to(device)
             loss_gt, loss_raw_gt, embs_img_gt, embs_txt_gt, sims_gt, targs_gt = full_batch_reference(
-                toy_gt, compute_sim, crit, fi, ft, fc, full_td)
+                toy_gt, compute_sim, L.variance_penalty, crit, fi, ft, fc, full_td)
             toy_gt.zero_grad(set_to_none=True)
             loss_gt.backward()
             g_gt = grads(toy_gt)

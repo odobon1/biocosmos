@@ -31,7 +31,8 @@ bands -- must land on GT too: the loss reading, every param grad after its manua
 leaves' full-batch dL/dembs, grad_sum_sim, the whole batch_stats dict (the full-batch path's, with the
 measured entropies the fold pass rebuilds) and the block_stats record, identical on every rank.
 
-Cases: a no-block target-blend baseline (plain DDP equivalence of the InfoNCE path), alpha/full on hard
+Cases: a no-block target-blend baseline (plain DDP equivalence of the InfoNCE path), a no-block step under the
+variance penalty (loss.vicreg: computed whole on every rank, its 1 / world_size share per rank when tiled), alpha/full on hard
 binary targets (every row the hard closed form), a graded tax target through the active sets and a
 target blend's spec-less rows (the continuous-target paths), a softmax-pinned control (inside the band:
 all feasible, correction exactly zero), binary memberships under a fixed sm-scale c past the band (the
@@ -53,7 +54,8 @@ import torch.multiprocessing as mp
 from tests.unit.test_chunked_loss_ddp import _free_port
 
 
-def cfg_infonce(lambda_=0.0, blend_type="targ", block=None, type_res="res", unitless=False, shared=True, clamp=False):
+def cfg_infonce(lambda_=0.0, blend_type="targ", block=None, type_res="res", unitless=False, shared=True, clamp=False,
+                vicreg=0.0):
     """The loss-level config (loss.yaml, as InfoNCECriterion reads it); block-res
     forbids class-imbalance and focal weighting (utils.config), so those sit at their off values."""
     return {
@@ -67,6 +69,7 @@ def cfg_infonce(lambda_=0.0, blend_type="targ", block=None, type_res="res", unit
             "focal-gamma": 0.0,
         },
         "logits": {"scalars": {"shared": shared, "scale": {"clamp": clamp}, "bce": {"bias": {}}}, "bce": {"center": None}},
+        "vicreg": {"lambda": vicreg, "c": 1.0},
     }
 
 
@@ -78,6 +81,9 @@ def spec(targ, tsm_type="linear", sm_scale="pinned"):
 CASES = [
     # no blocking: plain DDP equivalence of the InfoNCE path incl. the batch diagnostics
     ("baseline_tax_blend", cfg_infonce(lambda_=0.3), spec("mp"), spec("tax"), 2.3, None),
+    # ... with the variance penalty (loss.vicreg): every rank computes it over the whole gathered batch, and the tiled
+    # path backpropagates its 1 / world_size share into the embedding leaves
+    ("baseline_vicreg", cfg_infonce(vicreg=1.0), spec("mp"), spec("sp"), 2.3, None),
     # hard binary targets, the pre-continuous regime: every row on the hard closed form
     ("alpha_hard_mp", cfg_infonce(block="alpha"), spec("mp"), spec("sp"), 0.5, "all_applied"),
     ("full_hard_mp", cfg_infonce(block="full"), spec("mp"), spec("sp"), 0.5, "all_applied"),

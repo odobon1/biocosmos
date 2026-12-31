@@ -1,0 +1,20 @@
+active: true
+
+datasets: [cub]
+
+n-trials-screen: 1
+n-trials-refine: null
+trainval: false
+
+baseline-overrides:
+  - loss.bce.fosa: false
+  - loss.loss1.targ: sp
+  - loss.logits.scalars.bce.bias.init: null
+  - loss.logits.scalars.bce.bias.freeze: false
+
+ablation-arms:
+  - - {name: SigFLYP}
+
+hpo-coords:
+  - LR: [2.0e-6, 2.0e-4]
+  - loss.logits.scalars.scale.init: [null]

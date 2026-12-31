@@ -23,6 +23,7 @@ from utils.loss import (
     infonce_batch_stats,
     pos_prevalence,
     sep_logit_scalars,
+    variance_penalty,
 )
 from utils.head import compute_sim
 from utils.fosa_chunked import chunked_fosa_loss_backward
@@ -341,6 +342,7 @@ class VLMWrapper(abc.ABC):
         self.tokenizer = tokenizer
         self.txt_pp = lambda txts: tokenizer(txts).to(self.device)
         self.text_toks = None  # the last train batch's (batch_step / batch_step_chunked), for text_toks.log
+        self.var_penalty = None  # the last train batch's variance penalty, as its [image, text] terms (loss.vicreg; None while it is off), for its curve panel
 
         if config.hw.act_chkpt:
             self.model.set_grad_checkpointing(True)
@@ -743,7 +745,9 @@ class VLMWrapper(abc.ABC):
         """
         Compute loss using the full global batch:
         - gathers embeddings + targets across GPUs,
-        - applies the criterion over its blended targets.
+        - applies the criterion over its blended targets,
+        - adds the variance penalty over the gathered embeddings (loss.vicreg) to a training step's loss --
+          the training objective's alone: loss_raw stays the criterion's.
         Works for single GPU as well (gather is a no-op).
         """
         embs_img_b, embs_txt_b, class_encs_b, targ_data_b = self._gather_batch(
@@ -765,6 +769,11 @@ class VLMWrapper(abc.ABC):
             return None, None, embs_img_b, embs_txt_b, None, class_encs_b, None, None
 
         loss, loss_raw, logits, sims, targs, y = self._loss_full_batch(embs_img_b, embs_txt_b, class_encs_b, targ_data_b, self.model.training)
+        cfg_vicreg = self.cfg.loss["vicreg"]
+        if self.model.training and cfg_vicreg["lambda"] != 0.0:
+            penalty = variance_penalty(embs_img_b, embs_txt_b, cfg_vicreg)  # pt[2]: the image and text terms
+            loss = loss + penalty.sum()
+            self.var_penalty = penalty.detach()
         # retain every branch's grad for the aggregate (branch-summed) grad logging: logits for the
         # logit= log field, sims for the sim-grad-sum curve strip
         for t in (*(logits if diag["emb-logit-grads"] else ()), *(sims if diag["sim-grad-sums"] else ())):
@@ -910,6 +919,8 @@ class VLMWrapper(abc.ABC):
         each rank's param grads -- encoder params via the _AllGather-routed band partials, post-gather
         logit scale/bias params via their direct band partials -- are disjoint-band contributions that
         SUM to the full-batch value, so there is no /world_size (unlike DDP's replicated-loss averaging).
+        The variance penalty (loss.vicreg) is no pairwise sum to shard: every rank adds it whole to the loss
+        reading and backpropagates a 1 / world_size share of it into the leaves, which sum the same way.
 
         Returns batch_step's tuple shape, with loss/loss_raw detached, logits None (no full logit
         matrix is formed, so its grad-norm diagnostic is unavailable), the embedding leaves
@@ -967,6 +978,16 @@ class VLMWrapper(abc.ABC):
                     img, txt, class_encs_b, targ_data_b, self.crit, self.compute_logits, chunk, mixed_prec, device,
                     rank, self.world_size, **diag_kwargs,
                 )
+
+            # loss.vicreg: the variance penalty reads the whole global batch at O(B * D), so there is nothing to
+            # tile or band -- every rank computes it in full on its leaves and backpropagates a 1 / world_size
+            # share of it: the ranks' leaf grads SUM in the representation backward below, as their bands do
+            cfg_vicreg = self.cfg.loss["vicreg"]
+            if cfg_vicreg["lambda"] != 0.0:
+                penalty = variance_penalty(img, txt, cfg_vicreg)  # pt[2]: the image and text terms
+                (penalty.sum() / self.world_size).backward()
+                self.var_penalty = penalty.detach()
+                loss = loss + self.var_penalty.sum()
 
             # representation gradient: push the accumulated band-partial dL/dembs into the encoder (one
             # backward, only for sides whose encoder is trainable -- a frozen tower's embeddings do not

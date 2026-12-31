@@ -511,6 +511,12 @@ class TrainConfig:
             if root + tips >= 1:
                 raise ValueError("fosa.offset-root and offset-tips must sum to less than 1")
 
+        vicreg = self.loss["vicreg"]
+        if isinstance(vicreg["lambda"], bool) or not isinstance(vicreg["lambda"], (int, float)) or not 0.0 <= vicreg["lambda"] < math.inf:
+            raise ValueError(f"loss.vicreg.lambda must be a finite number >= 0.0, got {vicreg['lambda']!r}")
+        if vicreg["lambda"] != 0.0 and (isinstance(vicreg["c"], bool) or not isinstance(vicreg["c"], (int, float)) or not 0.0 < vicreg["c"] <= 1.0):
+            raise ValueError(f"loss.vicreg.c must be a fraction in (0.0, 1.0], got {vicreg['c']!r}")
+
         block_resid = self.loss["xnce"]["block-res"]
         if block_resid not in (None, "alpha-res", "alpha-ires", "alpha-ures", "full-res", "full-ures"):
             raise ValueError(
@@ -678,6 +684,7 @@ def inert_params(cfg: TrainConfig) -> dict[str, str]:
         # CLIP + bias.init null: logit_bias is a fixed 0.0 buffer (models.py), never learnable
         ("loss.logits.scalars.bce.bias.freeze", not is_siglip and cfg.loss["logits"]["scalars"]["bce"]["bias"]["init"] is None,
          "the CLIP logit bias is a fixed 0.0 buffer under loss.logits.scalars.bce.bias.init: null"),
+        ("loss.vicreg.c", cfg.loss["vicreg"]["lambda"] == 0.0, "loss.vicreg.lambda is 0.0"),
     ]
     for key in ("loss1", "loss2"):
         cfg_targ = cfg.loss[key]

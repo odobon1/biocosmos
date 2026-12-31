@@ -33,6 +33,7 @@ def _cfg(crit, lambda_=0.0, inv_freq_gamma=0.0, focal_gamma=0.0, dsmr=False, neu
             "bce": {"dsmr": dsmr},
         },
         "logits": {"scalars": {"shared": True, "scale": {"clamp": False}, "bce": {"bias": {}}}, "bce": {"center": center}},
+        "vicreg": {"lambda": 0.0, "c": 1.0},
     }
 
 

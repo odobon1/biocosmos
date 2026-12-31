@@ -1,4 +1,4 @@
-active: false  # {true, false}
+active: true
 
 datasets: [cub]
 
@@ -15,6 +15,6 @@ ablation-arms:
 hpo-coords:
   - LR: [2.0e-6, 2.0e-4]
   - fosa.sharpness: [10, 30, 100]
-  - fosa.offset-root: [-0.1, 0.0, 0.1]
-  - fosa.offset-tips: [-0.1, 0.0, 0.1]
+  - fosa.offset-root: [-0.1, 0.1]
+  - fosa.offset-tips: [-0.1, 0.1]
   - loss.logits.scalars.scale.init: [null]

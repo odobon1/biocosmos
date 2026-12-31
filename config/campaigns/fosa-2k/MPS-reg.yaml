@@ -1,0 +1,22 @@
+active: true
+
+datasets: [cub]
+
+n-trials-screen: 1
+n-trials-refine: null
+trainval: false
+
+baseline-overrides:
+  - loss.bce.fosa: false
+  - loss.loss1.targ: mp
+  - loss.logits.scalars.bce.bias.init: null
+  - loss.logits.scalars.bce.bias.freeze: false
+
+ablation-arms:
+  - - {name: MPS-reg}
+
+hpo-coords:
+  - LR: [2.0e-6, 2.0e-4]
+  - loss.logits.scalars.scale.init: [null]
+  - loss.vicreg.lambda: [0.1, 1.0, 10.0]
+  - loss.vicreg.c: [0.1, 0.3, 0.6, 1.0]

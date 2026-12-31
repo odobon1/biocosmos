@@ -1,0 +1,22 @@
+active: false
+
+datasets: [cub]
+
+n-trials-screen: 1
+n-trials-refine: null
+trainval: false
+
+baseline-overrides:
+  - fosa.orth: true
+
+ablation-arms:
+  - - {name: V1-reg, fosa.sim-type: dot, fosa.loss-weighting: null}
+
+hpo-coords:
+  - LR: [2.0e-6, 2.0e-4]
+  - fosa.sharpness: [10, 30, 100]
+  - fosa.offset-root: [-0.1, 0.1]
+  - fosa.offset-tips: [-0.1, 0.1]
+  - loss.logits.scalars.scale.init: [null]
+  - loss.vicreg.lambda: [0.1, 1.0, 10.0]
+  - loss.vicreg.c: [0.1, 0.3, 0.6, 1.0]

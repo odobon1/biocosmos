@@ -23,7 +23,11 @@ learning-curves:
   hpsm:  # hard-pair similarity margin
     kappas: [0, 1, 10, 100, 1_000, 10_000, 100_000]
     multimodal: false  # {true, false}
-  hist-bins: 40  # Bins of the S Hist. / P Hist. / Q Hist. heatmap strips, spanning [-1, 1] for S and [0, 1] for P / Q
+  hist-bins:
+    spq: 40  # Bins of the S Hist. / P Hist. / Q Hist. heatmap strips, spanning [-1, 1] for S and [0, 1] for P / Q
+    emb: 64  # Bins of the emb_energy.png / emb_var.png heatmap strips: the embedding's dims in that many equal
+    # groups of consecutive dims, each bin its group's mean per-dim energy / variance (768 dims over 64 bins: 12
+    # dims apiece); must divide the embedding dim
 logging: true  # {true, false}; (false) No logs/ dir files are written (console output unaffected)
 plot-every: trial  # {chkpt, trial}; (chkpt) Render learning-curve plots at every checkpoint (incl. base);
 # (trial) Only at the final checkpoint

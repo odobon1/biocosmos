@@ -15,7 +15,7 @@ import torch.nn.functional as F
 import utils.loss as L
 from models import VLMWrapper
 
-HIST_BINS = 20  # the harness' reporting.learning-curves.hist-bins
+HIST_BINS_SPQ = 20  # the harness' reporting.learning-curves.hist-bins.spq
 KAPPAS = [0.0, 3.0]  # ... and hpsm.kappas
 
 
@@ -70,7 +70,7 @@ def _make_harness(crit):
     h.model = Toy().eval()  # the eval pass runs with the model in eval mode; the chunk loss never reads the mode
     h.crit = crit
     h.world_size = 1
-    h.cfg = SimpleNamespace(loss=crit.cfg, reporting={"learning-curves": {"hpsm": {"kappas": KAPPAS}, "hist-bins": HIST_BINS}})
+    h.cfg = SimpleNamespace(loss=crit.cfg, reporting={"learning-curves": {"hpsm": {"kappas": KAPPAS}, "hist-bins": {"spq": HIST_BINS_SPQ}}})
     return h
 
 
@@ -98,7 +98,7 @@ def test_eval_loss_chunked_reports_each_full_chunks_stats_and_sim_grad_sum(crit_
 
     assert len(chunk_stats) == 2 and loss_avg > 0.0
     for stats in chunk_stats:
-        assert len(stats["sim_hist"]) == len(stats["targ_hist"]) == HIST_BINS
+        assert len(stats["sim_hist"]) == len(stats["targ_hist"]) == HIST_BINS_SPQ
         assert len(stats["sim_margin"]) == len(stats["sim_margin_i2t"]) == len(KAPPAS)
         assert ("p_hist" in stats) == (crit_name == "bce")
         assert math.isfinite(stats["grad_sum_sim"])

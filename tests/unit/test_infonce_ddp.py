@@ -147,7 +147,7 @@ def build_harness(model, crit, world_size, device):
         hw=SimpleNamespace(mixed_prec=False),
         reporting={"batch-diagnostics": {"emb-logit-grads": True, "sim-grad-sums": True, "sim-targ-stats": True,
                                      "text-toks": False},
-                   "learning-curves": {"hpsm": {"kappas": [0.0]}, "hist-bins": 20}},
+                   "learning-curves": {"hpsm": {"kappas": [0.0]}, "hist-bins": {"spq": 20}}},
         device=device,
     )
     return h
@@ -281,11 +281,11 @@ def run(rank, world_size, port):
             assert abs(gsum_chunk - gsum_gt) < 1e-4 * (abs(gsum_gt) + 1.0), f"{ctag} grad_sum_sim {gsum_chunk} != {gsum_gt}"
 
             # the batch stats: the full-batch path's keys (its measured entropies are the caller's read), streamed
-            # over the tiles and folded across bands. The medians are subsampled per tile, and a residual at
+            # over the tiles and folded across bands. A residual at
             # rounding level (rows on the band's edge: the pinned control) has no pair entropy to agree on
             stats_full = {**stats_gt, **ent_gt}
             assert set(stats_chunk) == set(stats_full), f"{ctag} batch_stats keys differ: {set(stats_chunk) ^ set(stats_full)}"
-            skip = {"sim_median", "targ_median"}
+            skip = set()
             if stats_full["dscale_sum_abs_res"][0] < 1e-12:
                 skip.add("sim_grad_entropy_pair_res")
             for key, val in stats_full.items():

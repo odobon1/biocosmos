@@ -231,10 +231,12 @@ class PartitionEvaluationPipeline:
             else:
                 embs_txt_local = torch.empty((0, modelw.embed_dim), device=modelw.device)
 
-            # the partition's gathered loss inputs (chunked_loss); a base eval's go to the base-eval cache
+            # the partition's gathered loss inputs (chunked_loss), with its class text embeddings beside the paired
+            # ones for the embedding statistics (EvaluationPipeline.loss_metrics); a base eval's go to the base-eval cache
             loss_inputs = {
                 "embs_img": embs_img_all,
                 "embs_txt": gather_variable_rows(embs_txt_local),
+                "embs_txt_class": embs_text_all,
                 "class_encs": class_encs_img_all,
                 "targ_data": gather_object_list(targ_data_loss),
             }
@@ -682,6 +684,17 @@ def _mean_chunk_stats(chunks):
         return None
     return {key: np.mean([chunk[key] for chunk in chunks], axis=0).tolist() for key in chunks[0]}
 
+def _emb_hists(embs, n_bins):
+    """The per-dim statistics of `embs` [N, D] over its N embeddings -- energy, E_k = mean_i e_ik^2, and var, the
+    population variance V_k = mean_i (e_ik - mean_i e_ik)^2 -- each averaged within `n_bins` equal groups of
+    consecutive dims: bin i is the mean over dims [i * D / n_bins, (i + 1) * D / n_bins) -- at D = 768 over 64 bins,
+    over 12 dims apiece."""
+    D = embs.size(1)
+    assert D % n_bins == 0, f"reporting.learning-curves.hist-bins.emb ({n_bins}) must divide the embedding dim ({D})"
+    embs = embs.float()
+    per_dim = {"energy": embs.pow(2).mean(dim=0), "var": embs.var(dim=0, correction=0)}
+    return {stat: vals.view(n_bins, -1).mean(dim=1).tolist() for stat, vals in per_dim.items()}
+
 class EvaluationPipeline:
 
     def __init__(
@@ -727,7 +740,12 @@ class EvaluationPipeline:
         every partition's chunks together -- ID and OOD never share a chunk, and the chunks being equal-size that
         pools every evaluated pair, each partition weighing in by its chunk count (its example count, less a
         sub-chunk remainder). A partition without one full chunk (fewer examples than the global batch) reads
-        None in both."""
+        None in both. Beside them emb, the per-dim energies and variances of those same embeddings (_emb_hists, over
+        reporting.learning-curves.hist-bins.emb bins): per partition its image embeddings' (img), its paired
+        text embeddings' (txt) -- one text per image, so a class weighs in by its image count as on the image side
+        -- and its class text embeddings' (txt_class: the eval's text index, one per class, every class weighing
+        in alike), each over every embedding of the partition, no chunk dropped; as comb, over both partitions'
+        embeddings pooled (the variance about the pooled mean); and dim, the embedding dim the bins span."""
         modelw.model.eval()
         loss_raw, chunk_stats = {}, {}
         for partition, inputs in loss_inputs.items():
@@ -735,7 +753,15 @@ class EvaluationPipeline:
         modelw.model.train()
         sim_targ = {partition: _mean_chunk_stats(chunks) for partition, chunks in chunk_stats.items()}
         sim_targ["comb"] = _mean_chunk_stats([chunk for chunks in chunk_stats.values() for chunk in chunks])
-        return {"loss_raw": loss_raw, "sim_targ": sim_targ}
+        n_bins = modelw.cfg.reporting["learning-curves"]["hist-bins"]["emb"]
+        modalities = ("img", "txt", "txt_class")
+        embs = {partition: {modality: inputs[f"embs_{modality}"] for modality in modalities}
+                for partition, inputs in loss_inputs.items()}
+        embs["comb"] = {modality: torch.cat([embs[partition][modality] for partition in loss_inputs]) for modality in modalities}
+        emb = {partition: {modality: _emb_hists(embs_mod, n_bins) for modality, embs_mod in embs_pt.items()}
+               for partition, embs_pt in embs.items()}
+        emb["dim"] = embs["comb"]["img"].size(1)
+        return {"loss_raw": loss_raw, "sim_targ": sim_targ, "emb": emb}
 
     def evaluate(
         self,
@@ -761,7 +787,8 @@ class EvaluationPipeline:
         for partition in self.partitions:
             eval_bundles[partition], loss_inputs[partition] = self.partition_pipes[partition].collect_eval_bundle(modelw, loss_flag)
 
-        # the loss-side metrics off the partitions' loss inputs, or None leaves where no loss pass ran (test.py's evals)
+        # the loss-side metrics (and the embedding statistics) off the partitions' loss inputs, or None leaves -- and
+        # no embedding statistics, which nothing reads there -- where no loss pass ran (test.py's evals)
         if loss_flag:
             eval_metrics.update(self.loss_metrics(modelw, loss_inputs))
         else:

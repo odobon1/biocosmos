@@ -125,7 +125,7 @@ class _ZeroSumGradConst(torch.autograd.Function):
     def backward(ctx: Any, g: torch.Tensor) -> Tuple[torch.Tensor, None]:
         return g - ctx.c, None
 
-def sim_targ_batch_stats(sim: torch.Tensor, targs: torch.Tensor, hpsm_kappas: List[float], hist_bins: int,
+def sim_targ_batch_stats(sim: torch.Tensor, targs: torch.Tensor, hpsm_kappas: List[float], hist_bins_spq: int,
                          logits: Optional[torch.Tensor] = None) -> Dict[str, float]:
     """
     Per-batch distribution stats over the full BxB similarity and target matrices; drives
@@ -140,14 +140,14 @@ def sim_targ_batch_stats(sim: torch.Tensor, targs: torch.Tensor, hpsm_kappas: Li
                 are directly comparable. Under InfoNCE the row-softmax carries no such reading.
     - hpsm_kappas -- the kappa values the mean hard-pair similarity margins are reported at
                 (reporting.learning-curves.hpsm.kappas; one curve-strip line each).
-    - hist_bins --- the bins of each *_hist entry (reporting.learning-curves.hist-bins).
+    - hist_bins_spq -- the bins of each *_hist entry (reporting.learning-curves.hist-bins.spq).
 
-    Returns min/max/median/mean for sim/targ as flat keys (the batch logs read those), the mean
+    Returns min/max/mean for sim/targ as flat keys (the batch logs read those), the mean
     hard-pair similarity margins (hard_pair_similarity_margin averaged over anchors, each a list
     with one entry per hpsm_kappas value): sim_margin_i2t over S (image anchors), sim_margin_t2i
     over S.T (text anchors) and sim_margin, their mean -- the bidirectional reading; each its own
     curve strip -- plus sim_hist, targ_hist and -- when logits are given -- p_hist: the similarities
-    as hist_bins fractions over [-1, 1], the targets and predicted probabilities as hist_bins
+    as hist_bins_spq fractions over [-1, 1], the targets and predicted probabilities as hist_bins_spq
     fractions over [0, 1] (distributions, not point stats; the curve strips render them as heatmap
     columns). Reductions are stacked so the device->host transfer is a single .cpu() sync.
     """
@@ -155,41 +155,39 @@ def sim_targ_batch_stats(sim: torch.Tensor, targs: torch.Tensor, hpsm_kappas: Li
         s = sim.detach()
         t = targs.detach()
         reductions = [
-            s.min(), s.max(), s.median(), s.mean(),
-            t.min(), t.max(), t.median(), t.mean(),
+            s.min(), s.max(), s.mean(),
+            t.min(), t.max(), t.mean(),
         ]
         S, Q = s.float(), t.float()
         # per kappa, the I2T (image-anchored rows of S) and T2I (text-anchored rows of S.T) means
         reductions += [hard_pair_similarity_margin(M, N, kappa).mean() for kappa in hpsm_kappas for M, N in ((S, Q), (S.T, Q.T))]
         packed = torch.stack([r.float() for r in reductions])
         # clamped: histc drops what falls outside its range, and a cosine can round an ulp past +-1
-        packed = torch.cat([packed, torch.histc(S.clamp(-1.0, 1.0), bins=hist_bins, min=-1.0, max=1.0) / S.numel(),
-                            torch.histc(t.float(), bins=hist_bins, min=0.0, max=1.0) / t.numel()])
+        packed = torch.cat([packed, torch.histc(S.clamp(-1.0, 1.0), bins=hist_bins_spq, min=-1.0, max=1.0) / S.numel(),
+                            torch.histc(t.float(), bins=hist_bins_spq, min=0.0, max=1.0) / t.numel()])
         if logits is not None:
             p = logits.detach().float().sigmoid()
-            packed = torch.cat([packed, torch.histc(p, bins=hist_bins, min=0.0, max=1.0) / p.numel()])
+            packed = torch.cat([packed, torch.histc(p, bins=hist_bins_spq, min=0.0, max=1.0) / p.numel()])
         vals = packed.cpu().tolist()
     n_kappas = len(hpsm_kappas)
-    margin_i2t = vals[8:8 + 2 * n_kappas:2]
-    margin_t2i = vals[9:8 + 2 * n_kappas:2]
-    hists = vals[8 + 2 * n_kappas:]  # hist_bins apiece, in packing order
+    margin_i2t = vals[6:6 + 2 * n_kappas:2]
+    margin_t2i = vals[7:6 + 2 * n_kappas:2]
+    hists = vals[6 + 2 * n_kappas:]  # hist_bins_spq apiece, in packing order
     stats = {
         "sim_min":     vals[0],
         "sim_max":     vals[1],
-        "sim_median":  vals[2],
-        "sim_mean":    vals[3],
-        "targ_min":    vals[4],
-        "targ_max":    vals[5],
-        "targ_median": vals[6],
-        "targ_mean":   vals[7],
+        "sim_mean":    vals[2],
+        "targ_min":    vals[3],
+        "targ_max":    vals[4],
+        "targ_mean":   vals[5],
         "sim_margin_i2t": margin_i2t,
         "sim_margin_t2i": margin_t2i,
         "sim_margin":     [0.5 * (a + b) for a, b in zip(margin_i2t, margin_t2i)],
-        "sim_hist":       hists[:hist_bins],
-        "targ_hist":      hists[hist_bins:2 * hist_bins],
+        "sim_hist":       hists[:hist_bins_spq],
+        "targ_hist":      hists[hist_bins_spq:2 * hist_bins_spq],
     }
     if logits is not None:
-        stats["p_hist"] = hists[2 * hist_bins:]
+        stats["p_hist"] = hists[2 * hist_bins_spq:]
     return stats
 
 @torch.no_grad()
@@ -206,7 +204,7 @@ def _pair_stats(sims, targs, logits, cfg_loss, cfg_curves, img, txt):
     else:
         sim = sims[0]
         stat_logits = logits[0] if cfg_loss["crit"] in ("bce", "bif-bce") else None
-    return sim_targ_batch_stats(sim, targs, cfg_curves["hpsm"]["kappas"], cfg_curves["hist-bins"],
+    return sim_targ_batch_stats(sim, targs, cfg_curves["hpsm"]["kappas"], cfg_curves["hist-bins"]["spq"],
                                 logits=stat_logits)
 
 
@@ -950,7 +948,7 @@ class VLMWrapper(abc.ABC):
 
             rank = dist.get_rank() if self.world_size > 1 else 0
             diag_kwargs = dict(sim_grad_sums=diag["sim-grad-sums"], sim_targ_stats=diag["sim-targ-stats"],
-                               hpsm_kappas=cfg_curves["hpsm"]["kappas"], hist_bins=cfg_curves["hist-bins"])
+                               hpsm_kappas=cfg_curves["hpsm"]["kappas"], hist_bins_spq=cfg_curves["hist-bins"]["spq"])
             if self.cfg.loss["bce"]["fosa"]:
                 loss, loss_raw, batch_stats, grad_sum_sim = chunked_fosa_loss_backward(
                     img, txt, class_encs_b, targ_data_b, self.crit, self.compute_logits,
@@ -1075,7 +1073,7 @@ class VLMWrapper(abc.ABC):
                 _, raw, stats, gsum = chunked_fosa_loss_backward(
                     embs_img[sl], embs_txt[sl], class_encs[sl], targ_data[sl], self.crit, self.compute_logits,
                     self.cfg.loss_chunk_size, embs_img.device, 0, 1,
-                    hpsm_kappas=cfg_curves["hpsm"]["kappas"], hist_bins=cfg_curves["hist-bins"], eval_only=True,
+                    hpsm_kappas=cfg_curves["hpsm"]["kappas"], hist_bins_spq=cfg_curves["hist-bins"]["spq"], eval_only=True,
                 )
                 stats["grad_sum_sim"] = gsum
                 chunk_stats.append(stats)

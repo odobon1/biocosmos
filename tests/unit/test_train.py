@@ -471,14 +471,16 @@ def test_save_base_eval_cache_writes_per_combo_file(tmp_path, monkeypatch) -> No
     dpath_base.mkdir(parents=True)
     np.savez(dpath_base / "projections.npz", pca_id=np.arange(3))
     eval_metrics = {"scores": {"comp": {"map": {"global": 0.5}}}, "loss_raw": {"id": 0.7, "ood": None},
-                    "sim_targ": {"id": {"sim_mean": 0.1}, "ood": None, "comb": {"sim_mean": 0.1}}}
-    loss_inputs = {"id": {"embs_img": torch.zeros(2, 3), "embs_txt": torch.ones(2, 3), "class_encs": torch.tensor([0, 1]),
+                    "sim_targ": {"id": {"sim_mean": 0.1}, "ood": None, "comb": {"sim_mean": 0.1}},
+                    "emb": {"id": {"img": {"energy": [0.5], "var": [0.1]}}, "comb": {"img": {"energy": [0.5], "var": [0.1]}}, "dim": 3}}
+    loss_inputs = {"id": {"embs_img": torch.zeros(2, 3), "embs_txt": torch.ones(2, 3), "embs_txt_class": torch.ones(2, 3),
+                          "class_encs": torch.tensor([0, 1]),
                           "targ_data": [{"cid": "a"}, {"cid": "b"}]}}
 
     ArtifactManager.save_base_eval_cache(None, eval_metrics, loss_inputs)
 
     entry = load_pickle(dpath_cache / "combo.pkl")
-    assert entry["metrics"] == {"scores": {"comp": {"map": {"global": 0.5}}}}  # loss_raw / sim_targ stripped
+    assert entry["metrics"] == {"scores": {"comp": {"map": {"global": 0.5}}}}  # loss_raw / sim_targ / emb stripped
     assert list(entry["loss_inputs"]) == ["id"] and entry["loss_inputs"]["id"]["targ_data"] == [{"cid": "a"}, {"cid": "b"}]
     assert torch.equal(entry["loss_inputs"]["id"]["embs_txt"], torch.ones(2, 3))  # the loss inputs, as given
     assert list(entry["projections"]) == ["pca_id"]

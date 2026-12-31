@@ -1,7 +1,7 @@
 """
 python -m tools.regen_learning_curves CAMP
 
-For every launched study of a campaign (artifacts/CAMP/_study/STUDY/, in name order), re-render every trial's learning-curve plots (learning_curves/scores.png for the native eval regime + learning_curves/secondary/scores_REGIME.png, one per other eval regime the study has in play + learning_curves/{optim,sim_targ_train,sim_targ_val_{id,ood,comb},scale,logscale,KL,bias,unitless_loss_blend}.png, each where the trial records its series; the trainval phase has no scores.png / secondary/), in
+For every launched study of a campaign (artifacts/CAMP/_study/STUDY/, in name order), re-render every trial's learning-curve plots (learning_curves/scores.png for the native eval regime + learning_curves/secondary/scores_REGIME.png, one per other eval regime the study has in play + learning_curves/{optim,sim_targ_train,sim_targ_val_{id,ood,comb},emb_energy,emb_var,scale,logscale,KL,bias,unitless_loss_blend}.png, each where the trial records its series; the trainval phase has no scores.png / secondary/), in
 every phase of the study (screen/, and refine/ + trainval/ when they exist), from its persisted data_trial.pkl using the
 CURRENT utils/report.py plotting code and config/render/learning_curves.yaml settings (dpi) -- no train/eval rerun -- so
 styling/layout edits take effect for an

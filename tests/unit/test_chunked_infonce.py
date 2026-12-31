@@ -22,7 +22,7 @@ from models import sim_targ_batch_stats
 from utils.head import compute_sim
 
 
-HIST_BINS = 20  # the chunked calls' reporting.learning-curves.hist-bins
+HIST_BINS_SPQ = 20  # the chunked calls' reporting.learning-curves.hist-bins.spq
 KAPPAS = (0.0, 3.0, 10_000.0)  # incl. one far past where a column-streamed T2I margin's weights underflow
 
 
@@ -123,7 +123,7 @@ def _full_reference(crit, img, txt, class_encs_b, targ_data_b, p):
     sim.retain_grad()
     logits = [clogits(sim, clamp, secondary=sec) for sec in ((False, True) if crit.sep_scalars else (False,))]
     loss, loss_raw, Q, y = crit(logits if crit.sep_scalars else logits[0], class_encs_b, targ_data_b, True, _logit_scale(crit, p), sim)
-    stats = sim_targ_batch_stats(sim, Q, KAPPAS, HIST_BINS)
+    stats = sim_targ_batch_stats(sim, Q, KAPPAS, HIST_BINS_SPQ)
     stats.update(L.infonce_batch_stats(sim, Q, y, logits[0], p["scale"].detach(), clamp))
     if crit.lambda_eff is not None:
         stats["lambda_eff"] = crit.lambda_eff.item()
@@ -168,7 +168,7 @@ def _run(cfg, spec1, spec2, C, log_scale=0.5, seed=0, freeze_scale=False):
     imgc, txtc, pc = img0.clone().requires_grad_(True), txt0.clone().requires_grad_(True), _params(log_scale, freeze_scale)
     loss_c, loss_raw_c, stats_c, gsum_c = L.chunked_infonce_loss_backward(
         imgc, txtc, class_encs_b, targ_data_b, crit_c, _compute_logits_fn(pc), _logit_scale(crit_c, pc), C, False, device,
-        rank=0, world_size=1, hpsm_kappas=KAPPAS, hist_bins=HIST_BINS,
+        rank=0, world_size=1, hpsm_kappas=KAPPAS, hist_bins_spq=HIST_BINS_SPQ,
     )
 
     def assert_grad_close(grad_c, grad_ref):
@@ -192,11 +192,10 @@ def _run(cfg, spec1, spec2, C, log_scale=0.5, seed=0, freeze_scale=False):
     assert abs(gsum_c - gsum_ref) <= 1e-5 * gabs_ref
     assert abs(gsum_ref) <= 1e-5 * gabs_ref
 
-    # the batch stats: the full-batch path's keys, all of them. The medians are subsampled per tile on the
-    # chunked path (_SimTargStatsAccum), so they are checked for presence only
+    # the batch stats: the full-batch path's keys, all of them
     assert set(stats_c) == set(stats_ref)
     assert "p_hist" not in stats_c  # sigmoid(logits) is no pair probability under InfoNCE
-    skip = {"sim_median", "targ_median"}
+    skip = set()
     if stats_ref["dscale_sum_abs_res"][0] < 1e-12:
         # a residual at rounding level (rows on the band's edge, e.g. a pinned softmax tsm: mathematically
         # feasible, an ulp past it as stored) is the subtraction's noise on both paths, and the entropy of
@@ -329,7 +328,7 @@ def test_chunked_is_exact_in_float64(name, monkeypatch):
     imgc, txtc, pc = img0.clone().requires_grad_(True), txt0.clone().requires_grad_(True), _params(0.5, dtype=torch.float64)
     loss_c, loss_raw_c, _, _ = L.chunked_infonce_loss_backward(
         imgc, txtc, class_encs_b, targ_data_b, crit_c, _compute_logits_fn(pc), _logit_scale(crit_c, pc), 16, False,
-        torch.device("cpu"), rank=0, world_size=1, sim_grad_sums=False, sim_targ_stats=False, hist_bins=HIST_BINS,
+        torch.device("cpu"), rank=0, world_size=1, sim_grad_sums=False, sim_targ_stats=False, hist_bins_spq=HIST_BINS_SPQ,
     )
 
     assert loss.dtype == loss_c.dtype == img.grad.dtype == imgc.grad.dtype == torch.float64  # else nothing was tested
@@ -369,7 +368,7 @@ def test_fold_pass_rebuilds_the_full_batch_sim_gradient(name, monkeypatch):
     imgc, txtc, pc = img0.clone().requires_grad_(True), txt0.clone().requires_grad_(True), _params(0.5)
     L.chunked_infonce_loss_backward(
         imgc, txtc, class_encs_b, targ_data_b, crit_c, _compute_logits_fn(pc), _logit_scale(crit_c, pc), 16, False,
-        torch.device("cpu"), rank=0, world_size=1, hpsm_kappas=KAPPAS, hist_bins=HIST_BINS,
+        torch.device("cpu"), rank=0, world_size=1, hpsm_kappas=KAPPAS, hist_bins_spq=HIST_BINS_SPQ,
     )
     assert len(tiles) == B // 16
     torch.testing.assert_close(torch.cat(tiles), G_ref, rtol=1e-4, atol=1e-6 * G_ref.abs().max().item())
@@ -416,7 +415,7 @@ def test_batch_diagnostics_off():
         loss, loss_raw, stats, gsum = L.chunked_infonce_loss_backward(
             img, txt, class_encs_b, targ_data_b, crit, _compute_logits_fn(p), p["scale"], C, False, torch.device("cpu"),
             rank=0, world_size=1, sim_grad_sums=sim_grad_sums, sim_targ_stats=sim_targ_stats, hpsm_kappas=KAPPAS,
-            hist_bins=HIST_BINS,
+            hist_bins_spq=HIST_BINS_SPQ,
         )
         return loss, loss_raw, stats, gsum, img, txt, p, crit.block_stats
 
@@ -506,7 +505,7 @@ def test_chunked_matches_full_under_mixed_precision_with_the_real_head():
     modelc, compute_logits_c = head()
     loss_c, _, stats_c, gsum_c = L.chunked_infonce_loss_backward(
         imgc, txtc, class_encs_b, [None] * B, crit_c, compute_logits_c, modelc.logit_scale, C, True, device,
-        rank=0, world_size=1, hist_bins=HIST_BINS,
+        rank=0, world_size=1, hist_bins_spq=HIST_BINS_SPQ,
     )
 
     torch.testing.assert_close(loss_c, loss.detach(), rtol=1e-5, atol=1e-6)
@@ -531,4 +530,4 @@ def test_chunked_rejects_ragged_bands():
     p = _params(0.5)
     with pytest.raises(ValueError, match="equal row-bands"):
         L.chunked_infonce_loss_backward(img, txt, class_encs_b, [None] * B, crit, _compute_logits_fn(p), p["scale"], 16, False,
-                                        torch.device("cpu"), rank=0, world_size=1, hist_bins=HIST_BINS)
+                                        torch.device("cpu"), rank=0, world_size=1, hist_bins_spq=HIST_BINS_SPQ)

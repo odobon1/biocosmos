@@ -45,7 +45,7 @@ def _wrapper(model, B, chunk_size=None, world_size=1, variant=VARIANTS[0], orth=
         hw=SimpleNamespace(mixed_prec=False, loss_chunk_size={"fosa": chunk_size}),
         reporting={"batch-diagnostics": {"emb-logit-grads": True, "sim-grad-sums": True,
                                          "sim-targ-stats": True, "text-toks": False},
-                   "learning-curves": {"hpsm": {"kappas": [0., 3.]}, "hist-bins": 16}},
+                   "learning-curves": {"hpsm": {"kappas": [0., 3.]}, "hist-bins": {"spq": 16}}},
     )
     return h
 
@@ -73,7 +73,7 @@ def test_tiled_fosa_rejects_invalid_tile_size(eval_only, size):
     with pytest.raises(ValueError, match="FOSA tile size"):
         chunked_fosa_loss_backward(
             *_batch(B), h.crit, h.compute_logits, size, h.crit.device, 0, 1,
-            hist_bins=16, eval_only=eval_only)
+            hist_bins_spq=16, eval_only=eval_only)
 
 
 @pytest.mark.parametrize("eval_only", [False, True])
@@ -83,7 +83,7 @@ def test_tiled_fosa_rejects_partial_tiles(eval_only):
     with pytest.raises(ValueError, match="exact multiple"):
         chunked_fosa_loss_backward(
             *_batch(B), h.crit, h.compute_logits, 8, h.crit.device, 0, 1,
-            hist_bins=16, eval_only=eval_only)
+            hist_bins_spq=16, eval_only=eval_only)
 
 
 @pytest.mark.parametrize("orth", [True, False])
@@ -113,7 +113,7 @@ def test_tiled_loss_gradients_and_diagnostics(chunk_size, dtype, diag, variant, 
     a, b = x.detach().requires_grad_(), y.detach().requires_grad_()
     value, raw_value, actual_stats, gsum = chunked_fosa_loss_backward(
         a, b, classes, data, h.crit, h.compute_logits, chunk_size, a.device, 0, 1,
-        sim_grad_sums=diag, sim_targ_stats=diag, hpsm_kappas=(0., 3.), hist_bins=16)
+        sim_grad_sums=diag, sim_targ_stats=diag, hpsm_kappas=(0., 3.), hist_bins_spq=16)
     torch.testing.assert_close((value, raw_value), (loss, raw))
     torch.testing.assert_close([t.grad for t in (a, b, scale, bias)], expected)
     if diag:
@@ -142,7 +142,7 @@ def test_binary_controls_and_frozen_zero_bias(target, orth):
     a, b = x.detach().requires_grad_(), y.detach().requires_grad_()
     value, *_ = chunked_fosa_loss_backward(
         a, b, classes, data, h.crit, h.compute_logits, 4, a.device, 0, 1,
-        sim_grad_sums=False, sim_targ_stats=False, hist_bins=16)
+        sim_grad_sums=False, sim_targ_stats=False, hist_bins_spq=16)
     torch.testing.assert_close(value, loss)
     torch.testing.assert_close((a.grad, b.grad, h.model.logit_scale.grad), expected)
     assert h.model.logit_bias.grad is None
@@ -172,7 +172,7 @@ def test_phylo_target_lookup_matches_with_repeated_species(monkeypatch, orth):
     torch.testing.assert_close(actual_q, q)
     tiled, _, _, _ = chunked_fosa_loss_backward(
         img, txt, classes, data, h.crit, h.compute_logits, 4, img.device, 0, 1,
-        sim_grad_sums=False, sim_targ_stats=False, hist_bins=16)
+        sim_grad_sums=False, sim_targ_stats=False, hist_bins_spq=16)
     torch.testing.assert_close(tiled, loss)
 
 
@@ -196,7 +196,7 @@ def test_partial_row_bands_add_to_dense_gradients(monkeypatch, variant, orth):
         a, b = x.detach().requires_grad_(), y.detach().requires_grad_()
         value, *_ = chunked_fosa_loss_backward(
             a, b, classes, data, h.crit, h.compute_logits, 4, a.device, rank, 2,
-            sim_grad_sums=False, sim_targ_stats=False, hist_bins=16)
+            sim_grad_sums=False, sim_targ_stats=False, hist_bins_spq=16)
         bands.append((value, a.grad, b.grad, scale.grad, bias.grad))
     torch.testing.assert_close(tuple(u + v for u, v in zip(*bands)), expected)
 

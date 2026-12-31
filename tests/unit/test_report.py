@@ -2959,11 +2959,11 @@ def test_sim_targ_figure_closes_on_the_s_q_panels_and_skips_an_unrecorded_trial(
     # [-1, 1] (S Stats' own axis), Q Hist. the targets' [0, 1] -- drawn for a hard 0/1 target like any other
     n, bins = 4, 8
     keys = ["grad_sum_sim", "sim_hist", "targ_hist", "p_hist", "sim_margin_i2t", "sim_margin_t2i", "sim_margin",
-            *(f"sim_{stat}" for stat in ("min", "max", "mean", "median"))]
+            *(f"sim_{stat}" for stat in ("min", "max", "mean"))]
     hard = [[0.9] + [0.0] * (bins - 2) + [0.1]] * n  # an sp / mp indicator: the two end bins
     data_epoch = {**{key: [] for key in keys}, "sim_margin": [[0.1]] * n, "sim_hist": [[1.0 / bins] * bins] * n,
                   "targ_hist": hard,
-                  **{f"sim_{stat}": [val] * n for stat, val in (("min", -0.4), ("max", 0.9), ("mean", 0.1), ("median", 0.0))}}
+                  **{f"sim_{stat}": [val] * n for stat, val in (("min", -0.4), ("max", 0.9), ("mean", 0.1))}}
     seen = {}
 
     def finish(fig, axes, axes_hist, *args, **kwargs):
@@ -2974,7 +2974,7 @@ def test_sim_targ_figure_closes_on_the_s_q_panels_and_skips_an_unrecorded_trial(
 
     monkeypatch.setattr(report, "_finish_curves", finish)
     x = list(range(n))
-    plot = lambda data: report.plot_sim_targ_curves(data, x, lambda cols: report._train_hist_columns(cols, x), {}, tmp_path,
+    plot = lambda data: report.plot_sim_targ_curves(data, x, lambda cols: report._train_hist_columns(cols, x), tmp_path,
                                                     10, 8, 8, 1.0, 8.0, 1.0, 1.0, 150, {"kappas": [0.0], "multimodal": False},
                                                     plot_title="t", output_filename="x.png")
     plot(data_epoch)
@@ -3003,14 +3003,14 @@ def test_sim_targ_figure_closes_on_the_s_q_panels_and_skips_an_unrecorded_trial(
 
 def test_sim_targ_val_figure_centres_each_eval_in_its_own_column(tmp_path, monkeypatch) -> None:
     # sim_targ_val_<partition>.png: the evals' chunk-averaged stats (an InfoNCE trial's: no p_hist key at all), one
-    # point per eval with a marker, the strips one column per eval spanning the midpoints to its neighbours -- the
+    # point per eval on unmarked lines, the strips one column per eval spanning the midpoints to its neighbours -- the
     # end columns half-width, so the strip runs from the base eval's epoch 0 to the final eval's epoch like the train
     # strips; an unrecorded partition (None at every eval) is the caller's to skip
     n, bins = 3, 4
     x = [0.0, 1.0, 2.0]
     data = {"grad_sum_sim": [0.0] * n, "sim_margin_i2t": [[0.1]] * n, "sim_margin_t2i": [[0.1]] * n, "sim_margin": [[0.1]] * n,
             "sim_hist": [[0.25] * bins] * n, "targ_hist": [[0.5, 0.0, 0.0, 0.5]] * n,
-            **{f"{prefix}_{stat}": [0.1] * n for prefix in ("sim", "targ") for stat in ("min", "max", "mean", "median")}}
+            **{f"{prefix}_{stat}": [0.1] * n for prefix in ("sim", "targ") for stat in ("min", "max", "mean")}}
     seen = {}
 
     def finish(fig, axes, axes_hist, *args, **kwargs):
@@ -3020,15 +3020,56 @@ def test_sim_targ_val_figure_centres_each_eval_in_its_own_column(tmp_path, monke
         plt.close(fig)
 
     monkeypatch.setattr(report, "_finish_curves", finish)
-    report.plot_sim_targ_curves(data, x, lambda cols: report._eval_hist_columns(cols, x), dict(marker="o", markersize=3), tmp_path,
+    report.plot_sim_targ_curves(data, x, lambda cols: report._eval_hist_columns(cols, x), tmp_path,
                                 10, 8, 8, 1.0, 8.0, 1.0, 1.0, 150, {"kappas": [0.0], "multimodal": False},
                                 plot_title="t", output_filename="x.png")
 
     assert seen["panels"] == [(r"$\sum \nabla_S \mathcal{L}$", False), (r"$\overline{\Delta S}_{\kappa}$", False),
                               ("S Stats", False), ("S Hist.", True), ("Q Hist.", True)]
     assert seen["edges"]["S Hist."] == seen["edges"]["Q Hist."] == [0.0, 0.5, 1.5, 2.0]
-    assert seen["markers"]["S Stats"] == {"o"}
-    assert "o" in seen["markers"][r"$\overline{\Delta S}_{\kappa}$"]  # the zero reference line carries none
+    assert all(markers == {"None"} for markers in seen["markers"].values())  # lines only, as in the train figure
+
+
+def test_emb_figures_stack_nine_strips_drawing_each_bin_as_its_dim_groups_total(tmp_path, monkeypatch) -> None:
+    # emb_energy.png / emb_var.png: one per-dim statistic of the evals' embeddings as nine heatmap strips -- for the
+    # ID, the OOD and the combined eval sets, each a block of its own: the image embeddings, over the paired text
+    # embeddings (one per image), over the class text embeddings (one per class) -- one column per eval as in the
+    # sim_targ_val strips, the embedding's dims running bottom to top. A bin holds its dim group's mean per-dim
+    # energy / variance and is drawn as the group's total, against the unit-norm embedding's energy in both figures
+    dim, bins, n = 18, 9, 3  # groups of 2 dims
+    x = [0.0, 1.0, 2.0]
+    keys = [(partition, modality) for partition in ("id", "ood", "comb") for modality in ("img", "txt", "txt_class")]
+    emb = {"dim": [dim] * n, "id": {}, "ood": {}, "comb": {}}
+    for idx, (partition, modality) in enumerate(keys):
+        # all of the strip's energy in a dim group of its own -- a mean of 1 / 2 over the group's 2 dims -- half of
+        # it variance
+        emb[partition][modality] = {stat: [[mean * (b == idx) for b in range(bins)]] * n
+                                    for stat, mean in (("energy", 0.5), ("var", 0.25))}
+    seen = {}
+
+    def finish(fig, axes, axes_hist, *args, axes_blocks, **kwargs):
+        seen["panels"] = [(ax.get_ylabel(), ax.get_ylim(), ax in axes_hist) for ax in axes]
+        seen["mesh"] = [ax.collections[0].get_array().reshape(bins, n)[:, 0].tolist() for ax in axes]
+        seen["edges"] = [ax.collections[0].get_coordinates()[0, :, 0].tolist() for ax in axes]
+        seen["cmaps"] = [ax.collections[0].get_cmap() for ax in axes]
+        seen["blocks"] = [[axes.index(ax) for ax in block] for block in axes_blocks]
+        seen["xlabel"] = axes[-1].get_xlabel()
+        plt.close(fig)
+
+    monkeypatch.setattr(report, "_finish_curves", finish)
+    for stat, total, cmap in (("energy", 1.0, report._E_CMAP), ("var", 0.5, report._V_CMAP)):
+        report.plot_emb_curves(emb, stat, cmap, x, tmp_path, 10, 8, 8, 1.0, 8.0, 1.0, 1.0, 150, plot_title="t", output_filename="x.png")
+
+        assert [label for label, _, _ in seen["panels"]] == [
+            f"{eval_set}\n{embs}" for eval_set in ("ID", "OOD", "Combined")
+            for embs in ("Image", "Text\nper image", "Text\nper class")]
+        assert all(ylim == (0, dim) and is_hist for _, ylim, is_hist in seen["panels"])  # the dims the bins span
+        # each strip its own series of the figure's statistic, bottom bin to top the first dims to the last
+        assert seen["mesh"] == [[total * (b == idx) for b in range(bins)] for idx in range(len(keys))]
+        assert all(edges == [0.0, 0.5, 1.5, 2.0] for edges in seen["edges"])
+        assert all(cmap_strip == cmap for cmap_strip in seen["cmaps"])
+        assert seen["blocks"] == [[0, 1, 2], [3, 4, 5], [6, 7, 8]]  # an eval set's three strips, ruled off together
+        assert seen["xlabel"] == "Epochs"
 
 
 def test_eval_hist_columns_fold_past_the_threshold_keeping_the_final_eval() -> None:

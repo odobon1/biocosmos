@@ -1873,9 +1873,8 @@ class _SimTargStatsAccum:
     """
     Streams the batch's sim/target/probability distribution stats over the loss tiles so the chunked
     path can report the same batch_stats keys as sim_targ_batch_stats without holding
-    the full BxB matrices. sim/targ min/max/mean are exact; their median is over a strided subsample
-    of each tile (an exact BxB median would need the whole matrix). Similarities, targets and probabilities
-    are also summarized as histograms of `hist_bins` bins (reporting.learning-curves.hist-bins), which stream
+    the full BxB matrices. sim/targ min/max/mean are exact. Similarities, targets and probabilities
+    are also summarized as histograms of `hist_bins_spq` bins (reporting.learning-curves.hist-bins.spq), which stream
     exactly -- counts just add across tiles and ranks. The mean hard-pair similarity margins (sim_margin*, one entry per hpsm_kappas
     value) are exact too: a margin is a softmax-weighted mean along its anchor's whole row, so each
     direction is read off the tile that holds its anchors as rows -- I2T off the image-anchor tile, T2I off
@@ -1889,14 +1888,13 @@ class _SimTargStatsAccum:
     _FIELDS = ("sim", "targ")
     _HIST_FIELDS = {"sim": (-1.0, 1.0), "targ": (0.0, 1.0), "p": (0.0, 1.0)}  # field -> the range its bins span
 
-    def __init__(self, device, hpsm_kappas, hist_bins, B, p_hist=True):
+    def __init__(self, device, hpsm_kappas, hist_bins_spq, B, p_hist=True):
         self.hist_fields = {f: span for f, span in self._HIST_FIELDS.items() if p_hist or f != "p"}
         self.mins = {f: torch.tensor(float("inf"), device=device) for f in self._FIELDS}
         self.maxs = {f: torch.tensor(float("-inf"), device=device) for f in self._FIELDS}
         self.sums = {f: torch.zeros((), dtype=torch.float64, device=device) for f in self._FIELDS}
-        self.samps = {f: [] for f in self._FIELDS}
-        self.hists = {f: torch.zeros(hist_bins, dtype=torch.float64, device=device) for f in self.hist_fields}
-        self.hist_bins = hist_bins
+        self.hists = {f: torch.zeros(hist_bins_spq, dtype=torch.float64, device=device) for f in self.hist_fields}
+        self.hist_bins_spq = hist_bins_spq
         self.count = 0
         self.kappas = hpsm_kappas
         self.B = B
@@ -1918,13 +1916,9 @@ class _SimTargStatsAccum:
             self.mins[field] = torch.minimum(self.mins[field], vals.min())
             self.maxs[field] = torch.maximum(self.maxs[field], vals.max())
             self.sums[field] += vals.double().sum()
-            stride = max(1, vals.numel() // 4096)  # bound the median subsample per tile
-            # A strided view would keep the full tile (or its whole target row block)
-            # alive until the end of the batch in FOSA and the other tiled losses.
-            self.samps[field].append(vals[::stride].clone())
         for field, (lo, hi) in self.hist_fields.items():
             # clamped: histc drops what falls outside its range, and a cosine can round an ulp past +-1
-            self.hists[field] += torch.histc(tiles[field].clamp(lo, hi), bins=self.hist_bins, min=lo, max=hi).double()
+            self.hists[field] += torch.histc(tiles[field].clamp(lo, hi), bins=self.hist_bins_spq, min=lo, max=hi).double()
         self.count += tiles["sim"].numel()
         # each direction's anchors are the rows of its own tile, both against the rows' targets (Q is symmetric,
         # so the text anchors' Q.T rows are Q's)
@@ -1938,7 +1932,6 @@ class _SimTargStatsAccum:
         mins = dict(self.mins)
         maxs = dict(self.maxs)
         sums = dict(self.sums)
-        samps = {f: torch.cat(self.samps[f]) for f in self._FIELDS}
         hists = dict(self.hists)
         count = self.count
         margin_sums = self.margin_sums
@@ -1957,17 +1950,10 @@ class _SimTargStatsAccum:
             margin_sums = margin_flat.view_as(margin_sums)
             hists = dict(zip(self.hist_fields, hists_v))
             count *= world_size  # equal bands -> equal per-rank counts
-            # median subsamples: equal bands + equal tile sizes -> equal lengths on every rank, so a
-            # plain all_gather reassembles the exact same subsample pool a single full sweep produces
-            samp = torch.stack([samps[f] for f in self._FIELDS])
-            parts = [torch.empty_like(samp) for _ in range(world_size)]
-            dist.all_gather(parts, samp)
-            samps = {f: torch.cat([p[i] for p in parts]) for i, f in enumerate(self._FIELDS)}
         stats = {}
         for field in self._FIELDS:
             stats[f"{field}_min"] = mins[field].item()
             stats[f"{field}_max"] = maxs[field].item()
-            stats[f"{field}_median"] = samps[field].median().item()
             stats[f"{field}_mean"] = (sums[field] / count).item()
         for field in self.hist_fields:
             stats[f"{field}_hist"] = (hists[field] / hists[field].sum()).tolist()
@@ -2236,7 +2222,7 @@ def _row_band(B, chunk_size, rank, world_size):
 
 def chunked_bce_loss_backward(img, txt, class_encs_b, targ_data_b, crit, compute_logits, chunk_size, mixed_prec,
                               device, rank, world_size, sim_grad_sums=True, sim_targ_stats=True, hpsm_kappas=(0.0,),
-                              *, hist_bins):
+                              *, hist_bins_spq):
     """
     Tiled + row-band-sharded global-batch BCE-family loss + backward (GradCache-style representation
     gradients). Computes the exact same weighted loss and gradients as the full-batch path
@@ -2272,7 +2258,7 @@ def chunked_bce_loss_backward(img, txt, class_encs_b, targ_data_b, crit, compute
                          text-anchor sim tile (txt rows x all img, no grad) it builds per block for the T2I
                          hard-pair margins included -- and returns batch_stats None.
     - hpsm_kappas ------- kappa values the sim_margin* stats are reported at (one entry each).
-    - hist_bins --------- bins of the *_hist stats (reporting.learning-curves.hist-bins).
+    - hist_bins_spq ----- bins of the *_hist stats (reporting.learning-curves.hist-bins.spq).
 
     Returns (loss, loss_raw, batch_stats, grad_sum_sim), all detached; gradients left in the leaves' /
     params' .grad. grad_sum_sim = sum(dL/dsim), the full-batch sum accumulated tile-by-tile via backward
@@ -2316,7 +2302,7 @@ def chunked_bce_loss_backward(img, txt, class_encs_b, targ_data_b, crit, compute
 
     wbce_tot = torch.zeros((), dtype=torch.float64, device=device)
     raw_tot = torch.zeros((), dtype=torch.float64, device=device)
-    stats = _SimTargStatsAccum(device, hpsm_kappas, hist_bins, B)
+    stats = _SimTargStatsAccum(device, hpsm_kappas, hist_bins_spq, B)
     n_pairs = n_scalar_pairs(crit)
 
     for rs in range(lo, hi, chunk_size):
@@ -2671,7 +2657,7 @@ class _SimGradEntropyAccum:
 
 def chunked_infonce_loss_backward(img, txt, class_encs_b, targ_data_b, crit, compute_logits, logit_scale, chunk_size,
                                   mixed_prec, device, rank, world_size, sim_grad_sums=True, sim_targ_stats=True,
-                                  hpsm_kappas=(0.0,), *, hist_bins):
+                                  hpsm_kappas=(0.0,), *, hist_bins_spq):
     """
     Tiled + row-band-sharded global-batch InfoNCE loss + backward (GradCache-style representation gradients).
     Computes the exact same weighted loss and gradients as the full-batch path (InfoNCECriterion.__call__ via
@@ -2701,7 +2687,7 @@ def chunked_infonce_loss_backward(img, txt, class_encs_b, targ_data_b, crit, com
     - sim_grad_sums ----- False skips the sim-grad-sum hooks and returns grad_sum_sim None.
     - sim_targ_stats ---- False skips the stats accumulation and the fold pass, and returns batch_stats None.
     - hpsm_kappas ------- kappa values the sim_margin* stats are reported at (one entry each).
-    - hist_bins --------- bins of the *_hist stats (reporting.learning-curves.hist-bins).
+    - hist_bins_spq ----- bins of the *_hist stats (reporting.learning-curves.hist-bins.spq).
 
     Returns (loss, loss_raw, batch_stats, grad_sum_sim), all detached; gradients left in the leaves' /
     params' .grad. batch_stats carries the full-batch path's keys -- sim_targ_batch_stats' (streamed as on
@@ -2803,7 +2789,7 @@ def chunked_infonce_loss_backward(img, txt, class_encs_b, targ_data_b, crit, com
     raw_tot = torch.zeros((), dtype=torch.float64, device=device)
     fold_actual = sim_targ_stats and sim_grad_sums  # the measured-gradient entropies ride the fold pass
     if sim_targ_stats:
-        stats = _SimTargStatsAccum(device, hpsm_kappas, hist_bins, B, p_hist=False)
+        stats = _SimTargStatsAccum(device, hpsm_kappas, hist_bins_spq, B, p_hist=False)
         nce_stats = _InfoNCEStatsAccum(device, B, term_scales[0].detach(), clamp)  # the primary pair's scale, as the full-batch stats read
         # each live spec's tsm, its scale (at the spec's own post-clamp alpha) and every anchor's normalizer
         tsm_cfgs = [cfg_targ["xnce"]["tsm"] for _, cfg_targ in crit.targ_specs]

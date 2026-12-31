@@ -612,8 +612,9 @@ class TrainPipeline:
                     # independent per-rank reads would split the branch, and the miss branch enters collective
                     # ops (evaluate / sharded t-SNE) that every rank must join. On a hit rank 0 also runs the
                     # loss-side pass over the entry's cached base embeddings (collective-free) -- the base eval's
-                    # loss_raw / sim_targ under THIS trial's loss config, which the entry cannot carry (its combo
-                    # key excludes the loss) -- and the small eval_metrics dict is broadcast; the bulky
+                    # loss_raw / sim_targ under THIS trial's loss config and its emb stats over this trial's bins, which
+                    # the entry cannot carry (its combo key excludes the loss and the reporting config) -- and the
+                    # small eval_metrics dict is broadcast; the bulky
                     # projections/embs stay on rank 0, the only rank that writes base/.
                     sync = [None]
                     if cached is not None:

@@ -200,6 +200,8 @@ Rendering and maintenance:
                                                                                         </details>
                                                                                       </li>
                                                                                       <li style="line-height:1.6;">🟩 <code style="color:#218739;">bias.png</code> <strong>(BCE-family loss, loss.crit: bce / bif-bce, with a learnable logit bias)</strong></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">emb_energy.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></li>
+                                                                                      <li style="line-height:1.6;">🟩 <code style="color:#218739;">emb_var.png</code> <span>🟨 <span style="color:#604900;background-color:#fff1a8;border-radius:3px;padding:0.05em 0.3em;">screen, refine</span></span></li>
                                                                                       <li style="line-height:1.6;">🟩 <code style="color:#218739;">KL.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch-diagnostics.sim-targ-stats: true)</strong></li>
                                                                                       <li style="line-height:1.6;">🟩 <code style="color:#218739;">logscale.png</code></li>
                                                                                       <li style="line-height:1.6;">🟩 <code style="color:#218739;">optim.png</code></li>
@@ -373,6 +375,8 @@ Rendering and maintenance:
                                                                                   </details>
                                                                                 </li>
                                                                                 <li style="line-height:1.6;">🟩 <code style="color:#218739;">bias.png</code> <strong>(BCE-family loss, loss.crit: bce / bif-bce, with a learnable logit bias)</strong></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">emb_energy.png</code></li>
+                                                                                <li style="line-height:1.6;">🟩 <code style="color:#218739;">emb_var.png</code></li>
                                                                                 <li style="line-height:1.6;">🟩 <code style="color:#218739;">KL.png</code> <strong>(InfoNCE loss, loss.crit: xnce, with reporting.batch-diagnostics.sim-targ-stats: true)</strong></li>
                                                                                 <li style="line-height:1.6;">🟩 <code style="color:#218739;">logscale.png</code></li>
                                                                                 <li style="line-height:1.6;">🟩 <code style="color:#218739;">optim.png</code></li>

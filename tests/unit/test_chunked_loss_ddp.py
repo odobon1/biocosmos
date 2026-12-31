@@ -157,7 +157,7 @@ def build_harness(model_ddp, crit, world_size, device):
         hw=SimpleNamespace(mixed_prec=False),
         reporting={"batch-diagnostics": {"emb-logit-grads": True, "sim-grad-sums": True, "sim-targ-stats": True,
                                      "text-toks": False},
-                 "learning-curves": {"hpsm": {"kappas": [0.0, 3.0, 10_000.0]}, "hist-bins": 20}},
+                 "learning-curves": {"hpsm": {"kappas": [0.0, 3.0, 10_000.0]}, "hist-bins": {"spq": 20}}},
         device=device,
     )
     return h

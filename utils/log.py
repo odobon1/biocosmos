@@ -318,7 +318,7 @@ class PrintLog:
                     f"{batch_str:<10} "
                     + " | ".join(
                         f"{group}: min={batch_stats[f'{group}_min']: .4f} max={batch_stats[f'{group}_max']: .4f} "
-                        f"med={batch_stats[f'{group}_median']: .4f} mean={batch_stats[f'{group}_mean']: .4f}"
+                        f"mean={batch_stats[f'{group}_mean']: .4f}"
                         for group in stat_groups
                     )
                     + "\n"
@@ -385,7 +385,7 @@ class PrintLog:
                 stats = eval_metrics["sim_targ"]["comb"]
                 return (
                     f"min={stats[f'{prefix}_min']: .4f} max={stats[f'{prefix}_max']: .4f} "
-                    f"med={stats[f'{prefix}_median']: .4f} mean={stats[f'{prefix}_mean']: .4f}"
+                    f"mean={stats[f'{prefix}_mean']: .4f}"
                 )
             sim_targ_pairs = [
                 ("Sim", _fmt_stats("sim")),

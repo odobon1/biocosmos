@@ -14,7 +14,7 @@ from utils.loss import (
 @torch.enable_grad()
 def chunked_fosa_loss_backward(img, txt, class_encs_b, targ_data_b, crit, compute_logits, chunk_size,
                                device, rank, world_size, sim_grad_sums=True,
-                               sim_targ_stats=True, hpsm_kappas=(0.0,), *, hist_bins, eval_only=False):
+                               sim_targ_stats=True, hpsm_kappas=(0.0,), *, hist_bins_spq, eval_only=False):
     """Score the same global pool as fosa_full_batch with [U, U, D] masks for U = chunk_size.
 
     The square tile must fit exactly into each rank's row band and the full pool of columns.
@@ -36,7 +36,7 @@ def chunked_fosa_loss_backward(img, txt, class_encs_b, targ_data_b, crit, comput
     total = torch.zeros((), dtype=torch.float64, device=device)
     grad_sum = torch.zeros_like(total)
     if sim_targ_stats:
-        stats = _SimTargStatsAccum(device, hpsm_kappas, hist_bins, B, p_hist=False)
+        stats = _SimTargStatsAccum(device, hpsm_kappas, hist_bins_spq, B, p_hist=False)
 
     # Tile-local leaves avoid allocating a full [B, D] slice gradient on every backward. As in
     # compute_fosa_sims, accumulate in at least fp32, rounding to the encoder dtype only once.

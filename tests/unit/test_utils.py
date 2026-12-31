@@ -77,7 +77,7 @@ def test_printlog_eval_prints_the_combined_sim_targ_point_stats(capsys) -> None:
         partitions = ["id"]
 
     comb = {f"{prefix}_{stat}": val for prefix in ("sim", "targ")
-            for stat, val in (("min", -0.5), ("max", 0.9), ("median", 0.1), ("mean", 0.12))}
+            for stat, val in (("min", -0.5), ("max", 0.9), ("mean", 0.12))}
     eval_metrics = {
         "scores": {"native": {"comp": {"map": {"global": 0.2, "i2i": 0.2, "id": 0.2}}}},
         "loss_raw": {"id": 0.7},
@@ -86,7 +86,7 @@ def test_printlog_eval_prints_the_combined_sim_targ_point_stats(capsys) -> None:
 
     PrintLog.eval(eval_metrics, _EvalPipe(), {"native": "Standard"})
 
-    assert "min=-0.5000 max= 0.9000 med= 0.1000 mean= 0.1200" in capsys.readouterr().out
+    assert "min=-0.5000 max= 0.9000 mean= 0.1200" in capsys.readouterr().out
 
 
 def test_printlog_eval_blocks_follow_the_eval_regimes_in_play(capsys) -> None:

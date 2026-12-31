@@ -90,7 +90,6 @@ class TrialData:
             "bias2": [],
             "sim_min": [],
             "sim_max": [],
-            "sim_median": [],
             "sim_mean": [],
             # sim_margin*: per batch, the mean hard-pair similarity margin at each
             # reporting.learning-curves.hpsm.kappas value (a list in config order, not a scalar)
@@ -735,7 +734,7 @@ class ArtifactManager:
     @rank0
     def save_eval_data(dpath_model, eval_metrics):
         # one score file per eval regime (fpath_eval_scores), holding just that regime's scores subtree
-        # ({partition: ..., 'comp': ...}); loss_raw/sim_targ live only in data_trial.pkl
+        # ({partition: ..., 'comp': ...}); loss_raw/sim_targ/emb live only in data_trial.pkl
         for regime_key, scores_regime in eval_metrics["scores"].items():
             fpath = fpath_eval_scores(dpath_model, regime_key)
             fpath.parent.mkdir(parents=True, exist_ok=True)
@@ -800,16 +799,17 @@ class ArtifactManager:
     @rank0
     def save_base_eval_cache(cfg_train, eval_metrics, loss_inputs):
         """Write this combo's entry to its own cache file and return the entry. `metrics` carries the scores alone:
-        the loss-side metrics (loss_raw, sim_targ) depend on the loss config, which the combo key excludes, so the
-        entry carries `loss_inputs` instead -- each partition's gathered eval embeddings, paired text embeddings,
-        class encodings and target data (EvaluationPipeline.evaluate's, moved to CPU), from which a cache hit
+        the loss-side metrics (loss_raw, sim_targ) depend on the loss config and the embedding statistics (emb) on
+        the reporting config's bins, both of which the combo key excludes, so the
+        entry carries `loss_inputs` instead -- each partition's gathered eval embeddings, paired text embeddings, class
+        text embeddings, class encodings and target data (EvaluationPipeline.evaluate's, moved to CPU), from which a cache hit
         computes its own (EvaluationPipeline.loss_metrics). The npz arrays are
         ingested from this trial's base eval viz cache (eval/all/0/viz/cache/), where compute_projections just wrote them
         (both absent for non-viz trials; UMAP is fit post-trial, so entries never carry it). Written via temp file +
         atomic replace: concurrent same-combo studies overwrite each other with equivalent entries,
         and readers never see a torn file; other combos' files are untouched."""
         entry = {
-            "metrics": {k: v for k, v in eval_metrics.items() if k not in ("loss_raw", "sim_targ")},
+            "metrics": {k: v for k, v in eval_metrics.items() if k not in ("loss_raw", "sim_targ", "emb")},
             "loss_inputs": {
                 partition: {k: v.cpu() if torch.is_tensor(v) else v for k, v in inputs.items()}
                 for partition, inputs in loss_inputs.items()

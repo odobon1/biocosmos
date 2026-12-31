@@ -134,6 +134,10 @@ P_HEATMAP_HORIZONTAL_THRESHOLD = 128
 _P_CMAP = LinearSegmentedColormap.from_list("p_density", ["#FFFFFF", "#4C7FE8", "#0A1FB0"])
 _Q_CMAP = LinearSegmentedColormap.from_list("q_density", ["#FFFFFF", "#9A4CE8", "#5D0AB0"])
 _S_CMAP = LinearSegmentedColormap.from_list("s_density", ["#FFFFFF", "#33B0B0", "#005A5A"])
+# The embedding energies' vermillions and variances' magentas (emb_energy.png's / emb_var.png's strips): the blue
+# stops hue-rotated at the same saturation and lightness, as the purples are.
+_E_CMAP = LinearSegmentedColormap.from_list("e_density", ["#FFFFFF", "#E8734C", "#B0340A"])
+_V_CMAP = LinearSegmentedColormap.from_list("v_density", ["#FFFFFF", "#E84CB4", "#B00A79"])
 # most of the mass sits in one bin (a BCE run starts with every pair near 0), so a linear ramp would
 # leave the rest invisible -- sqrt scaling lifts the sparse bins into view
 _HIST_NORM = PowerNorm(gamma=0.5, vmin=0.0, vmax=1.0)
@@ -1124,7 +1128,7 @@ def update_arm_metrics(dataset, arm, eval_regimes, cfg_stats):
 def update_best_coord(dataset, arm):
     """Mirror the learning curves and selected evals of `arm`'s best coord on `dataset` to
     _dataset/DATASET/_arm/ARM/arm_summary/best_coord/TRIAL_IDX/{learning_curves,eval/{best,sel}}/ -- every trial of that
-    coord, its learning_curves/ ({optim,sim_targ_train,sim_targ_val_{id,ood,comb},scale,logscale,KL,scores}.png + secondary/scores_REGIME.png) and
+    coord, its learning_curves/ ({optim,sim_targ_train,sim_targ_val_{id,ood,comb},emb_energy,emb_var,scale,logscale,KL,scores}.png + secondary/scores_REGIME.png) and
     eval/{best,sel}/ dirs copied whole -- so the arm's answer reads off one dir without first working out which coord won.
 
     Best is the coord with the highest across-trial mean Native Global mAP at its selected
@@ -2178,8 +2182,9 @@ def plot_metrics(
     x_train = [0.0, *(v / epoch_size for v in data_epoch["n_examps_seen"][:-1])]
 
     # under learning_curves/: the five eval-score panels go to scores.png for the native regime and to
-    # secondary/scores_REGIME.png for each other eval regime, and the evals' similarity / target diagnostics
-    # to sim_targ_val_{id,ood,comb}.png (a trial with no eval data -- the trainval phase -- gets none of these),
+    # secondary/scores_REGIME.png for each other eval regime, the evals' similarity / target diagnostics
+    # to sim_targ_val_{id,ood,comb}.png and their per-dim embedding energies / variances to emb_energy.png /
+    # emb_var.png (a trial with no eval data -- the trainval phase -- gets none of these),
     # and the rest, the same for every regime,
     # to optim.png (loss, model gradient and step norms, LR), sim_targ_train.png (the train batches' similarity /
     # target diagnostics: the sim-grad sums, hard-pair margins and S / P / Q panels), scale.png / logscale.png (the logit scale, as
@@ -2231,7 +2236,6 @@ def plot_metrics(
         data_epoch,
         x_train,
         lambda cols: _train_hist_columns(cols, x_train),
-        {},
         dpath_trial,
         fontsize_axes,
         fontsize_ticks,
@@ -2257,7 +2261,6 @@ def plot_metrics(
                 stats,
                 x_eval,
                 lambda cols: _eval_hist_columns(cols, x_eval),
-                dict(marker="o", markersize=3),
                 dpath_trial,
                 fontsize_axes,
                 fontsize_ticks,
@@ -2270,6 +2273,24 @@ def plot_metrics(
                 hpsm,
                 plot_title=f"{title_prefix} ({labels[partition]})",
                 output_filename=f"learning_curves/sim_targ_val_{partition}.png",
+            )
+        for stat, label, cmap in (("energy", "Emb. Energy", _E_CMAP), ("var", "Emb. Variance", _V_CMAP)):
+            plot_emb_curves(
+                data_eval["emb"],
+                stat,
+                cmap,
+                x_eval,
+                dpath_trial,
+                fontsize_axes,
+                fontsize_ticks,
+                fontsize_legend,
+                subplot_border_width,
+                fig_width,
+                height_fixed,
+                height_panel_general,
+                dpi,
+                plot_title=f"{title_prefix} ({label})",
+                output_filename=f"learning_curves/emb_{stat}.png",
             )
     for scale_key, prefix, sym, name in (("scale", "dscale", r"\alpha", "scale"),
                                          ("logit_scale", "dlogscale", r"\log \alpha", "logscale")):
@@ -2550,7 +2571,6 @@ def plot_sim_targ_curves(
     data,
     x,
     hist_columns,
-    line_style,
     dpath_trial,
     fontsize_axes,
     fontsize_ticks,
@@ -2569,10 +2589,9 @@ def plot_sim_targ_curves(
     # `data` a partition's chunk-averaged eval stats, EvaluationPipeline.loss_metrics', `x` the evals' epochs) --
     # top to bottom: the sim-grad sums, the mean hard-pair margin strips, then S Stats over the S Hist. strip
     # filling its point stats in, P Hist. (a BCE-family loss) and Q Hist. `hist_columns` turns a series of
-    # per-point histograms into a strip's (columns, x edges) (_train_hist_columns / _eval_hist_columns);
-    # `line_style` is the line panels' extra plot kwargs (markers over the evals' few points). A series the source
-    # doesn't hold at every point -- a reporting.batch-diagnostics component that was off, a BCE-only stat under
-    # InfoNCE -- gets no panel, and a source holding none of them gets no figure.
+    # per-point histograms into a strip's (columns, x edges) (_train_hist_columns / _eval_hist_columns). A series
+    # the source doesn't hold at every point -- a reporting.batch-diagnostics component that was off, a BCE-only
+    # stat under InfoNCE -- gets no panel, and a source holding none of them gets no figure.
     def recorded(key):
         return key in data and len(data[key]) == len(x)
 
@@ -2613,7 +2632,7 @@ def plot_sim_targ_curves(
 
     if has_grad_sum_sim:
         ax7 = fig.add_subplot(gs[len(axes), 0], sharex=axes[0] if axes else None)
-        ax7.plot(x, data["grad_sum_sim"], color="tab:orange", linewidth=1.0, **line_style)
+        ax7.plot(x, data["grad_sum_sim"], color="tab:orange", linewidth=1.0)
         ax7.axhline(0.0, color="gray", linewidth=0.5)
         ax7.set_ylabel(r"$\sum \nabla_S \mathcal{L}$", fontsize=fontsize_axes - 1)
         ax7.grid(True)
@@ -2628,7 +2647,7 @@ def plot_sim_targ_curves(
         margins = np.array(data[key])  # [point, kappa]
         colors = plt.cm.viridis(np.linspace(0.0, 0.75, len(hpsm_kappas)))
         for idx_kappa in reversed(range(len(hpsm_kappas))):  # drawn last-to-first, so a smaller kappa sits on top
-            ax.plot(x, margins[:, idx_kappa], color=colors[idx_kappa], linewidth=1.0, label=rf"$\kappa = {_kappa_label(hpsm_kappas[idx_kappa])}$", **line_style)
+            ax.plot(x, margins[:, idx_kappa], color=colors[idx_kappa], linewidth=1.0, label=rf"$\kappa = {_kappa_label(hpsm_kappas[idx_kappa])}$")
         ax.axhline(0.0, color="gray", linewidth=0.5)
         ax.set_ylabel(label, fontsize=fontsize_axes + 4)
         legend_handles[ax] = ax.get_legend_handles_labels()[0][::-1]  # legend in config order
@@ -2637,19 +2656,19 @@ def plot_sim_targ_curves(
         axes.append(ax)
 
     # the S Stats panel: min/max solid,
-    # mean dashed, median dotted; teal/rose is a dark, mutually contrasting pair that also stays
+    # mean dashed; teal/rose is a dark, mutually contrasting pair that also stays
     # clear of the orange gradient panels above and the purple scale panels below.
 
     def add_stat_panel(stat_prefix, stat_ylabel, stat_ylim, stat_color):
         ax = fig.add_subplot(gs[len(axes), 0], sharex=axes[0] if axes else None)
         legend_styles = [
             Line2D([0], [0], color=stat_color, lw=1.0, linestyle=stat_linestyle, label=stat_label)
-            for stat_linestyle, stat_label in (("-", "Min/Max"), ("--", "Mean"), (":", "Median"))
+            for stat_linestyle, stat_label in (("-", "Min/Max"), ("--", "Mean"))
         ]
-        for stat_name, stat_linestyle in (("min", "-"), ("max", "-"), ("mean", "--"), ("median", ":")):
+        for stat_name, stat_linestyle in (("min", "-"), ("max", "-"), ("mean", "--")):
             stat_key = f"{stat_prefix}_{stat_name}"
             if recorded(stat_key):
-                ax.plot(x, data[stat_key], color=stat_color, linestyle=stat_linestyle, linewidth=1.0, **line_style)
+                ax.plot(x, data[stat_key], color=stat_color, linestyle=stat_linestyle, linewidth=1.0)
         ax.set_ylabel(stat_ylabel, fontsize=fontsize_axes)
         ax.set_ylim(*stat_ylim)
         legend_handles[ax] = legend_styles
@@ -2681,6 +2700,63 @@ def plot_sim_targ_curves(
     axes[-1].tick_params(labelbottom=True)
 
     _finish_curves(fig, axes, axes_hist, legend_handles, plot_title, dpath_trial / output_filename, fontsize_legend, subplot_border_width, dpi)
+
+def plot_emb_curves(
+    emb,
+    stat,
+    cmap,
+    x_eval,
+    dpath_trial,
+    fontsize_axes,
+    fontsize_ticks,
+    fontsize_legend,
+    subplot_border_width,
+    fig_width,
+    height_fixed,
+    height_panel,
+    dpi,
+    plot_title,
+    output_filename,
+):
+    # one per-dim statistic of the evals' embeddings (`emb` the evals' series, EvaluationPipeline.loss_metrics',
+    # `x_eval` their epochs; `stat` energy for emb_energy.png, var for emb_var.png), nine heatmap strips of one column
+    # per eval (_eval_hist_columns), a block of three apiece for the ID, the OOD and the combined (both partitions'
+    # embeddings pooled) eval sets: the image embeddings, over their paired text embeddings (one text per image, a
+    # class weighing in by its image count), over the class text embeddings (one per class). A column runs the
+    # embedding's dims bottom to top in reporting.learning-curves.hist-bins.emb equal groups, each bin its group's
+    # mean per-dim energy (element squared, averaged over the embeddings) or variance (over them) -- drawn as the
+    # group's total, on the S / P / Q strips' ramp (_HIST_NORM) against the unit-norm embedding's energy, 1: a
+    # group's energy is its share of that -- white where it holds none, full color where it holds it all, a flat
+    # spectrum an even 1 / bins throughout -- and its variance the part of that share the embeddings differ by, the
+    # rest being their mean's (per dim, energy = variance + mean^2), so a variance column totals 1 less the mean
+    # embedding's energy. The one scale in every strip, trial and both figures, so they all read against each other.
+    dim = emb["dim"][0]
+    strips = [
+        (partition, modality, f"{partition_label}\n{modality_label}")
+        for partition, partition_label in (("id", "ID"), ("ood", "OOD"), ("comb", "Combined"))
+        for modality, modality_label in (("img", "Image"), ("txt", "Text\nper image"), ("txt_class", "Text\nper class"))
+    ]
+    fig = plt.figure(figsize=(fig_width, height_fixed + len(strips) * height_panel))
+    gs = gridspec.GridSpec(len(strips), 1, hspace=0)
+    axes = []
+
+    for partition, modality, label in strips:
+        ax = fig.add_subplot(gs[len(axes), 0], sharex=axes[0] if axes else None)
+        grid, x_edges = _eval_hist_columns(emb[partition][modality][stat], x_eval)
+        n_bins = grid.shape[1]
+        ax.pcolormesh(x_edges, np.linspace(0, dim, n_bins + 1), grid.T * (dim / n_bins),
+                      cmap=cmap, norm=_HIST_NORM, shading="flat")
+        ax.set_ylabel(label, fontsize=fontsize_axes)
+        ax.set_ylim(0, dim)
+        ax.set_yticks([0, dim // 2, dim])
+        ax.tick_params(labelbottom=False, labelsize=fontsize_ticks)
+        axes.append(ax)
+    axes[-1].set_xlabel("Epochs", fontsize=fontsize_axes, fontweight="bold")
+    axes[-1].tick_params(labelbottom=True)
+
+    # each eval set's three strips are ruled off as a block
+    _finish_curves(fig, axes, axes, {}, plot_title, dpath_trial / output_filename, fontsize_legend, subplot_border_width, dpi,
+                   axes_blocks=[axes[i:i + 3] for i in range(0, len(axes), 3)])
 
 def plot_scalar_curves(
     data_epoch,
@@ -3100,7 +3176,7 @@ def plot_sim_grad_entropy_curves(
 def _finish_curves(fig, axes, axes_hist, legend_handles, plot_title, fpath_plot, fontsize_legend,
                    subplot_border_width, dpi, axes_blocks=(), box_blocks=False, alternate_sides=True):
     """
-    The pass every learning-curve figure (plot_score_curves / plot_optim_curves / plot_sim_targ_curves / plot_scalar_curves /
+    The pass every learning-curve figure (plot_score_curves / plot_optim_curves / plot_sim_targ_curves / plot_emb_curves / plot_scalar_curves /
     plot_scale_curves / plot_kl_curves / plot_sim_grad_entropy_curves / _render_strips) ends on, over its top-to-bottom `axes`: panel styling (`axes_hist`,
     the heatmap strips, keep their own background), the title, the layout, the outside legends
     (`legend_handles`: panel -> handles), then the save. `axes_blocks` groups consecutive panels to rule

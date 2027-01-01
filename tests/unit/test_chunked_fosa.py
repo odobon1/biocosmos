@@ -23,7 +23,7 @@ VARIANTS = [
 ]
 
 
-def _wrapper(model, B, chunk_size=None, world_size=1, variant=VARIANTS[0], orth=True, vicreg=0.):
+def _wrapper(model, B, chunk_size=None, world_size=1, variant=VARIANTS[0], orth=True, vicreg=0., decorr=0.):
     # Use the real wrapper methods, skipping model weights and dataset loading.
     h = SigLIPWrapper.__new__(SigLIPWrapper)
     h.model, h.world_size = model, world_size
@@ -33,7 +33,7 @@ def _wrapper(model, B, chunk_size=None, world_size=1, variant=VARIANTS[0], orth=
         "crit": "bce", "sim": "cos", "blend": {"lambda": 0., "type": "targ"}, "unitless": False,
         "bce": {"fosa": True},
         "logits": {"scalars": {"shared": True, "scale": {"clamp": False}}, "bce": {"center": None}},
-        "vicreg": {"lambda": vicreg, "c": 1.},
+        "vicreg": {"var": {"lambda": vicreg, "c": 1.}, "decorr": {"lambda-factor": decorr, "type": "corr"}},
     }
     h.crit.fosa = {"sharpness": 13., "offset-root": .2, "offset-tips": .1,
                    "sim-type": variant[0], "loss-weighting": variant[1], "orth": orth}
@@ -257,13 +257,16 @@ def _ddp_worker(rank, world_size, port):
         torch.manual_seed(11)
         base = ToyDualEncoder(16, 16).to(device)
         ddp = torch.nn.parallel.DistributedDataParallel(copy.deepcopy(base), device_ids=[rank])
-        # The last case adds the variance penalty, which every rank computes over the whole batch.
-        cases = [(variant, orth, 0.) for variant, orth in product(VARIANTS, (True, False))] + [(VARIANTS[0], True, 1.)]
-        for variant, orth, vicreg in cases:
+        # The last two cases add the variance penalty, then the decorrelation penalty beside it, which every rank
+        # computes over the whole batch.
+        cases = [(variant, orth, 0., 0.) for variant, orth in product(VARIANTS, (True, False))]
+        cases += [(VARIANTS[0], True, 1., 0.), (VARIANTS[0], True, 1., .5)]
+        for variant, orth, vicreg, decorr in cases:
             base.zero_grad(set_to_none=True)
             ddp.zero_grad(set_to_none=True)
-            dense = _wrapper(base, B, variant=variant, orth=orth, vicreg=vicreg)
-            tiled = _wrapper(ddp, B, chunk_size=4, world_size=world_size, variant=variant, orth=orth, vicreg=vicreg)
+            dense = _wrapper(base, B, variant=variant, orth=orth, vicreg=vicreg, decorr=decorr)
+            tiled = _wrapper(ddp, B, chunk_size=4, world_size=world_size, variant=variant, orth=orth, vicreg=vicreg,
+                             decorr=decorr)
             batch = _batch(B, device)
             loss, _, x, y, _, _, stats, sims = dense.batch_step(*batch)
             loss.backward()

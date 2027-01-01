@@ -1,0 +1,24 @@
+active: true
+
+datasets: [cub]
+
+n-trials-screen: 1
+n-trials-refine: null
+trainval: false
+
+baseline-overrides:
+  - loss.bce.fosa: false
+  - loss.loss1.targ: sp
+  - loss.logits.scalars.bce.bias.init: null
+  - loss.logits.scalars.bce.bias.freeze: false
+
+ablation-arms:
+  - - {name: SigFLYP-reg2}
+
+hpo-coords:
+  - LR: [2.0e-6, 2.0e-4]
+  - loss.logits.scalars.scale.init: [null]
+  - loss.vicreg.var.lambda: [0.1, 1.0, 10.0]
+  - loss.vicreg.var.c: [0.1, 0.3, 0.6, 1.0]
+  - loss.vicreg.decorr.lambda-factor: [0.004, 0.04, 0.4]
+  - loss.vicreg.decorr.type: [cov, corr]

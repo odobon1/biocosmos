@@ -18,5 +18,5 @@ ablation-arms:
 hpo-coords:
   - LR: [2.0e-6, 2.0e-4]
   - loss.logits.scalars.scale.init: [null]
-  - loss.vicreg.lambda: [0.1, 1.0, 10.0]
-  - loss.vicreg.c: [0.1, 0.3, 0.6, 1.0]
+  - loss.vicreg.var.lambda: [0.1, 1.0, 10.0]
+  - loss.vicreg.var.c: [0.1, 0.3, 0.6, 1.0]

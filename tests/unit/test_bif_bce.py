@@ -33,7 +33,7 @@ def _cfg(crit, lambda_=0.0, inv_freq_gamma=0.0, focal_gamma=0.0, dsmr=False, neu
             "bce": {"dsmr": dsmr},
         },
         "logits": {"scalars": {"shared": True, "scale": {"clamp": False}, "bce": {"bias": {}}}, "bce": {"center": center}},
-        "vicreg": {"lambda": 0.0, "c": 1.0},
+        "vicreg": {"var": {"lambda": 0.0, "c": 1.0}, "decorr": {"lambda-factor": 0.0, "type": "cov"}},
     }
 
 
@@ -73,6 +73,7 @@ class Harness:
     _loss_full_batch = VLMWrapper._loss_full_batch
     _batch_stats = VLMWrapper._batch_stats
     _gather_batch = VLMWrapper._gather_batch
+    _vicreg_penalty = VLMWrapper._vicreg_penalty
     _global_batch_loss = VLMWrapper._global_batch_loss
 
 

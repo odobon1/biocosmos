@@ -12,7 +12,7 @@ ablation-arms:
   - - {name: V3, fosa.sim-type: wtd-cos, fosa.loss-weighting: null}
 
 hpo-coords:
-  - LR: [2.0e-6, 2.0e-4]
+  - LR: [2.0e-5]
   - fosa.sharpness: [10, 30, 100]
   - fosa.offset-root: [0.0]
   - fosa.offset-tips: [0.0]

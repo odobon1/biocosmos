@@ -16,5 +16,5 @@ ablation-arms:
   - - {name: SigFLYP}
 
 hpo-coords:
-  - LR: [2.0e-6, 2.0e-4]
+  - LR: [2.0e-5]
   - loss.logits.scalars.scale.init: [null]

@@ -17,5 +17,5 @@ hpo-coords:
   - fosa.offset-root: [-0.1, 0.1]
   - fosa.offset-tips: [-0.1, 0.1]
   - loss.logits.scalars.scale.init: [null]
-  - loss.vicreg.lambda: [0.1, 1.0, 10.0]
-  - loss.vicreg.c: [0.1, 0.3, 0.6, 1.0]
+  - loss.vicreg.var.lambda: [0.1, 1.0, 10.0]
+  - loss.vicreg.var.c: [0.1, 0.3, 0.6, 1.0]

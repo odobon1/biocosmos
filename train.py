@@ -399,15 +399,18 @@ class TrainPipeline:
                 tally = self._block_tally["coverage"].setdefault(k, [0.0, 0.0, 0.0])
                 for i in range(3):
                     tally[i] += cov[i]
-        # the variance penalty the batch's loss carried, as its [image, text] terms (VLMWrapper.var_penalty): None
-        # while loss.vicreg is off
+        # the variance penalty the batch's loss carried, unweighted, as its [image, text] values
+        # (VLMWrapper.var_penalty): None while loss.vicreg.var is off; and its decorrelation penalty, unweighted too,
+        # as [image, text, isotropic reference] (VLMWrapper.decorr_penalty): None while loss.vicreg.decorr is off
         var_penalty = self.modelw.var_penalty
+        decorr_penalty = self.modelw.decorr_penalty
         self.data.update_train_batch(
             self.n_examps_seen,
             lr=lr,
             loss_train=loss,
             loss_raw_train=loss_raw,
             var_penalty=None if var_penalty is None else var_penalty.tolist(),
+            decorr_penalty=None if decorr_penalty is None else decorr_penalty.tolist(),
             grad_norm_model=grad_norm_model,
             delta_norm_model=delta_norm_model,
             batch_stats=batch_stats,

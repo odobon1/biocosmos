@@ -575,15 +575,25 @@ class PrintLog:
         if cfg_loss.get("wting", {}).get("bce", {}).get("dsmr", False):
             lines.append("DSMR Enabled")
 
-        if cfg_loss["vicreg"]["lambda"] != 0.0:
+        if cfg_loss["vicreg"]["var"]["lambda"] != 0.0:
             lines_vicreg = [
                 "Variance Penalty",
                 PrintLog._dash_aligned_lines((
-                    ("- lambda", cfg_loss["vicreg"]["lambda"]),
-                    ("- c", cfg_loss["vicreg"]["c"]),
+                    ("- lambda", cfg_loss["vicreg"]["var"]["lambda"]),
+                    ("- c", cfg_loss["vicreg"]["var"]["c"]),
                 )),
             ]
             lines.extend(lines_vicreg)
+
+            if cfg_loss["vicreg"]["decorr"]["lambda-factor"] != 0.0:
+                lines_decorr = [
+                    "Decorrelation Penalty",
+                    PrintLog._dash_aligned_lines((
+                        ("- type", cfg_loss["vicreg"]["decorr"]["type"]),
+                        ("- lambda-factor", cfg_loss["vicreg"]["decorr"]["lambda-factor"]),
+                    )),
+                ]
+                lines.extend(lines_decorr)
 
         cfg_logits = cfg_loss["logits"]
         cfg_scalars = cfg_logits["scalars"]

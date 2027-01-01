@@ -18,6 +18,7 @@ from utils.paths import paths
 from utils.loss import (
     chunked_bce_loss_backward,
     chunked_infonce_loss_backward,
+    decorr_penalty,
     fosa_full_batch,
     hard_pair_similarity_margin,
     infonce_batch_stats,
@@ -342,7 +343,8 @@ class VLMWrapper(abc.ABC):
         self.tokenizer = tokenizer
         self.txt_pp = lambda txts: tokenizer(txts).to(self.device)
         self.text_toks = None  # the last train batch's (batch_step / batch_step_chunked), for text_toks.log
-        self.var_penalty = None  # the last train batch's variance penalty, as its [image, text] terms (loss.vicreg; None while it is off), for its curve panel
+        self.var_penalty = None  # the last train batch's variance penalty, as its [image, text] values, unweighted (loss.vicreg.var; None while it is off), for its curve panel
+        self.decorr_penalty = None  # ... and its decorrelation penalty, as [image, text, isotropic reference], unweighted (loss.vicreg.decorr; None while it is off)
 
         if config.hw.act_chkpt:
             self.model.set_grad_checkpointing(True)
@@ -734,6 +736,31 @@ class VLMWrapper(abc.ABC):
             text_toks.update(n_unk_examps=n_unk_examps, batch_size=batch_size, min_unk_toks=-extrema[2], max_unk_toks=extrema[3])
         return text_toks
 
+    def _vicreg_penalty(self, embs_img_b: torch.Tensor, embs_txt_b: torch.Tensor) -> Optional[torch.Tensor]:
+        """
+        The VICReg-style term a training step's loss takes on top of its criterion's (loss.vicreg), over the
+        gathered embeddings: the variance penalty, var.lambda * B * (L_var(img) + L_var(txt)) / 2, plus the
+        decorrelation penalty at lambda_decorr = var.lambda * decorr.lambda-factor --
+        lambda_decorr * B * (L_decorr(img) + L_decorr(txt)) / 2. None while var.lambda is 0.0, which switches both off.
+
+        Leaves each live penalty's unweighted reading of the batch on the wrapper for its curve panel: var_penalty,
+        the variance penalty's [image, text] values, and decorr_penalty, the decorrelation penalty's over the
+        isotropic reference they read against, (D - 1) / B.
+        """
+        cfg_var, cfg_decorr = self.cfg.loss["vicreg"]["var"], self.cfg.loss["vicreg"]["decorr"]
+        if cfg_var["lambda"] == 0.0:
+            return None
+        B, D = embs_img_b.shape
+        vals_var = variance_penalty(embs_img_b, embs_txt_b, cfg_var["c"])  # pt[2]: image and text, unweighted
+        self.var_penalty = vals_var.detach()
+        penalty = cfg_var["lambda"] * B * vals_var.mean()
+        lambda_decorr = cfg_var["lambda"] * cfg_decorr["lambda-factor"]
+        if lambda_decorr != 0.0:
+            vals_decorr = decorr_penalty(embs_img_b, embs_txt_b, cfg_decorr["type"])  # pt[2]: image and text, unweighted
+            self.decorr_penalty = torch.cat([vals_decorr.detach(), vals_decorr.new_tensor([(D - 1) / B])])
+            penalty = penalty + lambda_decorr * B * vals_decorr.mean()
+        return penalty
+
     def _global_batch_loss(
         self,
         embs_img_sb: torch.Tensor,
@@ -746,8 +773,8 @@ class VLMWrapper(abc.ABC):
         Compute loss using the full global batch:
         - gathers embeddings + targets across GPUs,
         - applies the criterion over its blended targets,
-        - adds the variance penalty over the gathered embeddings (loss.vicreg) to a training step's loss --
-          the training objective's alone: loss_raw stays the criterion's.
+        - adds the variance and decorrelation penalties over the gathered embeddings (loss.vicreg) to a training
+          step's loss -- the training objective's alone: loss_raw stays the criterion's.
         Works for single GPU as well (gather is a no-op).
         """
         embs_img_b, embs_txt_b, class_encs_b, targ_data_b = self._gather_batch(
@@ -769,11 +796,9 @@ class VLMWrapper(abc.ABC):
             return None, None, embs_img_b, embs_txt_b, None, class_encs_b, None, None
 
         loss, loss_raw, logits, sims, targs, y = self._loss_full_batch(embs_img_b, embs_txt_b, class_encs_b, targ_data_b, self.model.training)
-        cfg_vicreg = self.cfg.loss["vicreg"]
-        if self.model.training and cfg_vicreg["lambda"] != 0.0:
-            penalty = variance_penalty(embs_img_b, embs_txt_b, cfg_vicreg)  # pt[2]: the image and text terms
-            loss = loss + penalty.sum()
-            self.var_penalty = penalty.detach()
+        penalty = self._vicreg_penalty(embs_img_b, embs_txt_b) if self.model.training else None
+        if penalty is not None:
+            loss = loss + penalty
         # retain every branch's grad for the aggregate (branch-summed) grad logging: logits for the
         # logit= log field, sims for the sim-grad-sum curve strip
         for t in (*(logits if diag["emb-logit-grads"] else ()), *(sims if diag["sim-grad-sums"] else ())):
@@ -919,8 +944,9 @@ class VLMWrapper(abc.ABC):
         each rank's param grads -- encoder params via the _AllGather-routed band partials, post-gather
         logit scale/bias params via their direct band partials -- are disjoint-band contributions that
         SUM to the full-batch value, so there is no /world_size (unlike DDP's replicated-loss averaging).
-        The variance penalty (loss.vicreg) is no pairwise sum to shard: every rank adds it whole to the loss
-        reading and backpropagates a 1 / world_size share of it into the leaves, which sum the same way.
+        The variance and decorrelation penalties (loss.vicreg) are no pairwise sum to shard: every rank adds them
+        whole to the loss reading and backpropagates a 1 / world_size share of them into the leaves, which sum the
+        same way.
 
         Returns batch_step's tuple shape, with loss/loss_raw detached, logits None (no full logit
         matrix is formed, so its grad-norm diagnostic is unavailable), the embedding leaves
@@ -979,15 +1005,14 @@ class VLMWrapper(abc.ABC):
                     rank, self.world_size, **diag_kwargs,
                 )
 
-            # loss.vicreg: the variance penalty reads the whole global batch at O(B * D), so there is nothing to
-            # tile or band -- every rank computes it in full on its leaves and backpropagates a 1 / world_size
-            # share of it: the ranks' leaf grads SUM in the representation backward below, as their bands do
-            cfg_vicreg = self.cfg.loss["vicreg"]
-            if cfg_vicreg["lambda"] != 0.0:
-                penalty = variance_penalty(img, txt, cfg_vicreg)  # pt[2]: the image and text terms
-                (penalty.sum() / self.world_size).backward()
-                self.var_penalty = penalty.detach()
-                loss = loss + self.var_penalty.sum()
+            # loss.vicreg: the variance and decorrelation penalties read the whole global batch's embeddings
+            # (O(B * D), and a [D, D] matrix for the latter), so there is nothing to tile or band -- every
+            # rank computes them in full on its leaves and backpropagates a 1 / world_size share of them: the ranks'
+            # leaf grads SUM in the representation backward below, as their bands do
+            penalty = self._vicreg_penalty(img, txt)
+            if penalty is not None:
+                (penalty / self.world_size).backward()
+                loss = loss + penalty.detach()
 
             # representation gradient: push the accumulated band-partial dL/dembs into the encoder (one
             # backward, only for sides whose encoder is trainable -- a frozen tower's embeddings do not

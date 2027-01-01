@@ -19,4 +19,4 @@ ablation-arms:
 
 hpo-coords:
   - hw.loss-chunk-size.fosa: [1_024]
-  - loss.vicreg.lambda: [0.1]
+  - loss.vicreg.var.lambda: [0.1]

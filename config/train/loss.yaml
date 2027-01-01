@@ -149,13 +149,28 @@ loss2:  # Secondary target params; Inert iff (loss.blend.lambda: 0.0)
       type: softmax  # {linear, softmax}
       sm-scale: pinned  # {pinned, pinned1, pinned4, [float]}
 
-vicreg:  # VICReg-style variance penalty (utils.loss.variance_penalty) on the full, unmasked unit-length embeddings,
-  # each modality on its own, over the global training batch -- added to the training loss of any criterion (xnce, bce,
-  # bif-bce, FOSA; dense or chunked): L + lambda * B * (L_var(img) + L_var(txt)) / 2, with
-  # L_var = mean_k max(0, c - sqrt(D * V_k + 1e-8)), V_k dimension k's (biased) variance over the batch, D the
-  # embedding width, B the global batch size. The training objective's alone: the raw loss (train and eval) stays the
-  # criterion's, and loss.unitless leaves the penalty unscaled. While on, the term is drawn batch by batch as the
-  # Var. Penalty panel of learning_curves/optim.png: its total and the image and text modalities' shares of it
-  lambda: 0.0  # [0.0, inf); Regularization strength; set to 0.0 to disable
-  c: 0.5  # (0.0, 1.0]; Minimum desired per-dimension standard deviation, as a fraction of the isotropic one, 1 / sqrt(D):
-  # a dimension is penalized while its std over the batch sits below c / sqrt(D); Inert iff (loss.vicreg.lambda: 0.0)
+vicreg:  # VICReg-style regularization
+  var:  # Variance penalty (utils.loss.variance_penalty) on the full, unmasked unit-length embeddings, each modality on
+    # its own, over the global training batch -- added to the training loss of any criterion (xnce, bce, bif-bce, FOSA;
+    # dense or chunked): L + lambda * B * (L_var(img) + L_var(txt)) / 2, with
+    # L_var = mean_k max(0, c - sqrt(D * V_k + 1e-8)), V_k dimension k's (biased) variance over the batch, D the
+    # embedding width, B the global batch size. The training objective's alone: the raw loss (train and eval) stays
+    # the criterion's, and loss.unitless leaves the penalty unscaled. While on, it is drawn batch by batch as the
+    # Var. Penalty panel of learning_curves/optim.png: each modality's unweighted L_var
+    lambda: 0.0  # [0.0, inf); Regularization strength; set to 0.0 to disable
+    c: 0.5  # (0.0, 1.0]; Minimum desired per-dimension standard deviation, as a fraction of the isotropic one,
+    # 1 / sqrt(D): a dimension is penalized while its std over the batch sits below c / sqrt(D);
+    # Inert iff (loss.vicreg.var.lambda: 0.0)
+  decorr:  # Decorrelation penalty (utils.loss.decorr_penalty) on the same embeddings, each modality on its own, over
+    # the global training batch -- added to the training loss beside the variance penalty:
+    # L + B * (lambda_var * (L_var(img) + L_var(txt)) / 2 + lambda_decorr * (L_decorr(img) + L_decorr(txt)) / 2),
+    # L_decorr the off-diagonal energy of the dimensions' batch covariance / correlation matrix (type). Like the
+    # variance penalty it is the training objective's alone and loss.unitless leaves it unscaled. While on, it is
+    # drawn batch by batch as the Decorr. Penalty panel of learning_curves/optim.png: each modality's unweighted
+    # L_decorr over the dashed isotropic reference, (D - 1) / B -- what a finite batch of uniformly spread
+    # embeddings shows under either type; Inert iff (loss.vicreg.var.lambda: 0.0)
+    lambda-factor: 0.0  # [0.0, inf); lambda_decorr = var.lambda * decorr.lambda-factor; set to 0.0 to disable
+    # (the original VICReg objective's weighting is 1 / 25: 0.04)
+    type: cov  # {cov, corr}; (cov) L_cov = (1 / D) * sum_{k != l} (D * C_kl)^2, C the (biased) batch covariance;
+    # (corr) L_corr = (1 / D) * sum_{k != l} R_kl^2, R_kl = D * C_kl / sqrt((D * V_k + 1e-8) * (D * V_l + 1e-8));
+    # Inert iff (loss.vicreg.decorr.lambda-factor: 0.0)

@@ -60,11 +60,17 @@ class TrialData:
             "lr": [],
             "loss_train": [],
             "loss_raw_train": [],
-            # var_penalty: per batch, the variance penalty's [image, text] modality terms (utils.loss.variance_penalty;
-            # a list, not a scalar), which sum to the term loss_train carries on top of its criterion's weighted loss
-            # -- lambda and the batch size included; its own panel in optim.png, a line per term under their total.
-            # Recorded only while loss.vicreg.lambda is non-zero, so the series stays empty otherwise.
+            # var_penalty: per batch, the variance penalty's [image, text] modality values (utils.loss.variance_penalty;
+            # a list, not a scalar) -- unweighted: what loss_train carries on top of its criterion's weighted loss is
+            # lambda * B times the two values' mean; its own panel in optim.png, a line per modality.
+            # Recorded only while loss.vicreg.var.lambda is non-zero, so the series stays empty otherwise.
             "var_penalty": [],
+            # decorr_penalty: per batch, the decorrelation penalty's [image, text] modality values
+            # (utils.loss.decorr_penalty) and the isotropic reference they read against, (D - 1) / B -- unweighted: what
+            # loss_train carries is lambda_decorr * B times the two values' mean; its own panel in optim.png, under the
+            # variance penalty's. Recorded only while both loss.vicreg.var.lambda and loss.vicreg.decorr.lambda-factor
+            # are non-zero, so the series stays empty otherwise.
+            "decorr_penalty": [],
             "grad_norm_model": [],
             "delta_norm_model": [],  # ||delta theta||: the L2 norm of each step's parameter update
             "grad_sum_sim": [],
@@ -225,7 +231,7 @@ class TrialData:
         self.timer_trial.start()
 
     def update_train_batch(self, n_examps_seen, lr=None, loss_train=None, loss_raw_train=None, var_penalty=None,
-                           grad_norm_model=None, delta_norm_model=None, batch_stats=None,
+                           decorr_penalty=None, grad_norm_model=None, delta_norm_model=None, batch_stats=None,
                            grad_sum_sim=None, logit_scalars=None):
 
         self.data_epoch["n_examps_seen"].append(n_examps_seen)
@@ -238,6 +244,8 @@ class TrialData:
             self.data_epoch["loss_raw_train"].append(loss_raw_train)
         if var_penalty is not None:
             self.data_epoch["var_penalty"].append(var_penalty)
+        if decorr_penalty is not None:
+            self.data_epoch["decorr_penalty"].append(decorr_penalty)
         if grad_norm_model is not None:
             self.data_epoch["grad_norm_model"].append(grad_norm_model)
         if delta_norm_model is not None:
@@ -595,9 +603,14 @@ class ArtifactManager:
             if not loss["bce"]:
                 del loss["bce"]
 
-            # variance penalty: lambda 0.0 switches it off, and nothing then reads its hinge threshold
-            if loss["vicreg"]["lambda"] == 0.0:
-                del loss["vicreg"]["c"]
+            # variance penalty: lambda 0.0 switches it off, and nothing then reads its hinge threshold -- nor the
+            # decorrelation penalty's block, whose strength is var.lambda * decorr.lambda-factor: a factor of 0.0
+            # switches that one off by itself, leaving its type unread
+            if loss["vicreg"]["var"]["lambda"] == 0.0:
+                del loss["vicreg"]["var"]["c"]
+                del loss["vicreg"]["decorr"]
+            elif loss["vicreg"]["decorr"]["lambda-factor"] == 0.0:
+                del loss["vicreg"]["decorr"]["type"]
 
             # weighting: drop params the loss type never reads (the bce sub-block is BCE-only -- absent
             # from InfoNCE's 1D weighting), params at their disabling value (cls-imb.inv-freq-gamma /

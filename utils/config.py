@@ -511,11 +511,17 @@ class TrainConfig:
             if root + tips >= 1:
                 raise ValueError("fosa.offset-root and offset-tips must sum to less than 1")
 
-        vicreg = self.loss["vicreg"]
-        if isinstance(vicreg["lambda"], bool) or not isinstance(vicreg["lambda"], (int, float)) or not 0.0 <= vicreg["lambda"] < math.inf:
-            raise ValueError(f"loss.vicreg.lambda must be a finite number >= 0.0, got {vicreg['lambda']!r}")
-        if vicreg["lambda"] != 0.0 and (isinstance(vicreg["c"], bool) or not isinstance(vicreg["c"], (int, float)) or not 0.0 < vicreg["c"] <= 1.0):
-            raise ValueError(f"loss.vicreg.c must be a fraction in (0.0, 1.0], got {vicreg['c']!r}")
+        vicreg_var = self.loss["vicreg"]["var"]
+        if isinstance(vicreg_var["lambda"], bool) or not isinstance(vicreg_var["lambda"], (int, float)) or not 0.0 <= vicreg_var["lambda"] < math.inf:
+            raise ValueError(f"loss.vicreg.var.lambda must be a finite number >= 0.0, got {vicreg_var['lambda']!r}")
+        if vicreg_var["lambda"] != 0.0 and (isinstance(vicreg_var["c"], bool) or not isinstance(vicreg_var["c"], (int, float)) or not 0.0 < vicreg_var["c"] <= 1.0):
+            raise ValueError(f"loss.vicreg.var.c must be a fraction in (0.0, 1.0], got {vicreg_var['c']!r}")
+        vicreg_decorr = self.loss["vicreg"]["decorr"]
+        lambda_factor = vicreg_decorr["lambda-factor"]
+        if isinstance(lambda_factor, bool) or not isinstance(lambda_factor, (int, float)) or not 0.0 <= lambda_factor < math.inf:
+            raise ValueError(f"loss.vicreg.decorr.lambda-factor must be a finite number >= 0.0, got {lambda_factor!r}")
+        if vicreg_var["lambda"] != 0.0 and lambda_factor != 0.0 and vicreg_decorr["type"] not in ("cov", "corr"):
+            raise ValueError(f"Unknown loss.vicreg.decorr.type: {vicreg_decorr['type']!r}, must be one of {{cov, corr}}")
 
         block_resid = self.loss["xnce"]["block-res"]
         if block_resid not in (None, "alpha-res", "alpha-ires", "alpha-ures", "full-res", "full-ures"):
@@ -684,7 +690,10 @@ def inert_params(cfg: TrainConfig) -> dict[str, str]:
         # CLIP + bias.init null: logit_bias is a fixed 0.0 buffer (models.py), never learnable
         ("loss.logits.scalars.bce.bias.freeze", not is_siglip and cfg.loss["logits"]["scalars"]["bce"]["bias"]["init"] is None,
          "the CLIP logit bias is a fixed 0.0 buffer under loss.logits.scalars.bce.bias.init: null"),
-        ("loss.vicreg.c", cfg.loss["vicreg"]["lambda"] == 0.0, "loss.vicreg.lambda is 0.0"),
+        ("loss.vicreg.var.c", cfg.loss["vicreg"]["var"]["lambda"] == 0.0, "loss.vicreg.var.lambda is 0.0"),
+        # lambda_decorr = var.lambda * decorr.lambda-factor: the variance penalty's switch is the decorrelation penalty's too
+        ("loss.vicreg.decorr", cfg.loss["vicreg"]["var"]["lambda"] == 0.0, "loss.vicreg.var.lambda is 0.0"),
+        ("loss.vicreg.decorr.type", cfg.loss["vicreg"]["decorr"]["lambda-factor"] == 0.0, "loss.vicreg.decorr.lambda-factor is 0.0"),
     ]
     for key in ("loss1", "loss2"):
         cfg_targ = cfg.loss[key]

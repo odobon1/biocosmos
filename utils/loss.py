@@ -148,11 +148,11 @@ def sep_logit_scalars(cfg_loss):
     """
     return not cfg_loss["logits"]["scalars"]["shared"] and cfg_loss["blend"]["type"] == "loss" and 0.0 < cfg_loss["blend"]["lambda"] < 1.0
 
-def variance_penalty(embs_img, embs_txt, cfg_vicreg, eps=1e-8):
+def variance_penalty(embs_img, embs_txt, c, eps=1e-8):
     """
-    The VICReg-style variance penalty (loss.vicreg), as the term a training loss takes on top of its criterion's:
+    The VICReg-style variance penalty (loss.vicreg.var) of each modality, unweighted:
 
-        lambda * B * (L_var(img) + L_var(txt)) / 2,   L_var = mean_k max(0, c - sqrt(D * V_k + eps))
+        L_var = mean_k max(0, c - sqrt(D * V_k + eps))
 
     over the global batch's full unit-length embeddings pt[B, D], each modality on its own: V_k is dimension k's
     variance over the batch (biased: the mean squared deviation from the batch mean), so sqrt(D * V_k) is its
@@ -160,17 +160,54 @@ def variance_penalty(embs_img, embs_txt, cfg_vicreg, eps=1e-8):
     dimension is penalized. It reads the embeddings alone -- no sims, logits or targets -- so it goes with any
     criterion and carries no gradient to the logit scalars.
 
-    Returned as its two modality terms pt[2], the image's then the text's -- lambda * B * L_var / 2 apiece, the
-    penalty their sum -- so what each tower pays can be told apart (the Var. Penalty curve panel).
+    Returned as pt[2], the image's then the text's, so each tower's can be told apart (the Var. Penalty curve
+    panel); what a training loss takes on top of its criterion's is lambda * B * (L_var(img) + L_var(txt)) / 2.
 
     In float32 whatever the embeddings came in as, as the head runs (VLMWrapper.compute_logits).
     """
     def hinge(embs):
         embs = embs.float()
         std = torch.sqrt(embs.size(1) * embs.var(dim=0, correction=0) + eps)  # pt[D], in units of the isotropic std
-        return F.relu(cfg_vicreg["c"] - std).mean()
+        return F.relu(c - std).mean()
 
-    return cfg_vicreg["lambda"] * embs_img.size(0) * 0.5 * torch.stack([hinge(embs_img), hinge(embs_txt)])
+    return torch.stack([hinge(embs_img), hinge(embs_txt)])
+
+def decorr_penalty(embs_img, embs_txt, type_decorr, eps=1e-8):
+    """
+    The VICReg-style decorrelation penalty (loss.vicreg.decorr) of each modality, unweighted -- the off-diagonal
+    energy of its dimensions' batch covariance (type_decorr "cov") or correlation ("corr") matrix:
+
+        L_cov  = (1 / D) * sum_{k != l} (D * C_kl)^2
+        L_corr = (1 / D) * sum_{k != l} R_kl^2,   R_kl = D * C_kl / sqrt((D * V_k + eps) * (D * V_l + eps))
+
+    over the global batch's full unit-length embeddings pt[B, D], each modality on its own: C is the dimensions'
+    (biased) covariance over the batch and V its diagonal, their variances -- both in units of the isotropic
+    variance, 1 / D, as the variance penalty reads its standard deviations (variance_penalty). It reads the
+    embeddings alone, so it goes with any criterion and carries no gradient to the logit scalars.
+
+    A finite batch leaves off-diagonal covariance behind even where there is none to find: embeddings drawn
+    uniformly off the unit sphere land near (D - 1) / B under either type, the reference an observed value reads
+    against (the Decorr. Penalty curve panel).
+
+    Returned as pt[2], the image's then the text's; what a training loss takes on top of its criterion's is
+    lambda_decorr * B * (L(img) + L(txt)) / 2.
+
+    The off-diagonal sum is taken over the [D, D] matrix itself, its diagonal zeroed -- not as its squared
+    Frobenius norm less its squared diagonal (nor off the [B, B] Gram matrix sharing that norm, where B < D): in
+    float32 that difference of two near-equal sums loses the off-diagonal terms where they are small beside the
+    diagonal, which is what a collapse onto a few dimensions looks like, and can come out negative. In float32
+    with autocast off whatever the embeddings came in as.
+    """
+    def off_diag(embs):
+        with torch.autocast(device_type=embs.device.type, enabled=False):
+            embs = embs.float()
+            B, D = embs.shape
+            x = (embs - embs.mean(dim=0)) * math.sqrt(D)  # pt[B, D]: x.T @ x / B is D * C
+            if type_decorr == "corr":
+                x = x / torch.sqrt(x.square().mean(dim=0) + eps)  # ... and now R
+            return (x.T @ x / B).fill_diagonal_(0.0).square().sum() / D
+
+    return torch.stack([off_diag(embs_img), off_diag(embs_txt)])
 
 class Criterion(abc.ABC):
     """
